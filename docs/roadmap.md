@@ -47,6 +47,7 @@ Le résultat est comparé à Brave et à Tor Browser, sans promettre leur niveau
 
 **État**
 - [x] Interface : onglets avec fermeture et icône, menu, zoom, recherche dans la page.
+- [x] Nouveau design choisi par Guillaume : onglets en haut, thèmes clair et sombre, violet et trajet brisé pour Tor, ambre et trait droit pour la connexion directe.
 - [x] Favoris, historique, téléchargements, permissions par site, pop-ups par site, veille des onglets.
 - [ ] À essayer sur un vrai PC : caméra et micro, notifications Windows, impression, lecteur d'écran.
 - [x] Profils et réglages par service.

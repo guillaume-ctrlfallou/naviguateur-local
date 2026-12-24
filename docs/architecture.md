@@ -84,7 +84,7 @@ L'instance Comptes tient la fenêtre et la barre d'onglets. Elle lance l'instanc
 |---|---|---|
 | Moteur | CEF, canal Extended (156) | Utilisé au proto 1 |
 | Bindings | [cef-rs](https://github.com/tauri-apps/cef-rs), version figée | Utilisé au proto 1 |
-| Interface | Fenêtre CEF Views, style Alloy, commandes natives. Le hub, les favoris, l'historique, les téléchargements et les réglages sont des pages locales sans script | Utilisé au proto 1 |
+| Interface | Fenêtre CEF Views sans cadre, style Alloy, commandes natives. Les onglets remplacent la barre de titre. CEF Views n'a pas de coins ronds : ceux des boutons et les icônes sont des images calculées par `dessin.rs`, plutôt qu'une barre en HTML, qui demanderait du script et donnerait à une page l'accès aux commandes. Le hub, les favoris, l'historique, les téléchargements et les réglages sont des pages locales sans script | Utilisé |
 | Stockage | SQLite via rusqlite, pour l'espace Comptes seul | Utilisé en V1. Sa version suit celle d'Arti : les deux lient la même bibliothèque SQLite |
 | Blocage | [adblock-rust](https://github.com/brave/adblock-rust) (MPL-2.0), listes EasyList et EasyPrivacy épinglées dans `listes.json` | Utilisé. Listes [au choix en GPL 3 ou CC BY-SA 3.0](https://easylist.to/pages/licence.html), donc livrables avec attribution |
 | Client Tor | [Arti](https://arti.torproject.org/FAQs) dans un programme à part, `tor/` | Utilisé au proto 2 |

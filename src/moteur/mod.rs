@@ -2,10 +2,12 @@
 
 mod clients;
 mod danger;
+mod dessin;
 mod donnees;
 mod fenetre;
 mod filtre;
 mod greffe;
+mod habillage;
 mod instance;
 #[cfg(any(target_os = "windows", feature = "essais"))]
 mod passkey;
