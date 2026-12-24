@@ -74,9 +74,10 @@ Le service Tor est un enfant de l'instance Tor : il dit son état sur sa sortie 
 | Bindings | [cef-rs](https://github.com/tauri-apps/cef-rs), version figée | Utilisé au proto 1 |
 | Interface | Fenêtre CEF Views, style Alloy, commandes natives. Le hub, les favoris, l'historique, les téléchargements et les réglages sont des pages locales sans script | Utilisé au proto 1 |
 | Stockage | SQLite via rusqlite, pour l'espace Comptes seul | Utilisé en V1. Sa version suit celle d'Arti : les deux lient la même bibliothèque SQLite |
-| Blocage | [adblock-rust](https://github.com/brave/adblock-rust) (MPL-2.0), listes EasyList et EasyPrivacy épinglées dans `listes.json` | Utilisé au proto 2, licence des listes à confirmer avant de distribuer |
+| Blocage | [adblock-rust](https://github.com/brave/adblock-rust) (MPL-2.0), listes EasyList et EasyPrivacy épinglées dans `listes.json` | Utilisé. Listes [au choix en GPL 3 ou CC BY-SA 3.0](https://easylist.to/pages/licence.html), donc livrables avec attribution |
 | Client Tor | [Arti](https://arti.torproject.org/FAQs) dans un programme à part, `tor/` | Utilisé au proto 2 |
 | Mises à jour | [tough](https://github.com/awslabs/tough) 0.24, client TUF (MIT ou Apache-2.0) | Vérification écrite et testée (`maj/`), pas encore branchée |
+| Licence du projet | GPL 3 ou ultérieure : les versions modifiées et distribuées restent libres, et elle va avec les licences de nos bibliothèques (MIT, Apache-2.0, BSD, MPL-2.0) | Proposée, modifiable par Guillaume tant que le dépôt est privé |
 | Dépendances | cargo-deny, cargo-audit | Dès le premier code |
 | Coffre | Format KeePass (KDBX 4) plutôt que maison | À étudier en V3 |
 | IA | SDK MCP officiel en Rust, transport stdio | V3 |
@@ -193,7 +194,7 @@ Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mise
 | Passkey Google refusée sur le PC d'essai : essayer en tapant d'abord l'adresse, sinon lire le journal WebAuthN de Windows. Une fenêtre à part de style Chrome n'est plus la piste | Avant la V1 |
 | Protection contre l'hameçonnage et les fichiers malveillants (Safe Browsing est coupé) | Avant la V1 |
 | Adresse publique des mises à jour et garde de la clé de signature | Avant la première version publiée |
-| Licence open source du projet | Avant de rendre le dépôt public |
+| Joindre au paquet les licences des bibliothèques Rust (celles de Chromium y sont déjà) | Avant toute distribution |
 | Obligations européennes (CRA), à faire confirmer par un juriste | Avant toute distribution |
 | Format du coffre | V3 |
 | Extensions tierces | Après la V3 |

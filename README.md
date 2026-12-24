@@ -42,4 +42,8 @@ Sous Tor, un lien vers un service Google demande où s'ouvrir. Le bouton « Lien
 | [Cahier des charges](docs/cahier_des_charges_navigateur.md) | Vision produit d'origine |
 | [CLAUDE.md](CLAUDE.md) | Règles de travail pour les agents |
 
+## Licence
+
+[GPL version 3 ou ultérieure](LICENSE). Chacun peut utiliser, modifier et redistribuer ce navigateur ; une version modifiée et distribuée doit rester libre, avec son code. Chromium, CEF, les bibliothèques et les listes de blocage gardent leurs propres licences.
+
 « Routé par Tor » ne veut pas dire anonyme : ce navigateur masque l'adresse IP, sans offrir les protections de Tor Browser contre l'empreinte numérique.

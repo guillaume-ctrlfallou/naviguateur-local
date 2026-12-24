@@ -186,7 +186,7 @@ def copier_listes(epingle, dossier, cache=CACHE_LISTES):
         source = telecharger(f"{commit}-{nom}", "sha256", epingle["fichiers"][nom],
                              url=f"{BRUT_LISTES}/{commit}/{nom}", cache=cache)
         shutil.copyfile(source, dossier / nom)
-    shutil.copyfile(RACINE / "outils" / "listes" / "GPL-3.0.txt", dossier / "GPL-3.0.txt")
+    shutil.copyfile(RACINE / "LICENSE", dossier / "GPL-3.0.txt")
     (dossier / "ATTRIBUTION.txt").write_text(
         ATTRIBUTION.format(commit=commit, depot=DEPOT_LISTES), encoding="utf-8", newline="\n")
 
@@ -241,6 +241,8 @@ def assembler(cible, cef, binaires, dossier):
     for nom in ("LICENSE.txt", "CREDITS.html"):
         if (cef / nom).is_file():
             shutil.copy2(cef / nom, dossier / nom)
+    # LICENSE.txt est celle de CEF.
+    shutil.copy2(RACINE / "LICENSE", dossier / "LICENSE-naviguateur.txt")
 
     if cible == "linux64":
         for nom in ("naviguateur", "naviguateur-tor"):
