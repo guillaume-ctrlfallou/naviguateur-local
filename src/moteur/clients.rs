@@ -3,7 +3,7 @@
 
 use super::instance::{Espace, instance};
 use super::telechargements::{self, Telechargements};
-use super::{danger, fenetre, permissions};
+use super::{assistant, danger, fenetre, permissions};
 use crate::adresse;
 use cef::*;
 
@@ -16,7 +16,10 @@ fn est_principal(cadre: Option<&mut Frame>) -> bool {
 }
 
 wrap_client! {
-    pub struct ClientOnglet;
+    pub struct ClientOnglet {
+        // Onglet piloté par Claude : ni fichier, ni autorisation, ni fenêtre du système.
+        assistant: bool,
+    }
 
     impl Client {
         fn display_handler(&self) -> Option<DisplayHandler> {
@@ -24,7 +27,16 @@ wrap_client! {
         }
 
         fn download_handler(&self) -> Option<DownloadHandler> {
-            Some(Telechargements::new())
+            // Sans gestionnaire, CEF annule tout téléchargement.
+            (!self.assistant).then(Telechargements::new)
+        }
+
+        fn dialog_handler(&self) -> Option<DialogHandler> {
+            self.assistant.then(SansFichier::new)
+        }
+
+        fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
+            self.assistant.then(SansDialogue::new)
         }
 
         fn find_handler(&self) -> Option<FindHandler> {
@@ -40,7 +52,7 @@ wrap_client! {
         }
 
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
-            Some(CycleDeVie::new())
+            Some(CycleDeVie::new(self.assistant))
         }
 
         fn load_handler(&self) -> Option<LoadHandler> {
@@ -49,11 +61,11 @@ wrap_client! {
 
         fn permission_handler(&self) -> Option<PermissionHandler> {
             // Sous Tor, rien n'est demandé : sans gestionnaire, le style Alloy refuse tout.
-            (instance().espace != Espace::Tor).then(permissions::Permissions::new)
+            (instance().espace != Espace::Tor && !self.assistant).then(permissions::Permissions::new)
         }
 
         fn request_handler(&self) -> Option<RequestHandler> {
-            Some(Requetes::new())
+            Some(Requetes::new(self.assistant))
         }
     }
 }
@@ -183,7 +195,9 @@ wrap_keyboard_handler! {
 }
 
 wrap_life_span_handler! {
-    struct CycleDeVie;
+    struct CycleDeVie {
+        assistant: bool,
+    }
 
     impl LifeSpanHandler {
         fn on_before_popup(
@@ -206,6 +220,12 @@ wrap_life_span_handler! {
             // des onglets. Celle qui doit s'ouvrir dans l'autre espace ne s'ouvre pas ici.
             let mut navigateur = navigateur.cloned();
             let clic = geste == 1;
+            if self.assistant {
+                if clic {
+                    assistant::meme_onglet(navigateur.as_mut(), &texte(url));
+                }
+                return 1;
+            }
             if !clic && !permissions::popup_permise(navigateur.as_mut()) {
                 fenetre::statut("Pop-up bloquée. Pour l'autoriser, ouvrez le menu à gauche de l'adresse.");
                 return 1;
@@ -249,7 +269,9 @@ wrap_load_handler! {
 }
 
 wrap_request_handler! {
-    struct Requetes;
+    struct Requetes {
+        assistant: bool,
+    }
 
     impl RequestHandler {
         fn on_before_browse(
@@ -265,6 +287,10 @@ wrap_request_handler! {
                 return 0;
             }
             let cible = CefString::from(&requete.url()).to_string();
+            if self.assistant {
+                let envoi = CefString::from(&requete.method()).to_string() != "GET";
+                return !assistant::navigation(navigateur, &cible, envoi) as i32;
+            }
             if let Some(url) = danger::detour(&cible) {
                 if let Some(cadre) = navigateur.and_then(|n| n.main_frame()) {
                     cadre.load_url(Some(&url.as_str().into()));
@@ -286,6 +312,12 @@ wrap_request_handler! {
             let source = cadre.map(|c| CefString::from(&c.url()).to_string()).unwrap_or_default();
             let cible = texte(url);
             let mut navigateur = navigateur.cloned();
+            if self.assistant {
+                if geste == 1 {
+                    assistant::meme_onglet(navigateur.as_mut(), &cible);
+                }
+                return 1;
+            }
             if geste == 1
                 && !fenetre::aiguiller(navigateur.as_mut(), &cible, true, true)
                 && let Some(url) = adresse::depuis_lien(&source, &cible)
@@ -303,6 +335,65 @@ wrap_request_handler! {
             _detail: Option<&CefString>,
         ) {
             fenetre::statut("La page a planté. Rechargez-la pour continuer.");
+        }
+    }
+}
+
+wrap_dialog_handler! {
+    struct SansFichier;
+
+    impl DialogHandler {
+        fn on_file_dialog(
+            &self,
+            _navigateur: Option<&mut Browser>,
+            _mode: FileDialogMode,
+            _titre: Option<&CefString>,
+            _chemin: Option<&CefString>,
+            _filtres: Option<&mut CefStringList>,
+            _extensions: Option<&mut CefStringList>,
+            _descriptions: Option<&mut CefStringList>,
+            suite: Option<&mut FileDialogCallback>,
+        ) -> i32 {
+            if let Some(suite) = suite {
+                suite.cancel();
+            }
+            1
+        }
+    }
+}
+
+wrap_jsdialog_handler! {
+    // Une page ne peut ni bloquer Claude, ni montrer une fenêtre à l'utilisateur.
+    struct SansDialogue;
+
+    impl JsdialogHandler {
+        fn on_jsdialog(
+            &self,
+            _navigateur: Option<&mut Browser>,
+            _origine: Option<&CefString>,
+            _genre: JsdialogType,
+            _message: Option<&CefString>,
+            _defaut: Option<&CefString>,
+            _suite: Option<&mut JsdialogCallback>,
+            supprimer: Option<&mut i32>,
+        ) -> i32 {
+            if let Some(supprimer) = supprimer {
+                *supprimer = 1;
+            }
+            0
+        }
+
+        fn on_before_unload_dialog(
+            &self,
+            _navigateur: Option<&mut Browser>,
+            _message: Option<&CefString>,
+            _recharge: i32,
+            suite: Option<&mut JsdialogCallback>,
+        ) -> i32 {
+            if let Some(suite) = suite {
+                suite.cont(1, None);
+            }
+            1
         }
     }
 }

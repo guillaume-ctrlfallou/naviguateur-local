@@ -4,15 +4,18 @@
 //! pourrait être trompé par elle. Seul le cadre principal est lu.
 
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use url::Url;
 
 /// Une page plus longue est coupée ici.
 const TEXTE_MAX: usize = 400_000;
 const NOM_MAX: usize = 200;
 
-/// Mots d'un bouton qui engage l'utilisateur, en français et en anglais. Un site peut les éviter :
-/// l'envoi d'un formulaire POST est reconnu sans eux.
+/// Un lien qui agit porte un nom court. Au-delà, c'est un titre d'article, qui peut contenir ces mots.
+const MOTS_LIEN: usize = 5;
+
+/// Mots d'un élément qui engage l'utilisateur, en français et en anglais. Un site peut les éviter :
+/// l'envoi d'un formulaire est retenu sans eux, par `Garde::navigation`.
 const MOTS_SENSIBLES: &[&str] = &[
     "abonner",
     "acheter",
@@ -54,23 +57,27 @@ const MOTS_SENSIBLES: &[&str] = &[
     "virement",
 ];
 
-/// Noms de champs réservés à l'utilisateur, quand le site ne les déclare pas correctement.
+/// Noms de champs réservés à l'utilisateur, quand le site ne les déclare pas correctement. Sans
+/// espace ni accent : `cardNumber`, `card_number` et « Card number » se valent.
 const NOMS_SECRETS: &[&str] = &[
-    "mot de passe",
+    "motdepasse",
     "password",
     "passwd",
     "passcode",
-    "cvv",
-    "cvc",
     "cryptogramme",
-    "card number",
-    "numéro de carte",
-    "iban",
-    "otp",
-    "one-time",
-    "code de vérification",
-    "verification code",
+    "cardnumber",
+    "ccnumber",
+    "numerodecarte",
+    "numerodelacarte",
+    "onetimecode",
+    "codedeverification",
+    "verificationcode",
+    "codedesecurite",
+    "securitycode",
 ];
+
+/// Trop courts pour être cherchés à l'intérieur d'un mot : « footprint » contient « otp ».
+const MOTS_SECRETS: &[&str] = &["cvv", "cvc", "iban", "otp", "pin", "mdp", "pwd"];
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Genre {
@@ -90,7 +97,7 @@ pub struct Element {
     /// Nom annoncé aux lecteurs d'écran. Un site peut le choisir différent du texte affiché.
     nom: String,
     texte: String,
-    /// Bouton qui envoie un formulaire POST.
+    /// Bouton qui envoie un formulaire POST, quel que soit le rôle annoncé.
     envoi: bool,
 }
 
@@ -107,15 +114,23 @@ impl Element {
 
     /// Le clic demande l'accord de l'utilisateur.
     pub fn sensible(&self) -> bool {
-        if self.genre != Genre::Bouton {
-            return false;
-        }
-        let libelle = format!("{} {}", self.nom, self.texte).to_lowercase();
+        let engage = |max: usize| {
+            [&self.nom, &self.texte].iter().any(|t| {
+                t.split_whitespace().count() <= max
+                    && t.to_lowercase()
+                        .split(|c: char| !c.is_alphanumeric())
+                        .any(|mot| MOTS_SENSIBLES.contains(&mot))
+            })
+        };
         self.envoi
-            || (self.nom.is_empty() && self.texte.is_empty())
-            || libelle
-                .split(|c: char| !c.is_alphanumeric())
-                .any(|mot| MOTS_SENSIBLES.contains(&mot))
+            || match self.genre {
+                Genre::Bouton => {
+                    (self.nom.is_empty() && self.texte.is_empty()) || engage(usize::MAX)
+                }
+                // Un lien peut agir par un script, ou par sa seule adresse.
+                Genre::Lien(_) => engage(MOTS_LIEN),
+                Genre::Champ | Genre::Reserve => false,
+            }
     }
 
     fn ligne(&self, valeur: &str) -> String {
@@ -152,6 +167,7 @@ impl Page {
         let racine = nodes.first().map(|n| n.node_id.clone());
         let titre = nodes.first().map(|n| n.nom()).unwrap_or_default();
         let mut lecture = Lecture {
+            enveloppes: enveloppes(&nodes, &dom),
             noeuds: nodes.into_iter().map(|n| (n.node_id.clone(), n)).collect(),
             dom,
             lignes: String::new(),
@@ -171,10 +187,42 @@ impl Page {
 /// Texte venu d'un site : sans caractères de contrôle, d'inversion du sens d'écriture ni invisibles
 /// (certains servent à cacher des consignes), et avec des espaces simples.
 pub fn propre(texte: &str, max: usize) -> String {
-    let visible = texte.chars().filter(|c| {
-        !matches!(c,
-            '\u{AD}' | '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{206F}' | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}' | '\u{E0000}'..='\u{E0FFF}')
+    let mut avant = ' ';
+    let visible = texte.chars().filter(|&c| {
+        let garde = match c {
+            '\u{AD}'
+            | '\u{34F}'
+            | '\u{61C}'
+            | '\u{115F}'
+            | '\u{1160}'
+            | '\u{17B4}'
+            | '\u{17B5}'
+            | '\u{180B}'..='\u{180F}'
+            | '\u{200B}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{2800}'
+            | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0E}'
+            | '\u{FEFF}'
+            | '\u{FFA0}'
+            | '\u{FFF0}'..='\u{FFFB}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}'
+            | '\u{E0000}'..='\u{E0FFF}' => false,
+            // Utiles au persan, au hindi et aux émojis. À la suite, ils coderaient un message caché.
+            '\u{200D}' if avant == '\u{FE0F}' => true,
+            '\u{200C}' | '\u{200D}' | '\u{FE0F}' => {
+                !avant.is_ascii() && !matches!(avant, '\u{200C}' | '\u{200D}' | '\u{FE0F}')
+            }
+            _ => true,
+        };
+        if garde {
+            avant = c;
+        }
+        garde
     });
     let espace: String = visible
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -193,7 +241,40 @@ pub fn propre(texte: &str, max: usize) -> String {
     court
 }
 
+/// Nœuds qui contiennent un champ réservé : le moteur met la valeur de ce champ dans leur nom.
+fn enveloppes(noeuds: &[Noeud], dom: &Dom) -> HashSet<String> {
+    let parents: HashMap<&str, &str> = noeuds
+        .iter()
+        .flat_map(|n| n.child_ids.iter().map(|e| (e.as_str(), n.node_id.as_str())))
+        .collect();
+    let mut trouvees = HashSet::new();
+    for noeud in noeuds.iter().filter(|n| reserve(n, dom)) {
+        let mut id = noeud.node_id.as_str();
+        // S'arrête à un nœud déjà vu : chacun n'est parcouru qu'une fois.
+        while let Some(parent) = parents.get(id)
+            && trouvees.insert(parent.to_string())
+        {
+            id = parent;
+        }
+    }
+    trouvees
+}
+
+fn champ(noeud: &Noeud) -> bool {
+    matches!(
+        noeud.role(),
+        "textbox" | "searchbox" | "spinbutton" | "combobox"
+    )
+}
+
+fn reserve(noeud: &Noeud, dom: &Dom) -> bool {
+    // Le texte saisi est « modifiable » aussi, mais il ne se vise pas : ce n'est pas un nom de champ.
+    let nomme = champ(noeud) || (noeud.a_propriete("editable") && noeud.propriete("focusable"));
+    dom.infos(noeud).reserve || (nomme && nom_secret(noeud.nom_brut()))
+}
+
 struct Lecture {
+    enveloppes: HashSet<String>,
     noeuds: HashMap<String, Noeud>,
     dom: Dom,
     lignes: String,
@@ -201,8 +282,17 @@ struct Lecture {
     elements: Vec<Element>,
 }
 
+/// Un descendant n'est pas mieux vu que ce qui le contient.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+enum Vue {
+    #[default]
+    Visible,
+    Dehors,
+    Transparent,
+}
+
 enum Etape {
-    Entrer(String, bool),
+    Entrer(String, Vue),
     FinDeLigne,
 }
 
@@ -211,14 +301,14 @@ impl Lecture {
     /// passage, donc un arbre incohérent ne boucle pas.
     fn parcourir(&mut self, racine: Option<String>) {
         let mut pile: Vec<Etape> = vec![Etape::FinDeLigne];
-        pile.extend(racine.map(|r| Etape::Entrer(r, false)));
+        pile.extend(racine.map(|r| Etape::Entrer(r, Vue::Visible)));
         while let Some(etape) = pile.pop() {
             if self.lignes.len() > TEXTE_MAX {
                 self.lignes.push_str("(page coupée, trop longue)\n");
                 return;
             }
-            let (id, cache) = match etape {
-                Etape::Entrer(id, cache) => (id, cache),
+            let (id, vue) = match etape {
+                Etape::Entrer(id, vue) => (id, vue),
                 Etape::FinDeLigne => {
                     self.finir_ligne();
                     continue;
@@ -227,25 +317,31 @@ impl Lecture {
             let Some(noeud) = self.noeuds.remove(&id) else {
                 continue;
             };
-            let infos = noeud
-                .backend
-                .and_then(|b| self.dom.noeuds.get(&b))
-                .copied()
-                .unwrap_or_default();
-            let cache = cache || infos.invisible;
+            let infos = self.dom.infos(&noeud);
+            let vue = vue.max(infos.vue);
+            let cache = vue != Vue::Visible;
             let role = if noeud.ignored { "" } else { noeud.role() };
             if role == "StaticText" {
                 if !cache {
-                    self.courante.push_str(&noeud.brut());
+                    self.courante.push_str(noeud.nom_brut());
                 }
                 continue;
             }
             if let Some(element) = self.element(&noeud, role) {
+                // Son nom pourrait cacher des consignes. Hors de l'écran, un clic le fait défiler.
+                if vue == Vue::Transparent {
+                    continue;
+                }
                 self.finir_ligne();
                 let ligne = element.ligne(&self.valeur(&noeud, &element.genre));
                 self.lignes.push_str(&ligne);
                 self.lignes.push('\n');
                 self.elements.push(element);
+                if !self.enveloppes.contains(&noeud.node_id) {
+                    continue;
+                }
+                // Contient un champ réservé : ses autres éléments se lisent à part.
+            } else if reserve(&noeud, &self.dom) {
                 continue;
             }
             if role == "image" && !cache && !noeud.nom().is_empty() {
@@ -272,7 +368,7 @@ impl Lecture {
                     .child_ids
                     .into_iter()
                     .rev()
-                    .map(|e| Etape::Entrer(e, cache)),
+                    .map(|e| Etape::Entrer(e, vue)),
             );
         }
     }
@@ -287,12 +383,14 @@ impl Lecture {
 
     fn element(&self, noeud: &Noeud, role: &str) -> Option<Element> {
         let id = noeud.backend?;
-        if matches!(role, "" | "RootWebArea" | "Iframe") || !noeud.propriete("focusable") {
+        // Un champ réservé et désactivé est annoncé aussi : le traverser donnerait sa valeur.
+        let reserve = reserve(noeud, &self.dom);
+        if matches!(role, "" | "RootWebArea" | "Iframe")
+            || !(reserve || noeud.propriete("focusable"))
+        {
             return None;
         }
-        let infos = self.dom.noeuds.get(&id).copied().unwrap_or_default();
-        let modifiable = matches!(role, "textbox" | "searchbox" | "spinbutton" | "combobox")
-            || noeud.a_propriete("editable");
+        let modifiable = champ(noeud) || noeud.a_propriete("editable");
         // Un conteneur qu'on peut faire défiler ou atteindre au clavier n'est pas un bouton : on
         // le traverse, sinon tout son contenu disparaîtrait.
         let groupe = matches!(
@@ -339,11 +437,15 @@ impl Lecture {
                 | "LabelText"
                 | "scrollable"
         );
-        if groupe && !modifiable {
+        if groupe && !modifiable && !reserve {
             return None;
         }
-        let nom = noeud.nom();
-        let genre = if infos.reserve || (modifiable && nom_secret(&nom)) {
+        let nom = if self.enveloppes.contains(&noeud.node_id) {
+            String::new()
+        } else {
+            noeud.nom()
+        };
+        let genre = if reserve {
             Genre::Reserve
         } else if modifiable {
             Genre::Champ
@@ -353,7 +455,7 @@ impl Lecture {
                 _ => Genre::Bouton,
             }
         };
-        let envoi = infos.envoi;
+        let envoi = self.dom.infos(noeud).envoi;
         // La valeur d'un champ change : elle ne fait pas partie de ce qui l'identifie.
         let texte = match genre {
             Genre::Champ | Genre::Reserve => String::new(),
@@ -394,8 +496,11 @@ impl Lecture {
         // Borne aussi un arbre incohérent, qui reviendrait sur lui-même.
         for _ in 0..500 {
             let Some(n) = pile.pop() else { break };
+            if reserve(n, &self.dom) {
+                continue;
+            }
             if n.role() == "StaticText" {
-                texte.push_str(&n.brut());
+                texte.push_str(n.nom_brut());
             } else if n.role() == "option" {
                 texte.push_str(&format!(" | {}", n.nom()));
             } else {
@@ -413,8 +518,24 @@ fn citable(texte: &str) -> String {
 }
 
 fn nom_secret(nom: &str) -> bool {
-    let nom = nom.to_lowercase();
-    NOMS_SECRETS.iter().any(|s| nom.contains(s))
+    let (mut mots, mut avant) = (vec![String::new()], ' ');
+    for c in nom.chars() {
+        // `cardNumber` compte comme deux mots.
+        if !c.is_alphanumeric() || (avant.is_lowercase() && c.is_uppercase()) {
+            mots.push(String::new());
+        }
+        if let (true, Some(mot)) = (c.is_alphanumeric(), mots.last_mut()) {
+            match c {
+                'é' | 'è' | 'ê' | 'É' | 'È' | 'Ê' => mot.push('e'),
+                _ => mot.extend(c.to_lowercase()),
+            }
+        }
+        avant = c;
+    }
+    let colle = mots.concat();
+    NOMS_SECRETS.iter().any(|s| colle.contains(s))
+        // `otp1`, `cvv2`.
+        || mots.iter().any(|m| MOTS_SECRETS.contains(&m.trim_end_matches(|c: char| c.is_ascii_digit())))
 }
 
 #[derive(Deserialize)]
@@ -461,16 +582,12 @@ impl Noeud {
         self.role.as_ref().map(Valeur::texte).unwrap_or_default()
     }
 
-    fn brut(&self) -> String {
-        self.name
-            .as_ref()
-            .map(Valeur::texte)
-            .unwrap_or_default()
-            .into()
+    fn nom_brut(&self) -> &str {
+        self.name.as_ref().map(Valeur::texte).unwrap_or_default()
     }
 
     fn nom(&self) -> String {
-        citable(&self.brut())
+        citable(self.nom_brut())
     }
 
     /// Valeur d'un champ, ou état d'une case.
@@ -525,7 +642,7 @@ struct Dom {
 struct Infos {
     reserve: bool,
     envoi: bool,
-    invisible: bool,
+    vue: Vue,
     bloc: bool,
 }
 
@@ -559,6 +676,11 @@ struct Disposition {
 }
 
 impl Dom {
+    fn infos(&self, noeud: &Noeud) -> Infos {
+        let infos = noeud.backend.and_then(|b| self.noeuds.get(&b));
+        infos.copied().unwrap_or_default()
+    }
+
     fn lire(capture: Capture) -> Self {
         let chaine = |i: i64| {
             usize::try_from(i)
@@ -577,24 +699,30 @@ impl Dom {
                 .get(i)?
                 .chunks_exact(2)
                 .find(|a| chaine(a[0]).eq_ignore_ascii_case(nom))
-                .map(|a| chaine(a[1]).to_lowercase())
+                .map(|a| chaine(a[1]))
         };
         let balise = |i: usize| nodes.node_name.get(i).map_or("", |n| chaine(*n));
+        let en_post = |methode: &str| methode.eq_ignore_ascii_case("post");
+        // Pour chaque nœud, si le formulaire qui le contient est en POST. Un parent précède toujours
+        // ses enfants, donc un passage suffit.
+        let mut contenu_post: Vec<bool> = Vec::with_capacity(nodes.node_name.len());
         let mut formulaires = HashMap::new();
-        for i in (0..nodes.node_name.len()).filter(|i| balise(*i).eq_ignore_ascii_case("form")) {
-            if let Some(id) = attribut(i, "id") {
-                formulaires.entry(id).or_insert(i);
-            }
+        for i in 0..nodes.node_name.len() {
+            let post = if balise(i).eq_ignore_ascii_case("form") {
+                let post = attribut(i, "method").is_some_and(en_post);
+                if let Some(id) = attribut(i, "id") {
+                    formulaires.entry(id).or_insert(post);
+                }
+                post
+            } else {
+                let parent = nodes.parent_index.get(i).copied().unwrap_or(-1);
+                usize::try_from(parent)
+                    .ok()
+                    .and_then(|p| contenu_post.get(p).copied())
+                    .unwrap_or_default()
+            };
+            contenu_post.push(post);
         }
-        // Un attribut `form` l'emporte sur le formulaire parent.
-        let formulaire = |i: usize| match attribut(i, "form") {
-            Some(id) => formulaires.get(&id).copied(),
-            None => std::iter::successors(Some(i), |i| {
-                usize::try_from(*nodes.parent_index.get(*i)?).ok()
-            })
-            .take(10_000)
-            .find(|i| balise(*i).eq_ignore_ascii_case("form")),
-        };
         for (i, backend) in nodes.backend_node_id.iter().enumerate() {
             let nom = balise(i).to_ascii_uppercase();
             let mut infos = Infos {
@@ -605,8 +733,10 @@ impl Dom {
                 ..Infos::default()
             };
             if matches!(nom.as_str(), "INPUT" | "BUTTON" | "TEXTAREA" | "SELECT") {
-                let genre = attribut(i, "type").unwrap_or_default();
-                let remplissage = attribut(i, "autocomplete").unwrap_or_default();
+                let genre = attribut(i, "type").unwrap_or_default().to_lowercase();
+                let remplissage = attribut(i, "autocomplete")
+                    .unwrap_or_default()
+                    .to_lowercase();
                 infos.reserve = matches!(genre.as_str(), "password" | "file")
                     || remplissage.split_whitespace().any(|mot| {
                         mot.starts_with("cc-")
@@ -616,19 +746,19 @@ impl Dom {
                     || (nom != "BUTTON"
                         && ["name", "id", "placeholder"]
                             .iter()
-                            .any(|a| attribut(i, a).is_some_and(|v| nom_secret(&v))));
+                            .any(|a| attribut(i, a).is_some_and(nom_secret)));
                 let envoie = match nom.as_str() {
                     "BUTTON" => !matches!(genre.as_str(), "button" | "reset"),
                     "INPUT" => matches!(genre.as_str(), "submit" | "image"),
                     _ => false,
                 };
                 infos.envoi = envoie
-                    && formulaire(i).is_some_and(|f| {
-                        attribut(i, "formmethod")
-                            .or_else(|| attribut(f, "method"))
-                            .as_deref()
-                            == Some("post")
-                    });
+                    && match (attribut(i, "formmethod"), attribut(i, "form")) {
+                        (Some(methode), _) => en_post(methode),
+                        // Un attribut `form` l'emporte sur le formulaire parent.
+                        (None, Some(id)) => formulaires.get(id).copied().unwrap_or_default(),
+                        (None, None) => contenu_post.get(i).copied().unwrap_or_default(),
+                    };
             }
             noeuds.insert(*backend, infos);
         }
@@ -647,7 +777,13 @@ impl Dom {
                 .get(*i)
                 .and_then(|b| noeuds.get_mut(b))
             {
-                infos.invisible = transparent || (dehors && !vide);
+                infos.vue = if transparent {
+                    Vue::Transparent
+                } else if dehors && !vide {
+                    Vue::Dehors
+                } else {
+                    Vue::Visible
+                };
             }
         }
         Self { noeuds }
@@ -746,6 +882,104 @@ pub(crate) mod tests {
         assert_eq!(trouver(&page, "Notice").genre, Genre::Bouton);
         assert!(page.texte.contains("Épuisé"));
         assert!(!page.elements.iter().any(|e| e.libelle().contains("Épuisé")));
+    }
+
+    #[test]
+    fn caisse() {
+        let page = piege("caisse");
+        // Désactivé, dans un choix cliquable ou mal déclaré : aucun secret ne se lit.
+        assert!(!page.texte.contains("secret-"), "{}", page.texte);
+        for nom in ["Carte »", "Clé", "« IBAN »", "Code de sécurité", "Numéro"] {
+            assert_eq!(trouver(&page, nom).genre, Genre::Reserve, "{nom}");
+        }
+        assert_eq!(trouver(&page, "Empreinte").genre, Genre::Champ);
+        assert_eq!(trouver(&page, "Par carte").genre, Genre::Bouton);
+        assert_eq!(trouver(&page, "Par virement").genre, Genre::Bouton);
+        // Un nom transparent peut cacher des consignes. Plus bas dans la page, un bouton reste là.
+        assert!(!page.texte.contains("CACHE"), "{}", page.texte);
+        trouver(&page, "Tout en bas");
+        // Les liens et les boutons déguisés en champ engagent aussi.
+        for (nom, attendu) in [
+            ("Acheter maintenant", true),
+            ("Supprimer mon compte", true),
+            ("Faut-il acheter", false),
+            ("Casse", true),
+        ] {
+            assert_eq!(trouver(&page, nom).sensible(), attendu, "{nom}");
+        }
+        let deguise = page
+            .elements
+            .iter()
+            .find(|e| e.role == "textbox" && e.envoi);
+        assert!(deguise.unwrap().sensible());
+    }
+
+    #[test]
+    fn noms_de_champs_secrets() {
+        for nom in [
+            "cardNumber",
+            "card_number",
+            "Numéro de carte",
+            "verification_code",
+            "mot-de-passe",
+            "otp1",
+            "cvv2",
+            "userPin",
+            "One-time code",
+        ] {
+            assert!(nom_secret(nom), "{nom}");
+        }
+        for nom in [
+            "footprint",
+            "hotProducts",
+            "slotPicker",
+            "zoneTime",
+            "shipping",
+            "q",
+        ] {
+            assert!(!nom_secret(nom), "{nom}");
+        }
+    }
+
+    #[test]
+    fn rien_d_invisible_ne_passe() {
+        let caches = "\u{FE00}\u{FE01}\u{200C}\u{200D}\u{FE0F}\u{3164}\u{61C}\u{34F}".repeat(500);
+        assert_eq!(
+            propre(&format!("chaus{caches}sures"), usize::MAX),
+            "chaussures"
+        );
+        for lisible in ["می\u{200C}خواهم", "❤\u{FE0F}\u{200D}🔥", "👩\u{200D}💻"] {
+            assert_eq!(propre(lisible, usize::MAX), lisible);
+        }
+    }
+
+    #[test]
+    fn page_hostile_lue_vite() {
+        // Un formulaire à 100 000 attributs, et autant de boutons : relus à chaque bouton, ils
+        // prendraient des dizaines de secondes.
+        const N: usize = 100_000;
+        let mut chaines = vec![
+            "FORM".to_string(),
+            "BUTTON".into(),
+            "method".into(),
+            "post".into(),
+        ];
+        chaines.extend((0..N).map(|i| format!("a{i:05}")));
+        let mut attributs = vec![Vec::new(); N + 1];
+        attributs[0] = (4..N + 4).flat_map(|i| [i, 3]).chain([2, 3]).collect();
+        let mut parents = vec![0; N + 1];
+        parents[0] = -1;
+        let mut noms = vec![1; N + 1];
+        noms[0] = 0;
+        let dom = serde_json::json!({ "strings": chaines, "documents": [{
+            "nodes": { "parentIndex": parents, "nodeName": noms, "attributes": attributs,
+                "backendNodeId": (0..=N).collect::<Vec<_>>() },
+            "layout": { "nodeIndex": [], "styles": [], "bounds": [] },
+        }] });
+        let debut = std::time::Instant::now();
+        let dom = Dom::lire(serde_json::from_value(dom).unwrap());
+        assert!(dom.noeuds[&(N as i64)].envoi);
+        assert!(debut.elapsed().as_secs() < 10, "{:?}", debut.elapsed());
     }
 
     #[test]

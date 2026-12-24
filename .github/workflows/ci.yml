@@ -54,12 +54,12 @@ jobs:
           libcef=$(find "$CEF_PATH" -name libcef.so -print -quit)
           LD_LIBRARY_PATH=$(dirname "$libcef") cargo test --locked --workspace
       - run: cargo build --release --locked
-      - run: cargo build --release --locked -p naviguateur-tor
+      - run: cargo build --release --locked -p naviguateur-tor -p naviguateur-mcp
       - run: python3 outils/empaqueter.py paquet --cible linux64 --binaires target/release --sortie dist
       - name: Version d'essais
         run: |
           cargo build --release --locked --features essais --target-dir target-essais
-          cp target/release/naviguateur-tor target-essais/release/
+          cp target/release/{naviguateur-tor,naviguateur-mcp} target-essais/release/
           python3 outils/empaqueter.py paquet --cible linux64 --binaires target-essais/release --sortie dist-essais
       - name: Refus de démarrer sans sandbox utilisable
         run: |
@@ -72,6 +72,8 @@ jobs:
           sudo apparmor_parser -r /etc/apparmor.d/naviguateur
       - run: xvfb-run -a node tests-e2e/essais.mjs dist-essais/naviguateur-linux64 dist/naviguateur-linux64
         timeout-minutes: 8
+      - run: xvfb-run -a node tests-e2e/assistant.mjs dist-essais/naviguateur-linux64
+        timeout-minutes: 5
       - name: Aucune fuite de la fenêtre Tor (mesure du noyau)
         run: sudo env "PATH=$PATH" tests-e2e/fuites.sh dist-essais/naviguateur-linux64 "$USER"
         timeout-minutes: 5
@@ -111,16 +113,18 @@ jobs:
         run: cargo test --locked -p naviguateur-mcp
       - run: python outils/empaqueter.py compilation --cible windows64 --dossier .cache/cef-build
       - run: cargo build --release --lib --locked
-      - run: cargo build --release --locked -p naviguateur-tor
+      - run: cargo build --release --locked -p naviguateur-tor -p naviguateur-mcp
       # Windows ne déplace pas un dossier ouvert : l'installation s'y essaie pour de vrai.
       - run: cargo test --release --locked -p naviguateur-maj
       - run: python outils/empaqueter.py paquet --cible windows64 --binaires target/release --sortie dist
       - run: cargo build --release --lib --locked --features essais --target-dir target-essais
       - run: |
-          Copy-Item target/release/naviguateur-tor.exe target-essais/release/
+          Copy-Item target/release/naviguateur-tor.exe,target/release/naviguateur-mcp.exe target-essais/release/
           python outils/empaqueter.py paquet --cible windows64 --binaires target-essais/release --sortie dist-essais
       - run: node tests-e2e/essais.mjs dist-essais/naviguateur-windows64 dist/naviguateur-windows64
         timeout-minutes: 8
+      - run: node tests-e2e/assistant.mjs dist-essais/naviguateur-windows64
+        timeout-minutes: 5
       - name: Images de la fenêtre commune (temporaire)
         run: |
           pip install pillow

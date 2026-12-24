@@ -5,6 +5,7 @@
 
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 use url::Url;
 use url::form_urlencoded::{Serializer, parse};
@@ -20,14 +21,20 @@ pub enum Reponse {
     Redirection(String),
     /// Ouvrir le profil de ce dossier, puis revenir à la page des profils.
     Profil(PathBuf),
+    /// Ouvrir ou couper l'accès de Claude, puis revenir à sa page.
+    Assistant(bool),
 }
 
-const PAGES: [(&str, &str); 5] = [
+/// L'accès de Claude est ouvert.
+pub static ACCES_ASSISTANT: AtomicBool = AtomicBool::new(false);
+
+const PAGES: [(&str, &str); 6] = [
     ("favoris", "Favoris"),
     ("historique", "Historique"),
     ("telechargements", "Téléchargements"),
     ("profils", "Profils"),
     ("reglages", "Réglages"),
+    ("assistant", "Claude"),
 ];
 const PAR_PAGE: usize = 100;
 const BASCULES: [(Bascule, &str); 3] = [
@@ -50,6 +57,7 @@ ul.liste { list-style: none; padding: 0; }
 ul.liste > li { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: start; justify-content: space-between; padding: .75rem 0; border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent); }
 ul.liste div { flex: 1 1 16rem; min-width: 0; }
 small { display: block; opacity: .8; }
+pre { white-space: pre-wrap; padding: .75rem; border-radius: .5rem; background: color-mix(in srgb, currentColor 8%, transparent); }
 form { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 input, button, select { font: inherit; color: inherit; padding: .35rem .7rem; border: 1px solid color-mix(in srgb, currentColor 55%, transparent); border-radius: .5rem; background: transparent; }
 button, summary { cursor: pointer; }
@@ -94,6 +102,10 @@ pub fn repondre(
         {
             return Ok(Some(Reponse::Profil(dossier)));
         }
+        if page == "assistant" {
+            let ouvrir = parse(corps).any(|p| p.0 == "action" && p.1 == "ouvrir");
+            return Ok(Some(Reponse::Assistant(ouvrir)));
+        }
         let efface = agir(stockage, racine, page, corps)?;
         let mut suite = Serializer::new(String::new());
         if !recherche.is_empty() {
@@ -114,6 +126,7 @@ pub fn repondre(
         "historique" => historique(stockage, &recherche, avant)?,
         "telechargements" => telechargements(stockage)?,
         "profils" => page_profils(racine),
+        "assistant" => page_assistant(racine),
         _ => page_reglages(racine),
     };
     // Le texte venu des sites est échappé : seuls nos formulaires correspondent.
@@ -460,6 +473,46 @@ fn etat_danger(racine: &Path) -> String {
     };
     format!(
         "Un avertissement s'affiche avant d'ouvrir un site signalé. La liste est gardée sur ce PC et aucune adresse visitée n'est envoyée. Dernière mise à jour : {age}."
+    )
+}
+
+fn page_assistant(racine: &Path) -> String {
+    let (etat, action, bouton) = if ACCES_ASSISTANT.load(SeqCst) {
+        (
+            "L'accès est <strong>ouvert</strong>, jusqu'à la fermeture du navigateur.",
+            "couper",
+            "Couper l'accès",
+        )
+    } else {
+        (
+            "L'accès est <strong>fermé</strong>.",
+            "ouvrir",
+            "Ouvrir l'accès",
+        )
+    };
+    let programme = std::env::current_exe().unwrap_or_default();
+    let programme =
+        programme.with_file_name(format!("naviguateur-mcp{}", std::env::consts::EXE_SUFFIX));
+    let programme = programme.to_string_lossy();
+    let donnees = format!("--donnees={}", racine.display());
+    let configuration = serde_json::json!({
+        "mcpServers": { "naviguateur": { "command": programme, "args": [donnees] } }
+    });
+    let configuration = echapper(&format!("{configuration:#}"));
+    let commande = echapper(&format!(
+        r#"claude mcp add naviguateur -- "{programme}" "{donnees}""#
+    ));
+    format!(
+        r#"<p>Claude peut naviguer ici à votre demande, dans ses propres onglets, sans vos comptes. Il vous demande avant d'ouvrir un nouveau site, d'écrire un texte et de cliquer sur un bouton qui engage, comme un achat ou un envoi. Fonction expérimentale.</p>
+<p>Ce qu'il lit est envoyé à Claude. Ses onglets sont en connexion directe : les sites voient votre adresse IP.</p>
+<p>{etat}</p>
+<form method="post"><button name="action" value="{action}">{bouton}</button></form>
+<h2>Relier Claude, une seule fois</h2>
+<p>Claude Desktop : Paramètres, Développeur, Modifier la configuration. Ajoutez ceci au fichier, puis relancez Claude.</p>
+<pre tabindex="0" aria-label="Configuration de Claude Desktop">{configuration}</pre>
+<p>Claude Code : lancez cette commande dans un terminal.</p>
+<pre tabindex="0" aria-label="Commande pour Claude Code">{commande}</pre>
+"#
     )
 }
 

@@ -24,6 +24,16 @@ const DELAI_JETON: Duration = Duration::from_secs(5);
 struct Acces {
     adresse: String,
     jeton: String,
+    /// Rendue par le navigateur. Après un plantage, un autre compte peut reprendre le nom du canal
+    /// Windows : il ne la connaît pas, et la passerelle ne lui envoie rien.
+    preuve: String,
+}
+
+/// Première réponse du navigateur. `refus` : pourquoi il n'y a pas de session.
+#[derive(Serialize, Deserialize)]
+struct Accueil {
+    preuve: String,
+    refus: Option<String>,
 }
 
 /// Retire le fichier d'accès à la fin, quelle qu'en soit la raison.
@@ -49,16 +59,18 @@ where
     let fini = runtime.block_on(async {
         dossier_prive(&dossier)?;
         let mut ecoute = systeme::Ecoute::ouvrir(&dossier)?;
-        let jeton = hasard()?;
+        let (jeton, preuve) = (hasard()?, hasard()?);
         let _fichier = publier(
             &dossier,
             &Acces {
                 adresse: ecoute.adresse.clone(),
                 jeton: jeton.clone(),
+                preuve: preuve.clone(),
             },
         )?;
         let service = Arc::new(Service {
             jeton,
+            preuve,
             journal: dossier.join("journal.jsonl"),
             occupe: AtomicBool::new(false),
             arret: arret.clone(),
@@ -86,6 +98,7 @@ where
 
 struct Service<F> {
     jeton: String,
+    preuve: String,
     journal: PathBuf,
     occupe: AtomicBool,
     arret: Arc<Arret>,
@@ -109,15 +122,8 @@ impl<F: Fn(Arc<Garde>) -> Box<dyn Navigateur> + Send + Sync + 'static> Service<F
             return Err(ErrorKind::PermissionDenied.into());
         }
         if self.occupe.swap(true, SeqCst) {
-            let message = "Une autre session pilote déjà le navigateur.".into();
-            return envoyer(
-                &mut flux,
-                &Reponse {
-                    message,
-                    ..Reponse::default()
-                },
-            )
-            .await;
+            let refus = "Une autre session pilote déjà le navigateur.";
+            return self.accueillir(&mut flux, Some(refus.into())).await;
         }
         let garde = Arc::new(Garde::default());
         let _occupation = Occupation(&self.occupe, garde.clone());
@@ -128,25 +134,9 @@ impl<F: Fn(Arc<Garde>) -> Box<dyn Navigateur> + Send + Sync + 'static> Service<F
         };
         let mut session = match self.pendant(&mut flux, &garde, ouverture).await? {
             Ok(session) => session,
-            Err(message) => {
-                return envoyer(
-                    &mut flux,
-                    &Reponse {
-                        message,
-                        ..Reponse::default()
-                    },
-                )
-                .await;
-            }
+            Err(refus) => return self.accueillir(&mut flux, Some(refus)).await,
         };
-        envoyer(
-            &mut flux,
-            &Reponse {
-                fait: true,
-                ..Reponse::default()
-            },
-        )
-        .await?;
+        self.accueillir(&mut flux, None).await?;
         loop {
             let commande: Commande = recevoir(&mut flux).await?;
             let reponse;
@@ -158,6 +148,15 @@ impl<F: Fn(Arc<Garde>) -> Box<dyn Navigateur> + Send + Sync + 'static> Service<F
                 .await?;
             envoyer(&mut flux, &reponse).await?;
         }
+    }
+
+    async fn accueillir(
+        &self,
+        flux: &mut (impl AsyncWrite + Unpin),
+        refus: Option<String>,
+    ) -> Result<()> {
+        let preuve = self.preuve.clone();
+        envoyer(flux, &Accueil { preuve, refus }).await
     }
 
     /// Exécute sur un autre fil. Si l'assistant part avant la fin, la session est finie : un accord
@@ -189,22 +188,34 @@ impl Connexion {
     /// L'erreur est un message pour l'assistant.
     pub async fn ouvrir(donnees: &Path) -> std::result::Result<Self, String> {
         let acces = lire_acces(donnees).map_err(|_| {
-            "Le navigateur est fermé, ou l'accès de l'assistant n'y est pas activé. L'utilisateur doit l'activer lui-même."
+            "Le navigateur est fermé, ou l'accès de l'assistant n'y est pas activé. L'utilisateur doit l'activer lui-même : menu ☰ puis Claude."
         })?;
         let flux = systeme::connecter(&acces.adresse).await;
         let mut flux = BufReader::new(flux.map_err(|e| format!("Navigateur injoignable : {e}"))?);
         let ouverture = async {
             envoyer(&mut flux, &acces.jeton).await?;
-            recevoir::<Reponse>(&mut flux).await
+            recevoir::<Accueil>(&mut flux).await
         };
         match ouverture.await {
-            Ok(Reponse { fait: true, .. }) => Ok(Self(flux)),
-            Ok(reponse) => Err(reponse.message),
+            Ok(accueil) if accueil.preuve != acces.preuve => {
+                Err("Un autre programme a pris la place du navigateur.".into())
+            }
+            Ok(Accueil { refus: None, .. }) => Ok(Self(flux)),
+            Ok(Accueil {
+                refus: Some(refus), ..
+            }) => Err(refus),
             Err(e) => Err(format!("Session refusée : {e}")),
         }
     }
 
     pub async fn demander(&mut self, commande: &Commande) -> Result<Reponse> {
+        // Envoyée quand même, elle ferait couper la session par le navigateur.
+        if serde_json::to_vec(commande)?.len() as u64 >= LIGNE_MAX {
+            return Ok(Reponse {
+                message: "Texte ou adresse beaucoup trop long.".into(),
+                ..Reponse::default()
+            });
+        }
         envoyer(&mut self.0, commande).await?;
         recevoir(&mut self.0).await
     }

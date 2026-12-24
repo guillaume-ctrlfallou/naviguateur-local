@@ -9,7 +9,7 @@ use super::greffe::{self, Cadre, Nouvelle, Ordre};
 use super::instance::{Espace, EtatTor, instance, ouvrir_espace};
 use super::permissions::{self, Reponse};
 use super::{
-    Contexte, HUB, HUB_EPHEMERE, HUB_TOR, SCHEMA, clients::ClientOnglet, donnees,
+    Contexte, HUB, HUB_EPHEMERE, HUB_TOR, SCHEMA, assistant, clients::ClientOnglet, donnees,
     donnees::PagesInternes, telechargements, veille,
 };
 use crate::adresse::{self, nettoyer};
@@ -89,6 +89,11 @@ struct Interface {
     /// Avec le compte, sous Tor.
     reponses: [LabelButton; 2],
     toujours: [LabelButton; 2],
+    /// Session de Claude : ce qu'il fait ou demande, et le bouton d'arrêt.
+    assistant: Panel,
+    texte_assistant: LabelButton,
+    detail_assistant: Textfield,
+    accords_assistant: [LabelButton; 2],
     zone: Panel,
     pied: Panel,
     statut: LabelButton,
@@ -103,6 +108,8 @@ struct Etat {
     comptes: Option<RequestContext>,
     /// Contexte gardé en mémoire : celui des onglets éphémères, ou de toute la fenêtre Tor.
     memoire: Option<RequestContext>,
+    /// À part : Claude ne doit pas trouver une connexion faite dans un onglet éphémère.
+    assistant: Option<RequestContext>,
     navigateurs: usize,
     /// Nombre d'onglets déjà numérotés.
     numerotes: i32,
@@ -161,9 +168,13 @@ enum Action {
     TailleNormale,
     Imprimer,
     AnnulerTelechargement,
+    Assistant,
+    AssistantAutoriser,
+    AssistantRefuser,
+    AssistantArreter,
 }
 
-const TOUTES: [Action; 32] = [
+const TOUTES: [Action; 36] = [
     Action::NouvelOnglet,
     Action::NouvelEphemere,
     Action::FermerOnglet,
@@ -196,6 +207,10 @@ const TOUTES: [Action; 32] = [
     Action::TailleNormale,
     Action::Imprimer,
     Action::AnnulerTelechargement,
+    Action::Assistant,
+    Action::AssistantAutoriser,
+    Action::AssistantRefuser,
+    Action::AssistantArreter,
 ];
 
 /// (action, touche Windows, maj, ctrl, alt). L'indice sert d'identifiant de commande.
@@ -308,7 +323,10 @@ fn creer_vue(contexte: Contexte, url: &str) -> Option<BrowserView> {
     let contexte_cef = match (instance().espace, contexte) {
         (Espace::Comptes, Contexte::Comptes) => contexte_comptes(),
         // Le contexte global écrit toujours sur le disque : Tor ne s'en sert pas.
-        (Espace::Comptes, Contexte::Ephemere) | (Espace::Tor, Contexte::Tor) => contexte_memoire(),
+        (Espace::Comptes, Contexte::Ephemere) | (Espace::Tor, Contexte::Tor) => {
+            contexte_memoire(|e| &mut e.memoire)
+        }
+        (Espace::Comptes, Contexte::Assistant) => contexte_memoire(|e| &mut e.assistant),
         _ => None,
     };
     let Some(mut contexte_cef) = contexte_cef else {
@@ -317,7 +335,7 @@ fn creer_vue(contexte: Contexte, url: &str) -> Option<BrowserView> {
         return None;
     };
     browser_view_create(
-        Some(&mut ClientOnglet::new()),
+        Some(&mut ClientOnglet::new(contexte == Contexte::Assistant)),
         Some(&url.into()),
         Some(&BrowserSettings::default()),
         None,
@@ -331,6 +349,7 @@ pub fn nouvel_onglet(contexte: Contexte, url: Option<String>, origine: String) {
         Contexte::Comptes => HUB,
         Contexte::Ephemere => HUB_EPHEMERE,
         Contexte::Tor => HUB_TOR,
+        Contexte::Assistant => return,
     };
     if let Some(vue) = creer_vue(contexte, url.as_deref().unwrap_or(hub)) {
         ajouter(vue, contexte, origine);
@@ -355,8 +374,8 @@ fn contexte_comptes() -> Option<RequestContext> {
     nouveau
 }
 
-fn contexte_memoire() -> Option<RequestContext> {
-    if let Some(existant) = ETAT.with_borrow(|e| e.memoire.clone()) {
+fn contexte_memoire(place: fn(&mut Etat) -> &mut Option<RequestContext>) -> Option<RequestContext> {
+    if let Some(existant) = ETAT.with_borrow_mut(|e| place(e).clone()) {
         return Some(existant);
     }
     // Sans cache_path, tout reste en mémoire.
@@ -365,7 +384,7 @@ fn contexte_memoire() -> Option<RequestContext> {
         Some(&mut Filtre::new()),
     );
     regler(nouveau.clone(), false);
-    ETAT.with_borrow_mut(|e| e.memoire = nouveau.clone());
+    ETAT.with_borrow_mut(|e| place(e).clone_from(&nouveau));
     nouveau
 }
 
@@ -679,7 +698,13 @@ pub fn inactifs(delai: Duration) -> Vec<Browser> {
         e.onglets
             .iter()
             .enumerate()
-            .filter(|(i, o)| *i != e.actif && o.vu.elapsed() >= delai && !o.lie && !o.capture)
+            .filter(|(i, o)| {
+                *i != e.actif
+                    && o.vu.elapsed() >= delai
+                    && !o.lie
+                    && !o.capture
+                    && o.contexte != Contexte::Assistant
+            })
             .filter_map(|(_, o)| o.navigateur())
             .collect()
     });
@@ -827,9 +852,11 @@ fn colorer_onglets() {
             (true, Contexte::Comptes) => (0xFF1A5FB4, 0xFFFFFFFF),
             (true, Contexte::Ephemere) => (0xFF613583, 0xFFFFFFFF),
             (true, Contexte::Tor) => (0xFF1B6B3A, 0xFFFFFFFF),
+            (true, Contexte::Assistant) => (0xFF9C4A00, 0xFFFFFFFF),
             (false, Contexte::Comptes) => (0xFFDEDDDA, 0xFF241F31),
             (false, Contexte::Ephemere) => (0xFFE0C8EE, 0xFF241F31),
             (false, Contexte::Tor) => (0xFFCDE8D6, 0xFF241F31),
+            (false, Contexte::Assistant) => (0xFFFBDDC0, 0xFF241F31),
         };
         cadre.set_background_color(fond);
         for bouton in [bouton, fermer] {
@@ -865,6 +892,7 @@ fn rafraichir() {
             None => "Comptes".into(),
         },
         Contexte::Ephemere => "Éphémère".into(),
+        Contexte::Assistant => "Claude, sans compte".into(),
         Contexte::Tor => match ETAT.with_borrow(|e| e.tor.clone()) {
             Some(EtatTor::Pret) => "Routé par Tor".into(),
             Some(EtatTor::Connexion(p)) => format!("Connexion à Tor : {p} %"),
@@ -945,6 +973,7 @@ fn de_la_fenetre(action: Action) -> bool {
             | Historique
             | Telechargements
             | Reglages
+            | Assistant
     )
 }
 
@@ -1034,6 +1063,10 @@ fn agir(action: Action) {
         Action::Profils => page_interne("profils"),
         Action::Reglages => page_interne("reglages"),
         Action::Menu => ouvrir_menu(),
+        Action::Assistant => page_interne("assistant"),
+        Action::AssistantAutoriser => assistant::repondre(true),
+        Action::AssistantRefuser => assistant::repondre(false),
+        Action::AssistantArreter => assistant::couper_acces(),
         Action::Chercher => {
             if let Some(ui) = interface() {
                 ui.recherche.set_visible(1);
@@ -1188,6 +1221,7 @@ fn ouvrir_menu() {
         menu.add_separator();
         ajouter("Profils", Action::Profils);
         ajouter("Réglages", Action::Reglages);
+        ajouter("Claude", Action::Assistant);
     }
     let cadre = ui.menu.bounds_in_screen();
     let coin = Point {
@@ -1225,6 +1259,9 @@ fn valider_adresse() {
         return;
     };
     statut("");
+    if vue_active().is_some_and(|(_, contexte)| contexte == Contexte::Assistant) {
+        return statut("Cet onglet est à Claude. Ouvrez le vôtre pour aller ailleurs.");
+    }
     if instance().espace == Espace::Tor
         && bascule::est_service(&url)
         && bascule::choix(&url, &reglages::lire(&instance().racine)) != Bascule::Tor
@@ -1239,6 +1276,121 @@ fn valider_adresse() {
         }
         vue.request_focus();
     }
+}
+
+// --- Onglets de Claude ---
+
+/// En arrière-plan : la page affichée et le clavier restent à l'utilisateur. Rend son numéro.
+pub fn ouvrir_assistant() -> Option<i32> {
+    let ui = interface()?;
+    if ETAT.with_borrow(|e| e.fermeture) {
+        return None;
+    }
+    let vue = creer_vue(Contexte::Assistant, "about:blank")?;
+    let numero = ETAT.with_borrow_mut(|e| {
+        e.numerotes += 1;
+        e.numerotes
+    });
+    // La taille d'une page visible : la garde refuse de cliquer sur ce qui n'a pas de place.
+    let mut cadre = ui.zone.bounds();
+    (cadre.x, cadre.y) = (0, 0);
+    inserer(
+        numero,
+        Some(vue.clone()),
+        Contexte::Assistant,
+        String::new(),
+    )?;
+    vue.set_bounds(Some(&cadre));
+    vue.set_visible(0);
+    disposer(&ui);
+    Some(numero)
+}
+
+fn indice_assistant(numero: i32) -> Option<usize> {
+    ETAT.with_borrow(|e| {
+        e.onglets
+            .iter()
+            .position(|o| o.contexte == Contexte::Assistant && o.numero == numero)
+    })
+}
+
+pub fn navigateur_assistant(numero: i32) -> Option<Browser> {
+    let indice = indice_assistant(numero)?;
+    ETAT.with_borrow(|e| e.onglets[indice].navigateur())
+}
+
+pub fn numero_assistant(navigateur: Option<&mut Browser>) -> Option<i32> {
+    let indice = indice_de(navigateur)?;
+    ETAT.with_borrow(|e| {
+        let onglet = &e.onglets[indice];
+        (onglet.contexte == Contexte::Assistant).then_some(onglet.numero)
+    })
+}
+
+/// Ferme cet onglet de Claude, ou tous, avec leurs cookies.
+pub fn fermer_assistant(numero: Option<i32>) {
+    let (seuls, fermeture) = ETAT.with_borrow(|e| {
+        let seuls = e.onglets.iter().all(|o| o.contexte == Contexte::Assistant);
+        (seuls && !e.onglets.is_empty(), e.fermeture)
+    });
+    // Sans autre onglet, la fenêtre se fermerait avec eux.
+    if seuls && !fermeture {
+        nouvel_onglet(Contexte::principal(), None, String::new());
+    }
+    while let Some(indice) = ETAT.with_borrow(|e| {
+        e.onglets.iter().position(|o| {
+            o.contexte == Contexte::Assistant && numero.is_none_or(|numero| o.numero == numero)
+        })
+    }) {
+        retirer(indice);
+    }
+    if numero.is_none() {
+        let contexte = ETAT.with_borrow_mut(|e| e.assistant.take());
+        drop(contexte);
+    }
+}
+
+/// `texte` : ce que Claude fait ou demande, ou `None` hors session. `question` : attend une réponse,
+/// avec le texte entier à vérifier s'il y en a un.
+pub fn montrer_assistant(texte: Option<&str>, question: Option<Option<&str>>) {
+    let Some(ui) = interface() else { return };
+    if question.is_some() {
+        quitter_plein_ecran(&ui);
+    }
+    if let Some(texte) = texte {
+        let texte = nettoyer(texte, 220).as_str().into();
+        ui.texte_assistant.set_text(Some(&texte));
+        ui.texte_assistant.set_accessible_name(Some(&texte));
+    }
+    let detail = question.flatten();
+    ui.detail_assistant
+        .set_text(Some(&detail.unwrap_or_default().into()));
+    ui.detail_assistant.select_range(Some(&Range::default()));
+    ui.detail_assistant.set_visible(detail.is_some() as i32);
+    let [autoriser, refuser] = &ui.accords_assistant;
+    let choix = autoriser.parent_view();
+    // Remises à chaque fois : Chromium reprend celles du thème quand la fenêtre s'affiche.
+    let fond = if question.is_some() {
+        0xFFFFD866
+    } else {
+        0xFFFBDDC0
+    };
+    for vue in [
+        Some(View::from(&ui.assistant)),
+        Some(View::from(&ui.texte_assistant)),
+        ui.texte_assistant.parent_view(),
+        choix.clone(),
+    ] {
+        vue.inspect(|vue| vue.set_background_color(fond));
+    }
+    ui.texte_assistant.set_enabled_text_colors(0xFF241F31);
+    for bouton in [autoriser, refuser] {
+        bouton.set_background_color(0xFFFFFFFF);
+        bouton.set_enabled_text_colors(0xFF241F31);
+    }
+    choix.inspect(|vue| vue.set_visible(question.is_some() as i32));
+    ui.assistant.set_visible(texte.is_some() as i32);
+    disposer(&ui);
 }
 
 // --- Événements venus des pages ---
@@ -1301,6 +1453,7 @@ fn etiqueter(indice: usize) {
     let mut prefixe = String::new();
     match contexte {
         Contexte::Ephemere => prefixe.push_str("[Éph.] "),
+        Contexte::Assistant => prefixe.push_str("[Claude] "),
         // Dans la fenêtre commune, la couleur seule ne suffirait pas.
         Contexte::Tor if instance().espace == Espace::Comptes => prefixe.push_str("[Tor] "),
         _ => {}
@@ -1326,8 +1479,16 @@ fn etiqueter(indice: usize) {
 
 pub fn plein_ecran(navigateur: Option<&mut Browser>, actif: bool) {
     let Some(ui) = interface() else { return };
+    let mut navigateur = navigateur.cloned();
+    // Le bouton d'arrêt doit rester visible.
+    if actif && numero_assistant(navigateur.as_mut()).is_some() {
+        if let Some(hote) = navigateur.and_then(|n| n.host()) {
+            hote.exit_fullscreen(1);
+        }
+        return;
+    }
     // Un onglet en arrière-plan ne peut pas masquer l'interface.
-    if actif && indice_de(navigateur) != Some(ETAT.with_borrow(|e| e.actif)) {
+    if actif && indice_de(navigateur.as_mut()) != Some(ETAT.with_borrow(|e| e.actif)) {
         return;
     }
     ui.barre_onglets.set_visible(!actif as i32);
@@ -1445,7 +1606,8 @@ pub fn aiguiller(
     let source = if site_affiche { affichee } else { origine };
     let reglages = reglages::lire(&instance().racine);
     match contexte {
-        Contexte::Ephemere => false,
+        // Pour Claude, `assistant::navigation` a déjà décidé.
+        Contexte::Ephemere | Contexte::Assistant => false,
         Contexte::Comptes => {
             let sort = voulue.is_none()
                 && bascule::quitte_comptes(&source, site_affiche, cible, &reglages);
@@ -1711,7 +1873,8 @@ wrap_task! {
 
 fn retirer(indice: usize) {
     let Some(ui) = interface() else { return };
-    let (onglet, actif, vide, contexte) = ETAT.with_borrow_mut(|e| {
+    let (onglet, actif, vide, contexte, affiche) = ETAT.with_borrow_mut(|e| {
+        let affiche = indice == e.actif || e.fermeture;
         let onglet = e.onglets.remove(indice);
         let dernier = e.onglets.len().saturating_sub(1);
         let mut actif = if indice < e.actif {
@@ -1735,9 +1898,9 @@ fn retirer(indice: usize) {
         let garder = e
             .onglets
             .iter()
-            .any(|o| o.contexte != Contexte::Comptes && !o.distant());
+            .any(|o| matches!(o.contexte, Contexte::Ephemere | Contexte::Tor) && !o.distant());
         let contexte = if garder { None } else { e.memoire.take() };
-        (onglet, actif, vide, contexte)
+        (onglet, actif, vide, contexte, affiche)
     });
     ui.barre_onglets
         .remove_child_view(Some(&mut View::from(&onglet.cadre)));
@@ -1745,6 +1908,9 @@ fn retirer(indice: usize) {
         ui.zone.remove_child_view(Some(&mut View::from(vue)));
     }
     greffe::dire(Nouvelle::Ferme(onglet.numero));
+    if onglet.contexte == Contexte::Assistant {
+        assistant::oublier(onglet.numero);
+    }
     // Libérer la dernière référence à la vue détruit la page, puis ses données en mémoire.
     drop(onglet);
     drop(contexte);
@@ -1752,8 +1918,11 @@ fn retirer(indice: usize) {
         ui.fenetre.close();
     } else {
         ajuster_onglets(&ui);
-        activer(actif);
-        focus_page();
+        // Un onglet fermé en arrière-plan ne doit pas interrompre une saisie.
+        if affiche {
+            activer(actif);
+            focus_page();
+        }
     }
 }
 
@@ -1937,6 +2106,55 @@ fn construire(fenetre: &Window) -> Option<Interface> {
     question.add_child_view(Some(&mut View::from(&choix)));
     question.set_visible(0);
 
+    let assistant = panel_create(None)?;
+    assistant.set_to_box_layout(Some(&BoxLayoutSettings {
+        inside_border_insets: Insets {
+            top: 6,
+            left: 12,
+            bottom: 6,
+            right: 12,
+        },
+        between_child_spacing: 6,
+        cross_axis_alignment: AxisAlignment::STRETCH,
+        ..Default::default()
+    }))?;
+    let ligne = panel_create(None)?;
+    rangee(&ligne)?;
+    // Avant le texte : même long, il ne pousse pas l'arrêt hors de la fenêtre.
+    let arreter = bouton_action(
+        "Arrêter Claude",
+        "Arrêter Claude et fermer ses onglets",
+        Action::AssistantArreter,
+    )?;
+    ligne.add_child_view(Some(&mut View::from(&arreter)));
+    let texte_assistant = label_button_create(Some(&mut DelegueBouton::new()), None)?;
+    ligne.add_child_view(Some(&mut View::from(&texte_assistant)));
+    assistant.add_child_view(Some(&mut View::from(&ligne)));
+    let detail_assistant = textfield_create(None)?;
+    detail_assistant.set_read_only(1);
+    detail_assistant.set_accessible_name(Some(&"Texte entier de la demande de Claude".into()));
+    assistant.add_child_view(Some(&mut View::from(&detail_assistant)));
+    let accords_assistant = [
+        bouton_action(
+            "Autoriser",
+            "Autoriser cette demande de Claude",
+            Action::AssistantAutoriser,
+        )?,
+        bouton_action(
+            "Refuser",
+            "Refuser cette demande de Claude",
+            Action::AssistantRefuser,
+        )?,
+    ];
+    let choix = panel_create(None)?;
+    rangee(&choix)?;
+    for bouton in &accords_assistant {
+        bouton.set_font_list(Some(&gras));
+        choix.add_child_view(Some(&mut View::from(bouton)));
+    }
+    assistant.add_child_view(Some(&mut View::from(&choix)));
+    assistant.set_visible(0);
+
     let demande = panel_create(None)?;
     rangee(&demande)?;
     let texte_demande = label_button_create(Some(&mut DelegueBouton::new()), None)?;
@@ -1977,6 +2195,7 @@ fn construire(fenetre: &Window) -> Option<Interface> {
     fenetre.add_child_view(Some(&mut View::from(&recherche)));
     fenetre.add_child_view(Some(&mut View::from(&demande)));
     fenetre.add_child_view(Some(&mut View::from(&question)));
+    fenetre.add_child_view(Some(&mut View::from(&assistant)));
     fenetre.add_child_view(Some(&mut vue_zone));
     fenetre.add_child_view(Some(&mut View::from(&pied)));
     colonne.set_flex_for_view(Some(&mut vue_zone), 1);
@@ -2004,6 +2223,10 @@ fn construire(fenetre: &Window) -> Option<Interface> {
         texte_question,
         reponses,
         toujours,
+        assistant,
+        texte_assistant,
+        detail_assistant,
+        accords_assistant,
         zone,
         pied,
         statut,
@@ -2075,6 +2298,7 @@ wrap_window_delegate! {
             telechargements::arreter();
             veille::arreter();
             greffe::arreter();
+            assistant::fenetre_fermee();
             if vide {
                 quit_message_loop();
             }

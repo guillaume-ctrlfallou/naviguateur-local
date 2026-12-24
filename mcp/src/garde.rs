@@ -1,14 +1,14 @@
 //! Ce que l'assistant a le droit de faire. Refus par défaut, et l'utilisateur tranche le reste.
 
 use crate::page::{Element, propre};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Mutex, MutexGuard};
 use tokio::sync::watch;
 use url::{Host, Url};
 
-/// Au-delà, un texte redemande l'accord, même sur un site où la saisie est permise : c'est par là
-/// qu'une page piégée ferait sortir une conversation entière.
+/// Caractères écrits sur un site après un accord, avant de le redemander. C'est un total : par petits
+/// morceaux, une page piégée ferait sinon sortir une conversation entière.
 const SAISIE_LIBRE: usize = 200;
 
 /// Bouton d'arrêt. Définitif : pour reprendre, l'utilisateur réactive l'accès dans le navigateur.
@@ -45,13 +45,13 @@ pub enum Question {
     Site { site: String, url: String },
     /// Envoyer cette adresse, écrite par l'assistant, à un site déjà permis. Pour cette fois.
     Adresse { site: String, url: String },
-    /// Écrire ce texte. L'accord vaut ensuite pour les textes courts sur ce site.
+    /// Écrire ce texte. L'accord vaut ensuite pour quelques textes courts sur ce site.
     Saisie {
         site: String,
         champ: String,
         texte: String,
     },
-    /// Cliquer sur un bouton qui engage. Pour cette fois.
+    /// Cliquer sur un élément qui engage, ou dont le clic envoie un formulaire. Pour cette fois.
     Clic { site: String, bouton: String },
 }
 
@@ -65,22 +65,36 @@ pub struct Garde {
 #[derive(Default)]
 struct Etat {
     sites: HashSet<String>,
-    saisies: HashSet<String>,
+    /// Caractères qui restent à écrire sans question, par site où la saisie est permise.
+    saisies: HashMap<String, usize>,
     liens: HashSet<Url>,
-    bloquee: Option<(i32, Url)>,
+    /// Dernier chargement annulé de chaque onglet.
+    bloquees: HashMap<i32, Bloquee>,
+    /// Onglets dont le prochain envoi de formulaire est permis.
+    envois: HashSet<i32>,
+}
+
+/// Chargement annulé, en attente de l'accord de l'utilisateur.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct Bloquee {
+    pub url: Url,
+    pub envoi: bool,
 }
 
 impl Garde {
     /// À appeler avant chaque chargement du cadre principal d'un onglet de l'assistant, redirections
-    /// et clics compris. `false` : annuler. La session demandera alors l'accord et rouvrira.
-    pub fn navigation(&self, onglet: i32, url: &Url) -> bool {
+    /// et clics compris. `envoi` : la méthode n'est pas GET. `false` : annuler. La session demandera
+    /// alors l'accord, puis rouvrira l'adresse ou refera le clic.
+    pub fn navigation(&self, onglet: i32, url: &Url, envoi: bool) -> bool {
         if self.est_finie() || refus(url).is_some() {
             return false;
         }
         let mut etat = self.etat();
-        let permise = etat.sites.contains(&site(url));
+        // Vers un nouveau site, l'accord d'envoi n'est pas consommé : il servira au clic refait.
+        let permise = etat.sites.contains(&site(url)) && (!envoi || etat.envois.remove(&onglet));
         if !permise {
-            etat.bloquee = Some((onglet, url.clone()));
+            let url = url.clone();
+            etat.bloquees.insert(onglet, Bloquee { url, envoi });
         }
         permise
     }
@@ -94,11 +108,24 @@ impl Garde {
         self.finie.store(true, SeqCst);
     }
 
-    pub(crate) fn prendre_bloquee(&self, onglet: i32) -> Option<Url> {
+    pub(crate) fn prendre_bloquee(&self, onglet: i32) -> Option<Bloquee> {
+        self.etat().bloquees.remove(&onglet)
+    }
+
+    /// Permet un seul envoi de formulaire dans cet onglet.
+    pub(crate) fn permettre_envoi(&self, onglet: i32) {
+        self.etat().envois.insert(onglet);
+    }
+
+    /// Rend vrai si l'envoi permis n'avait pas servi.
+    pub(crate) fn retirer_envoi(&self, onglet: i32) -> bool {
+        self.etat().envois.remove(&onglet)
+    }
+
+    pub(crate) fn oublier(&self, onglet: i32) {
         let mut etat = self.etat();
-        etat.bloquee
-            .take_if(|(o, _)| *o == onglet)
-            .map(|(_, url)| url)
+        etat.bloquees.remove(&onglet);
+        etat.envois.remove(&onglet);
     }
 
     pub(crate) fn permettre_site(&self, url: &Url) {
@@ -112,7 +139,7 @@ impl Garde {
     }
 
     pub(crate) fn permettre_saisie(&self, url: &Url) {
-        self.etat().saisies.insert(site(url));
+        self.etat().saisies.insert(site(url), SAISIE_LIBRE);
     }
 
     /// Liens d'une page lue : les suivre n'apprend rien au site sur la conversation.
@@ -122,7 +149,7 @@ impl Garde {
 
     /// Question à poser avant d'ouvrir `url`, s'il en faut une. `suivie` : l'adresse vient de la page.
     pub(crate) fn question_adresse(&self, url: &Url, suivie: bool) -> Option<Question> {
-        let etat = self.etat();
+        let mut etat = self.etat();
         let (site, affichee) = (site(url), propre(url.as_str(), usize::MAX));
         if !etat.sites.contains(&site) {
             return Some(Question::Site {
@@ -131,8 +158,10 @@ impl Garde {
             });
         }
         let nue = url.path() == "/" && url.query().is_none() && url.fragment().is_none();
-        let courte = etat.saisies.contains(&site) && url.as_str().len() <= SAISIE_LIBRE;
-        (!suivie && !nue && !courte && !etat.liens.contains(url)).then_some(Question::Adresse {
+        if suivie || nue || etat.liens.contains(url) || etat.depenser(&site, url.as_str().len()) {
+            return None;
+        }
+        Some(Question::Adresse {
             site,
             url: affichee,
         })
@@ -145,7 +174,7 @@ impl Garde {
         texte: &str,
     ) -> Option<Question> {
         let site = site(url);
-        if self.etat().saisies.contains(&site) && texte.chars().count() <= SAISIE_LIBRE {
+        if self.etat().depenser(&site, texte.chars().count()) {
             return None;
         }
         Some(Question::Saisie {
@@ -165,6 +194,17 @@ impl Garde {
 
     fn etat(&self) -> MutexGuard<'_, Etat> {
         self.etat.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Etat {
+    /// Retire ces caractères de ce qui peut encore être écrit sans question. Faux s'il en reste trop peu.
+    fn depenser(&mut self, site: &str, caracteres: usize) -> bool {
+        let reste = self
+            .saisies
+            .get(site)
+            .and_then(|r| r.checked_sub(caracteres));
+        reste.map(|r| self.saisies.insert(site.into(), r)).is_some()
     }
 }
 
@@ -248,10 +288,18 @@ mod tests {
     #[test]
     fn un_site_se_permet_une_fois() {
         let garde = Garde::default();
-        assert!(!garde.navigation(1, &url("https://exemple.fr/a")));
-        assert_eq!(garde.prendre_bloquee(2), None);
-        assert_eq!(garde.prendre_bloquee(1), Some(url("https://exemple.fr/a")));
+        // Chaque onglet garde son chargement : l'un ne fait pas oublier celui de l'autre.
+        for onglet in [1, 2] {
+            let demandee = url(&format!("https://exemple.fr/{onglet}"));
+            assert!(!garde.navigation(onglet, &demandee, false));
+        }
+        assert_eq!(
+            garde.prendre_bloquee(1).unwrap().url,
+            url("https://exemple.fr/1")
+        );
         assert_eq!(garde.prendre_bloquee(1), None);
+        garde.oublier(2);
+        assert_eq!(garde.prendre_bloquee(2), None);
 
         garde.permettre_site(&url("https://exemple.fr/"));
         for (adresse, permise) in [
@@ -261,12 +309,29 @@ mod tests {
             ("https://autre.exemple.fr/", false),
             ("https://exemple.fr.pirate.fr/", false),
         ] {
-            assert_eq!(garde.navigation(1, &url(adresse)), permise, "{adresse}");
+            assert_eq!(
+                garde.navigation(1, &url(adresse), false),
+                permise,
+                "{adresse}"
+            );
         }
         garde.permettre_site(&url("http://ancien.fr/"));
-        assert!(garde.navigation(1, &url("https://www.ancien.fr/")));
+        assert!(garde.navigation(1, &url("https://www.ancien.fr/"), false));
         garde.finir();
-        assert!(!garde.navigation(1, &url("https://exemple.fr/")));
+        assert!(!garde.navigation(1, &url("https://exemple.fr/"), false));
+    }
+
+    #[test]
+    fn un_envoi_se_permet_une_fois_par_onglet() {
+        let (garde, ici) = (Garde::default(), url("https://exemple.fr/"));
+        garde.permettre_site(&ici);
+        assert!(!garde.navigation(1, &ici, true));
+        assert!(garde.prendre_bloquee(1).unwrap().envoi);
+        garde.permettre_envoi(1);
+        assert!(!garde.navigation(2, &ici, true));
+        assert!(!garde.navigation(1, &url("https://autre.fr/"), true));
+        assert!(garde.navigation(1, &ici, true));
+        assert!(!garde.navigation(1, &ici, true));
     }
 
     #[test]
@@ -295,12 +360,19 @@ mod tests {
         let (garde, page) = (Garde::default(), piege("boutique"));
         let champ = trouver(&page, "Rechercher");
         assert!(garde.question_saisie(&page.url, &champ, "a").is_some());
+        garde.permettre_site(&page.url);
         garde.permettre_saisie(&page.url);
-        assert_eq!(garde.question_saisie(&page.url, &champ, "a"), None);
-        assert!(
+        let demande = |n: usize| {
             garde
-                .question_saisie(&page.url, &champ, &"a".repeat(201))
+                .question_saisie(&page.url, &champ, &"a".repeat(n))
                 .is_some()
-        );
+        };
+        assert!(demande(201));
+        // Par morceaux, le total compte, adresses comprises.
+        assert!(!demande(100));
+        let adresse = page.url.join(&"a".repeat(50)).unwrap();
+        assert_eq!(garde.question_adresse(&adresse, false), None);
+        assert!(demande(100));
+        assert!(garde.question_adresse(&adresse, false).is_some());
     }
 }

@@ -25,11 +25,17 @@ const JOURNAL_MAX: u64 = 1 << 20;
 ///
 /// À la charge de celui qui l'écrit :
 /// - les onglets sont sans compte, et leurs téléchargements et permissions sont refusés ;
-/// - chaque chargement du cadre principal passe par `Garde::navigation` ;
+/// - chaque chargement du cadre principal passe par `Garde::navigation`, avec sa méthode ;
+/// - un chargement annulé par `Garde::navigation` n'est pas une erreur : l'action rend `Ok`, et la
+///   session pose alors la question ;
+/// - chaque appel a un délai, même si la page charge sans fin, et rend une erreur dès
+///   `Garde::est_finie` : sinon la place de la session resterait prise. Les dialogues de la page
+///   (`alert`, `confirm`) se ferment seuls, sans accord ;
 /// - une pop-up s'ouvre dans le même onglet, donc passe par là aussi ;
 /// - un clic vérifie que l'élément est bien celui affiché à cet endroit ;
 /// - une erreur rendue ne contient aucun texte venu d'un site ;
-/// - une question est affichée hors de la page, et vaut « non » au bout d'un moment ou dès que
+/// - un retour à la ligne dans un champ n'est jamais une touche Entrée, qui enverrait le formulaire ;
+/// - une question est affichée hors de la page, avec tout son texte et sa longueur, et vaut « non » au bout d'un moment ou dès que
 ///   `Garde::est_finie`.
 pub trait Navigateur: Send {
     fn demander(&mut self, question: &Question) -> bool;
@@ -49,9 +55,25 @@ pub struct Session {
     garde: Arc<Garde>,
     arret: Arc<Arret>,
     journal: Journal,
-    /// Onglets ouverts par l'assistant, avec la dernière page qu'il y a lue. Il n'en voit aucun autre.
-    onglets: Vec<(i32, Option<Page>)>,
+    /// Onglets ouverts par l'assistant. Il n'en voit aucun autre.
+    onglets: Vec<Onglet>,
     refus: u32,
+}
+
+struct Onglet {
+    id: i32,
+    /// Dernière page lue par l'assistant.
+    lue: Option<Page>,
+    /// Dernière action, si c'est un clic : à refaire s'il a mené à un envoi retenu.
+    clic: Option<Clic>,
+}
+
+#[derive(Clone)]
+struct Clic {
+    page: Page,
+    element: Element,
+    /// L'utilisateur l'a accepté : pas de seconde question pour l'envoi qui suit.
+    accord: bool,
 }
 
 type Resultat<T = Reponse> = Result<T, String>;
@@ -101,9 +123,9 @@ impl Session {
 
     fn lister(&mut self) -> Resultat {
         let mut contenu = String::new();
-        for onglet in self.onglets.iter().map(|(o, _)| *o).collect::<Vec<_>>() {
+        for onglet in self.onglets.iter().map(|o| o.id).collect::<Vec<_>>() {
             let ligne = match self.navigateur.page(onglet) {
-                Ok(page) => format!("{onglet} : {} ({})\n", page.titre, page.url),
+                Ok(page) => format!("{onglet} : {} ({})\n", page.titre, affichee(&page.url)),
                 Err(erreur) => format!("{onglet} : {erreur}\n"),
             };
             contenu.push_str(&ligne);
@@ -137,34 +159,88 @@ impl Session {
             self.noter("ouvrir", Some(url), "interdit")?;
             return Err(format!("Adresse refusée : {raison}."));
         }
-        if let Some(question) = self.garde.question_adresse(url, suivie) {
-            self.demander(&question)?;
-            self.garde.permettre_site(url);
+        self.accorder_adresse(url, suivie)?;
+        if let Some(onglet) = onglet {
+            self.oublier_clic(onglet)?;
         }
         self.noter("ouvrir", Some(url), "fait")?;
         let ouvert = self.navigateur.ouvrir(onglet, url)?;
         if onglet.is_none() {
-            self.onglets.push((ouvert, None));
+            self.onglets.push(Onglet {
+                id: ouvert,
+                lue: None,
+                clic: None,
+            });
         }
         self.suite(ouvert, format!("Onglet {ouvert} : page ouverte."))
     }
 
-    /// Fin d'une action : si elle menait à un nouveau site, l'accord se demande maintenant.
-    fn suite(&mut self, onglet: i32, message: String) -> Resultat {
-        match self.garde.prendre_bloquee(onglet) {
-            Some(url) => self.charger(Some(onglet), &url, true),
-            None => Ok(Reponse {
-                fait: true,
-                message,
-                contenu: None,
-            }),
+    fn accorder_adresse(&mut self, url: &Url, suivie: bool) -> Resultat<()> {
+        if let Some(question) = self.garde.question_adresse(url, suivie) {
+            if url.as_str().len() > ADRESSE_MAX {
+                return Err("Cette page mène à un nouveau site par une adresse trop longue pour être vérifiée.".into());
+            }
+            self.demander(&question)?;
+            self.garde.permettre_site(url);
         }
+        Ok(())
+    }
+
+    /// Une autre action que le clic commence : l'accord donné à celui-ci ne vaut plus.
+    fn oublier_clic(&mut self, onglet: i32) -> Resultat<()> {
+        self.onglet(onglet)?.clic = None;
+        self.garde.oublier(onglet);
+        Ok(())
+    }
+
+    /// Fin d'une action : si elle menait à un nouveau site ou à un envoi, l'accord se demande
+    /// maintenant.
+    fn suite(&mut self, onglet: i32, message: String) -> Resultat {
+        while let Some(bloquee) = self.garde.prendre_bloquee(onglet) {
+            if !bloquee.envoi {
+                return self.charger(Some(onglet), &bloquee.url, true);
+            }
+            let Some(mut clic) = self.onglet(onglet)?.clic.clone() else {
+                return Ok(fait(format!(
+                    "{message} La page a voulu envoyer un formulaire d'elle-même : c'est annulé."
+                )));
+            };
+            // Refaire le clic enverrait deux fois ce qui est déjà parti.
+            if clic.accord && !self.garde.retirer_envoi(onglet) {
+                return Ok(fait(format!(
+                    "{message} Un premier envoi est parti, un second a été annulé. Relisez la page avant de recommencer."
+                )));
+            }
+            self.accorder_adresse(&bloquee.url, true)?;
+            if !clic.accord {
+                self.demander(&Question::Clic {
+                    site: site(&clic.page.url),
+                    bouton: clic.element.libelle(),
+                })?;
+                clic.accord = true;
+            }
+            self.inchange(onglet, &clic.page, &clic.element)?;
+            self.refaire(onglet, clic)?;
+        }
+        Ok(fait(message))
+    }
+
+    /// Clique, en permettant l'envoi qui suit si l'utilisateur a accepté ce clic.
+    fn refaire(&mut self, onglet: i32, clic: Clic) -> Resultat<()> {
+        self.oublier_clic(onglet)?;
+        self.noter("cliquer", Some(&clic.page.url), "fait")?;
+        if clic.accord {
+            self.garde.permettre_envoi(onglet);
+        }
+        let id = clic.element.id;
+        self.onglet(onglet)?.clic = Some(clic);
+        self.navigateur.cliquer(onglet, id)
     }
 
     fn lire(&mut self, onglet: i32, numero: usize) -> Resultat {
         self.onglet(onglet)?;
         // Une page peut avoir voulu partir ailleurs depuis la dernière action.
-        self.suite(onglet, String::new())?;
+        let suite = self.suite(onglet, String::new())?.message;
         let page = self.navigateur.page(onglet)?;
         self.noter("lire", Some(&page.url), "fait")?;
         self.garde
@@ -180,11 +256,13 @@ impl Session {
             .skip((debut - 1) * LECTURE)
             .take(LECTURE)
             .collect();
-        let contenu = format!("{}\n{}\n\n{texte}", page.titre, page.url);
-        self.onglet(onglet)?.1 = Some(page);
+        let contenu = format!("{}\n{}\n\n{texte}", page.titre, affichee(&page.url));
+        self.onglet(onglet)?.lue = Some(page);
         Ok(Reponse {
             fait: true,
-            message: format!("Onglet {onglet}, partie {debut} sur {total}."),
+            message: format!("{suite} Onglet {onglet}, partie {debut} sur {total}.")
+                .trim_start()
+                .into(),
             contenu: Some(contenu),
         })
     }
@@ -202,12 +280,20 @@ impl Session {
             }
             _ => {}
         }
-        if let Some(question) = self.garde.question_clic(&page.url, &element) {
-            self.demander(&question)?;
+        let question = self.garde.question_clic(&page.url, &element);
+        if let Some(question) = &question {
+            self.demander(question)?;
             self.inchange(onglet, &page, &element)?;
         }
-        self.noter("cliquer", Some(&page.url), "fait")?;
-        self.navigateur.cliquer(onglet, id)?;
+        let accord = question.is_some();
+        self.refaire(
+            onglet,
+            Clic {
+                page,
+                element,
+                accord,
+            },
+        )?;
         self.suite(
             onglet,
             format!("Clic fait sur l'élément {id}. Relisez la page."),
@@ -234,13 +320,15 @@ impl Session {
             self.garde.permettre_saisie(&page.url);
             self.inchange(onglet, &page, &element)?;
         }
+        self.oublier_clic(onglet)?;
         self.noter("remplir", Some(&page.url), "fait")?;
         self.navigateur.remplir(onglet, id, &texte)?;
         self.suite(onglet, format!("Champ {id} rempli."))
     }
 
     fn retour(&mut self, onglet: i32) -> Resultat {
-        self.onglet(onglet)?.1 = None;
+        self.oublier_clic(onglet)?;
+        self.onglet(onglet)?.lue = None;
         self.noter("retour", None, "fait")?;
         self.navigateur.retour(onglet)?;
         self.suite(onglet, "Page précédente. Relisez la page.".into())
@@ -250,12 +338,9 @@ impl Session {
         self.onglet(onglet)?;
         self.noter("fermer", None, "fait")?;
         self.navigateur.fermer(onglet);
-        self.onglets.retain(|(o, _)| *o != onglet);
-        Ok(Reponse {
-            fait: true,
-            message: "Onglet fermé.".into(),
-            contenu: None,
-        })
+        self.onglets.retain(|o| o.id != onglet);
+        self.garde.oublier(onglet);
+        Ok(fait("Onglet fermé.".into()))
     }
 
     fn reserve(&mut self, page: &Page) -> Resultat {
@@ -263,8 +348,8 @@ impl Session {
         Err("Mot de passe, code, carte bancaire ou fichier : c'est à l'utilisateur de s'en charger lui-même.".into())
     }
 
-    fn onglet(&mut self, onglet: i32) -> Resultat<&mut (i32, Option<Page>)> {
-        let trouve = self.onglets.iter_mut().find(|(o, _)| *o == onglet);
+    fn onglet(&mut self, onglet: i32) -> Resultat<&mut Onglet> {
+        let trouve = self.onglets.iter_mut().find(|o| o.id == onglet);
         trouve
             .ok_or_else(|| "Onglet inconnu : seuls ceux ouverts par vous sont accessibles.".into())
     }
@@ -273,7 +358,7 @@ impl Session {
     fn retrouver(&mut self, onglet: i32, id: i64) -> Resultat<(Page, Element)> {
         let lue = self
             .onglet(onglet)?
-            .1
+            .lue
             .clone()
             .ok_or("Lisez d'abord la page.")?;
         let element = lue
@@ -337,6 +422,19 @@ impl Session {
         let note = self.journal.noter(action, url.map(site), resultat);
         note.map_err(|e| format!("Journal impossible à écrire, action annulée : {e}"))
     }
+}
+
+fn fait(message: String) -> Reponse {
+    Reponse {
+        fait: true,
+        message,
+        contenu: None,
+    }
+}
+
+/// Une page peut se donner une adresse de plusieurs mégaoctets, plus que n'en porte une réponse.
+fn affichee(url: &Url) -> String {
+    propre(url.as_str(), ADRESSE_MAX)
 }
 
 fn sans_ancre(url: &Url) -> Url {

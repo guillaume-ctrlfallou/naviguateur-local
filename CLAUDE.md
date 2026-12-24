@@ -65,16 +65,17 @@ LD_LIBRARY_PATH="$(dirname "$(find "$CEF_PATH" -name libcef.so -print -quit)")" 
 python3 outils/empaqueter.py --test
 
 # Version distribuée
-cargo build --release --locked && cargo build --release --locked -p naviguateur-tor
+cargo build --release --locked && cargo build --release --locked -p naviguateur-tor -p naviguateur-mcp
 python3 outils/empaqueter.py paquet --cible linux64 --binaires target/release --sortie dist
 
 # Version d'essais : port de débogage, jamais distribuée
 cargo build --release --locked --features essais --target-dir target-essais
-cp target/release/naviguateur-tor target-essais/release/
+cp target/release/{naviguateur-tor,naviguateur-mcp} target-essais/release/
 python3 outils/empaqueter.py paquet --cible linux64 --binaires target-essais/release --sortie dist-essais
 
 # Essais de bout en bout, sans être root (la sandbox l'exige)
 xvfb-run -a node tests-e2e/essais.mjs dist-essais/naviguateur-linux64 dist/naviguateur-linux64
+xvfb-run -a node tests-e2e/assistant.mjs dist-essais/naviguateur-linux64
 
 # Fuites de la fenêtre Tor, en root (paquets iproute2, nftables et xvfb). Le navigateur tourne sous « nobody »
 tests-e2e/fuites.sh dist-essais/naviguateur-linux64

@@ -2,7 +2,7 @@
 //! ouverte dans l'instance Tor : rien de ce qui s'y visite ne peut donc y être écrit.
 
 use super::instance::{Espace, instance, lancer};
-use super::{HUB, HUB_EPHEMERE, HUB_TOR, danger};
+use super::{HUB, HUB_EPHEMERE, HUB_TOR, assistant, danger};
 use crate::pages::{self, Reponse};
 use crate::stockage::Stockage;
 use cef::*;
@@ -154,6 +154,14 @@ wrap_scheme_handler_factory! {
                 Reponse::Profil(dossier) => {
                     if let Err(erreur) = lancer(Espace::Comptes, &dossier, None) {
                         eprintln!("Profil non ouvert : {erreur}");
+                    }
+                    url
+                }
+                Reponse::Assistant(ouvrir) => {
+                    if ouvrir {
+                        assistant::ouvrir_acces();
+                    } else {
+                        assistant::couper_acces();
                     }
                     url
                 }

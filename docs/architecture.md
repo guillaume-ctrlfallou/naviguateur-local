@@ -146,17 +146,19 @@ L'assistant lance `naviguateur-mcp --donnees=DOSSIER`, qui ne fait que traduire.
 | Ouvrir une session | Accord. Les onglets sont sans compte, et il ne voit que ceux qu'il a ouverts |
 | Aller sur un nouveau site, même par un lien ou une redirection | Accord, avec l'adresse entière. Il vaut pour le site pendant la session |
 | Ouvrir sur un site permis une adresse qu'il a écrite lui-même | Accord à chaque fois, car l'adresse peut contenir la conversation. Courte, elle passe si la saisie est permise sur ce site |
-| Écrire dans un champ | Accord avec le texte affiché, puis libre sur ce site jusqu'à 200 caractères |
-| Envoyer un formulaire POST, ou cliquer sur acheter, publier, supprimer, etc. | Accord à chaque fois |
+| Écrire dans un champ | Accord avec le texte affiché, puis libre sur ce site pour 200 caractères en tout, adresses comprises. Ensuite, nouvel accord |
+| Envoyer un formulaire POST, ou cliquer sur un bouton ou un lien court « acheter », « publier », « supprimer », etc. | Accord à chaque fois, un seul pour le clic et l'envoi qui suit |
 | Mot de passe, code reçu, carte bancaire, fichier | Interdit : l'utilisateur s'en charge |
 | Réseau local, adresse IP, `file:`, pages internes | Interdit |
 
 - **Outils :** `ouvrir`, `lire`, `cliquer`, `remplir`, `retour`, `onglets`, `fermer`. Il n'existe ni script, ni cookie, ni capture d'écran.
 - **Arrêt :** le bouton d'arrêt, un refus de la session ou trois refus de suite ferment l'accès. Seul l'utilisateur le rouvre, depuis le navigateur.
 - **Accords affichés par le navigateur,** jamais par MCP : l'assistant pourrait y répondre lui-même.
-- **Lecture :** arbre d'accessibilité du moteur et attributs HTML, sans script dans la page. Le texte masqué est écarté (caché, transparent, hors de l'écran, caractères invisibles), pas le texte de la couleur du fond. Les cadres intégrés ne sont pas lus. Un clic est refusé si l'élément a changé depuis la lecture.
+- **Envoi de formulaire :** le navigateur annule tout envoi sans accord, même lancé par un script. La session demande, puis refait le clic : il se produit donc deux fois dans la page, l'envoi une seule. Un envoi déjà parti n'est jamais refait.
+- **Canal :** la passerelle vérifie une preuve lue dans `ia/acces` avant d'envoyer une commande. Un programme d'un autre compte qui reprendrait le nom du canal après un plantage n'apprend rien.
+- **Lecture :** arbre d'accessibilité du moteur et attributs HTML, sans script dans la page. Le texte masqué est écarté (caché, transparent, hors de l'écran, caractères invisibles), pas le texte de la couleur du fond. Un bouton ou un lien transparent n'est pas proposé, un lien hors de l'écran l'est. Les cadres intégrés ne sont pas lus. Un clic est refusé si l'élément a changé depuis la lecture.
 - **Journal :** `ia/journal.jsonl`, en local, 2 Mo au plus. Il garde l'heure, l'action, le site et le résultat, ni l'adresse entière ni le texte. C'est une trace sur le disque des sites visités par l'assistant, alors que ses onglets n'en laissent pas. Si le journal ne peut pas s'écrire, l'action est annulée.
-- **Limites :** la liste de mots sensibles est contournable par un site, seul l'envoi d'un formulaire POST est reconnu à coup sûr. Un nom de domaine public qui pointe vers le réseau local n'est pas détecté. Un élément cliquable sans rôle ni accès au clavier n'est pas proposé.
+- **Limites :** la liste de mots sensibles est contournable par un site. Seul un chargement de page en POST est retenu à coup sûr : un envoi par script (`fetch`) ou en GET ne l'est pas. Un envoi que la page lance d'elle-même est annulé sans recours, ce qui arrête certains paiements et connexions entre sites. Une case transparente posée sous un dessin n'est pas proposée. Les champs secrets mal déclarés sont reconnus à leur nom, donc pas tous. Un nom de domaine public qui pointe vers le réseau local n'est pas détecté. Un élément cliquable sans rôle ni accès au clavier n'est pas proposé.
 - **Reste à faire dans le navigateur :** le contrat est écrit sur le trait `Navigateur` (`mcp/src/session.rs`). Piste pour la lecture : les méthodes DevTools appelées à l'intérieur du processus, sans port ouvert et sur une liste fixe. Pas encore essayé avec CEF.
 
 ## Moteur livré

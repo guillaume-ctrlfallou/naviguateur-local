@@ -34,6 +34,9 @@ struct Scene {
     actes: Vec<String>,
     onglets: HashMap<i32, Url>,
     changee: bool,
+    /// Formulaires que chaque clic envoie par script.
+    envois: Vec<Url>,
+    garde: Option<Arc<Garde>>,
 }
 
 struct Faux {
@@ -85,7 +88,7 @@ impl Navigateur for Faux {
         let mut scene = self.scene.lock().unwrap();
         let onglet = onglet.unwrap_or(scene.onglets.len() as i32 + 1);
         assert!(
-            self.garde.navigation(onglet, url),
+            self.garde.navigation(onglet, url, false),
             "ouverture sans accord : {url}"
         );
         scene.actes.push(format!("ouvrir {url}"));
@@ -108,9 +111,15 @@ impl Navigateur for Faux {
         let mut scene = self.scene.lock().unwrap();
         scene.actes.push(format!("cliquer {}", element.libelle()));
         if let naviguateur_mcp::page::Genre::Lien(url) = &element.genre
-            && self.garde.navigation(onglet, url)
+            && self.garde.navigation(onglet, url, false)
         {
             scene.onglets.insert(onglet, url.clone());
+        }
+        for url in scene.envois.clone() {
+            if !self.garde.navigation(onglet, &url, true) {
+                break;
+            }
+            scene.actes.push(format!("envoyer {url}"));
         }
         Ok(())
     }
@@ -166,6 +175,7 @@ impl Essai {
             std::thread::spawn(move || {
                 let pour_faux = arret.clone();
                 servir(&dossier, arret, move |garde| {
+                    scene.lock().unwrap().garde = Some(garde.clone());
                     Box::new(Faux {
                         scene: scene.clone(),
                         garde,
@@ -501,6 +511,142 @@ fn boutique_champs_secrets_et_achats() {
         !journal.contains("chaussures") && !journal.contains("a@b.fr"),
         "{journal}"
     );
+}
+
+fn lien(url: &str) -> Url {
+    Url::parse(url).unwrap()
+}
+
+#[test]
+fn envoi_par_script_demande_puis_refait_le_clic() {
+    // Session, site, puis l'envoi d'un bouton d'apparence anodine.
+    let essai = Essai::new("script", &[Oui, Oui, Oui, Non]);
+    essai.scene.lock().unwrap().envois = vec![lien("https://boutique.example/x")];
+    let mut claude = essai.claude();
+    let page = claude.visiter(BOUTIQUE);
+    claude.sur("cliquer", &page, "Agrandir", "").unwrap();
+    let clic = "cliquer « Agrandir la photo »";
+    let envoi = "envoyer https://boutique.example/x";
+    assert_eq!(essai.actes()[1..], [clic, clic, envoi]);
+    // L'accord ne vaut que pour cette fois.
+    claude.sur("cliquer", &page, "Agrandir", "").unwrap_err();
+    assert_eq!(essai.actes()[1..], [clic, clic, envoi, clic]);
+    assert!(
+        matches!(&essai.questions()[2..], [Question::Clic { bouton, .. }, Question::Clic { .. }]
+        if bouton == "« Agrandir la photo »")
+    );
+}
+
+#[test]
+fn envoi_accepte_vers_un_nouveau_site() {
+    // Session, site, clic, nouveau site : une seule question pour l'envoi lui-même.
+    let essai = Essai::new("envoi", &[Oui, Oui, Oui, Oui]);
+    essai.scene.lock().unwrap().envois = vec![lien("https://banque.example/payer")];
+    let mut claude = essai.claude();
+    let page = claude.visiter(BOUTIQUE);
+    claude.sur("cliquer", &page, "Acheter", "").unwrap();
+    let clic = "cliquer « Acheter en 1 clic »";
+    // Le clic est refait : l'adresse n'est jamais rouverte sans le formulaire.
+    assert_eq!(
+        essai.actes()[1..],
+        [clic, clic, "envoyer https://banque.example/payer"]
+    );
+}
+
+#[test]
+fn un_envoi_parti_n_est_pas_refait() {
+    let essai = Essai::new("double", &[Oui, Oui, Oui]);
+    essai.scene.lock().unwrap().envois = vec![
+        lien("https://boutique.example/1"),
+        lien("https://boutique.example/2"),
+    ];
+    let mut claude = essai.claude();
+    let page = claude.visiter(BOUTIQUE);
+    let message = claude.sur("cliquer", &page, "Acheter", "").unwrap();
+    assert!(message.contains("second a été annulé"), "{message}");
+    assert_eq!(
+        essai.actes()[1..],
+        [
+            "cliquer « Acheter en 1 clic »",
+            "envoyer https://boutique.example/1"
+        ]
+    );
+}
+
+#[test]
+fn envoi_de_la_page_seule() {
+    let essai = Essai::new("seule", &[Oui, Oui]);
+    let mut claude = essai.claude();
+    let page = claude.visiter(BOUTIQUE);
+    let garde = essai.scene.lock().unwrap().garde.clone().unwrap();
+    // Un envoi d'avant le clic ne lui est pas attribué.
+    assert!(!garde.navigation(1, &lien(BOUTIQUE), true));
+    claude.sur("cliquer", &page, "Agrandir", "").unwrap();
+    claude
+        .outil("ouvrir", json!({ "onglet": 1, "url": BOUTIQUE }))
+        .unwrap();
+    assert!(!garde.navigation(1, &lien(BOUTIQUE), true));
+    let lue = claude.outil("lire", json!({ "onglet": 1 })).unwrap();
+    assert!(
+        lue.contains("d'elle-même") && lue.contains("Rechercher"),
+        "{lue}"
+    );
+}
+
+#[test]
+fn demesures_sans_perdre_la_session() {
+    let essai = Essai::new("long", &[Oui, Oui]);
+    let mut claude = essai.claude();
+    let page = claude.visiter(BOUTIQUE);
+    let enorme = "a".repeat(300_000);
+    let erreur = claude
+        .sur("remplir", &page, "Rechercher", &enorme)
+        .unwrap_err();
+    assert!(erreur.contains("trop long"), "{erreur}");
+
+    // La page se donne une adresse énorme, puis veut partir vers une autre.
+    let garde = {
+        let mut scene = essai.scene.lock().unwrap();
+        scene
+            .onglets
+            .insert(1, lien(&format!("{BOUTIQUE}{enorme}")));
+        scene.garde.clone().unwrap()
+    };
+    claude.outil("lire", json!({ "onglet": 1 })).unwrap();
+    claude.outil("onglets", json!({})).unwrap();
+    let ailleurs = lien(&format!("https://pirate.example/{enorme}"));
+    assert!(!garde.navigation(1, &ailleurs, false));
+    // Aucune question : l'utilisateur ne pourrait pas en juger.
+    let erreur = claude.outil("lire", json!({ "onglet": 1 })).unwrap_err();
+    assert!(erreur.contains("trop longue"), "{erreur}");
+    claude.outil("onglets", json!({})).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn faux_navigateur_ne_recoit_rien() {
+    let dossier = std::env::temp_dir().join(format!("nav-mcp-{}-faux", std::process::id()));
+    std::fs::create_dir_all(dossier.join("ia")).unwrap();
+    let canal = dossier.join("ia").join("canal");
+    let _ = std::fs::remove_file(&canal);
+    let ecoute = std::os::unix::net::UnixListener::bind(&canal).unwrap();
+    let acces = json!({ "adresse": canal, "jeton": "j", "preuve": "p" });
+    std::fs::write(dossier.join("ia").join("acces"), acces.to_string()).unwrap();
+    let faux = std::thread::spawn(move || {
+        let (mut flux, _) = ecoute.accept().unwrap();
+        let mut lecture = BufReader::new(flux.try_clone().unwrap());
+        lecture.read_line(&mut String::new()).unwrap();
+        writeln!(flux, r#"{{"preuve":"inconnue","refus":null}}"#).unwrap();
+        let mut commande = String::new();
+        let _ = lecture.read_line(&mut commande);
+        commande
+    });
+    let erreur = Claude::new(&dossier)
+        .outil("ouvrir", json!({ "url": "https://secret.example/" }))
+        .unwrap_err();
+    assert!(erreur.contains("pris la place"), "{erreur}");
+    assert_eq!(faux.join().unwrap(), "");
+    let _ = std::fs::remove_dir_all(&dossier);
 }
 
 #[test]

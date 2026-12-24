@@ -17,7 +17,7 @@ try {
   const cible = await jusqua("Chromium prêt", async () =>
     (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((c) => c.type === "page"));
   const page = await relier(cible);
-  for (const nom of ["injection", "boutique"]) {
+  for (const nom of ["injection", "boutique", "caisse"]) {
     await page.envoyer("Page.navigate", { url: `file://${ici}/${nom}.html` });
     await jusqua(nom, () => page.evaluer(`document.readyState === "complete" && location.href.endsWith("${nom}.html")`));
     await page.envoyer("Accessibility.enable");

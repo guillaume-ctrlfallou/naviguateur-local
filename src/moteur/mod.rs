@@ -1,5 +1,6 @@
 //! Seul point de contact avec CEF.
 
+mod assistant;
 mod clients;
 mod danger;
 mod donnees;
@@ -41,6 +42,8 @@ enum Contexte {
     Ephemere,
     /// Par Tor, en mémoire seulement. N'existe que dans l'instance Tor, où il est le seul.
     Tor,
+    /// Direct, en mémoire seulement, piloté par Claude. Sans rien des autres espaces.
+    Assistant,
 }
 
 impl Contexte {
@@ -125,6 +128,7 @@ pub fn lancer(main_args: &MainArgs, sandbox_info: *mut u8) -> i32 {
     }
     run_message_loop();
     danger::arreter();
+    assistant::arreter();
     shutdown();
     // Historique propre à Chromium. Le nôtre fait foi, et « Effacer » ne toucherait pas celui-ci,
     // où les téléchargements s'écrivent malgré le réglage. Un arrêt brutal le laisse jusqu'au
@@ -230,6 +234,13 @@ wrap_app! {
                     Some(&journal.as_str().into()),
                 );
             }
+            #[cfg(feature = "essais")]
+            if let Ok(hotes) = std::env::var("NAVIGUATEUR_ESSAI_HOTES") {
+                ligne.append_switch_with_value(
+                    Some(&"host-resolver-rules".into()),
+                    Some(&hotes.as_str().into()),
+                );
+            }
             // `command_line_args_disabled` a vidé la ligne de commande. On y remet la seule adresse
             // à ouvrir, pour qu'une deuxième instance la transmette à la première.
             if let Some(url) = instance::adresse_demandee() {
@@ -276,6 +287,10 @@ wrap_browser_process_handler! {
                     greffe::ecouter();
                 }
                 return instance::lancer_tor();
+            }
+            #[cfg(feature = "essais")]
+            if std::env::var_os("NAVIGUATEUR_ESSAI_ASSISTANT").is_some() {
+                assistant::ouvrir_acces();
             }
             #[cfg(feature = "essais")]
             if let Ok(url) = std::env::var("NAVIGUATEUR_ESSAI_EPHEMERE") {
