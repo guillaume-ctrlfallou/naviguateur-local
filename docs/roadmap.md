@@ -20,7 +20,7 @@ L'ordre et le contenu général des étapes viennent de Guillaume. Les critères
 
 **Ce qui reste à essayer sur un vrai PC :** les 20 sites, la haute résolution, le lecteur d'écran, Wayland.
 
-**Déjà connu :** les vidéos H.264 et le son AAC ne passent pas (voir l'architecture). Le correcteur orthographique est coupé. La connexion Google marche avec un mot de passe, pas encore avec une passkey.
+**Déjà connu :** les vidéos H.264 et le son AAC ne passent pas (voir l'architecture). Le correcteur orthographique est coupé. La connexion Google marche avec un mot de passe ou la passkey d'un téléphone. Avec Windows Hello, un contournement est à essayer.
 
 **Si Google refuse la connexion,** on s'arrête pour en parler avant le proto 2.
 

@@ -7,6 +7,8 @@ mod fenetre;
 mod filtre;
 mod greffe;
 mod instance;
+#[cfg(any(target_os = "windows", feature = "essais"))]
+mod passkey;
 mod permissions;
 mod telechargements;
 mod veille;
@@ -249,6 +251,11 @@ wrap_app! {
 
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
             Some(ProcessusPrincipal::new())
+        }
+
+        #[cfg(any(target_os = "windows", feature = "essais"))]
+        fn render_process_handler(&self) -> Option<RenderProcessHandler> {
+            Some(passkey::ProcessusPages::new())
         }
     }
 }

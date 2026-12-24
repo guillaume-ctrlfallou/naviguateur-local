@@ -84,9 +84,10 @@ L'instance Comptes tient la fenêtre et la barre d'onglets. Elle lance l'instanc
 | Bindings | [cef-rs](https://github.com/tauri-apps/cef-rs), version figée | Utilisé au proto 1 |
 | Interface | Fenêtre CEF Views, style Alloy, commandes natives. Le hub, les favoris, l'historique, les téléchargements et les réglages sont des pages locales sans script | Utilisé au proto 1 |
 | Stockage | SQLite via rusqlite, pour l'espace Comptes seul | Utilisé en V1. Sa version suit celle d'Arti : les deux lient la même bibliothèque SQLite |
-| Blocage | [adblock-rust](https://github.com/brave/adblock-rust) (MPL-2.0), listes EasyList et EasyPrivacy épinglées dans `listes.json` | Utilisé au proto 2, licence des listes à confirmer avant de distribuer |
+| Blocage | [adblock-rust](https://github.com/brave/adblock-rust) (MPL-2.0), listes EasyList et EasyPrivacy épinglées dans `listes.json` | Utilisé. Listes [au choix en GPL 3 ou CC BY-SA 3.0](https://easylist.to/pages/licence.html), donc livrables avec attribution |
 | Client Tor | [Arti](https://arti.torproject.org/FAQs) dans un programme à part, `tor/` | Utilisé au proto 2 |
 | Mises à jour | [tough](https://github.com/awslabs/tough) 0.24, client TUF (MIT ou Apache-2.0) | Vérification écrite et testée (`maj/`), pas encore branchée |
+| Licence du projet | GPL 3 ou ultérieure : les versions modifiées et distribuées restent libres, et elle va avec les licences de nos bibliothèques (MIT, Apache-2.0, BSD, MPL-2.0) | Proposée, modifiable par Guillaume tant que le dépôt est privé |
 | Dépendances | cargo-deny, cargo-audit | Dès le premier code |
 | Coffre | Format KeePass (KDBX 4) plutôt que maison | À étudier en V3 |
 | IA | SDK MCP officiel en Rust, transport stdio | V3 |
@@ -105,8 +106,8 @@ L'instance Comptes tient la fenêtre et la barre d'onglets. Elle lance l'instanc
 **Google**
 - Google a annoncé [bloquer la connexion dans les applications CEF](https://developers.googleblog.com/en/guidance-to-developers-affected-by-our-effort-to-block-less-secure-browsers-and-applications/) à partir de 2021. La situation actuelle pour CEF est **non confirmée**.
 - Avec un autre moteur basé sur Chromium, un développeur rapporte que [l'identité réelle passe et que l'imitation de Chrome est refusée](https://github.com/MasonKimball05/Eclipse/issues/69), avec un blocage ensuite à la passkey.
-- Essai de Guillaume sous Windows 11 : la connexion Google passe avec le mot de passe et survit au redémarrage. Avec une passkey, Windows affiche une erreur sur la page où l'on tape son adresse, alors que la passkey marche dans Edge et Chrome. Cause **non établie**. Le moteur n'est pas en cause en général : dans nos onglets, créer puis utiliser une passkey marche avec un authentificateur simulé, et la fenêtre de Windows s'ouvre sur Windows Server 2025, où Chromium [passe la main à Windows](https://github.com/chromium/chromium/blob/main/device/fido/win/authenticator.cc), téléphone compris.
-  - Piste principale : sur cette page, Google propose la passkey sous le champ d'adresse et demande en même temps une clé dérivée (extension PRF). Sur certains PC, [Windows Hello refuse alors avec la même erreur](https://issues.chromium.org/issues/572750567) (0x8009000B, vu aussi dans Chrome), et la même passkey marche en tapant d'abord l'adresse.
+- Essais de Guillaume sous Windows 11 : la connexion Google passe avec le mot de passe et survit au redémarrage. Elle passe aussi avec la passkey de son téléphone (QR code). Avec Windows Hello et le code PIN, la passkey proposée sous le champ d'adresse échoue, et Google ne la propose plus une fois l'adresse tapée. Le moteur n'est pas en cause en général : dans nos onglets, créer puis utiliser une passkey marche avec un authentificateur simulé, et la fenêtre de Windows s'ouvre sur Windows Server 2025, où Chromium [passe la main à Windows](https://github.com/chromium/chromium/blob/main/device/fido/win/authenticator.cc).
+  - Cause très probable : avec cette passkey, Google demande une clé dérivée (extension PRF). Sur certains PC, [Windows Hello accepte alors le PIN puis échoue](https://issues.chromium.org/issues/572750567) (0x8009000B, vu aussi dans Chrome), et la même passkey marche sans l'extension. Sous Windows, `src/moteur/passkey.rs` retire donc l'extension des passkeys suggérées, et d'elles seules. **Pas encore confirmé** sur le PC de Guillaume. À retirer quand Windows sera corrigé.
   - Piste écartée : [Electron](https://github.com/electron/electron/pull/56372) ouvre la fenêtre de Windows dès le chargement de la page. CEF non : mesuré sur Windows Server 2025, sans passkey enregistrée, la demande reste en attente comme dans Chrome.
   - Lire la raison exacte : `chrome://device-log` ne s'ouvre pas depuis notre barre d'adresse. Le journal de Windows `Microsoft-Windows-WebAuthN/Operational` la donne, essais passés compris.
 - Safe Browsing est [réservé à un usage non commercial](https://developers.google.com/safe-browsing/reference/Appropriate.Usage), sauf accord.
@@ -200,10 +201,10 @@ Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mise
 | Tor par défaut au démarrage | V1, si l'essai de fuite reste bon |
 | WebSockets des traqueurs, séparation des circuits par site | Avant la V1 |
 | Moteur de recherche par défaut (DuckDuckGo proposé) | Avant la V1 |
-| Passkey Google refusée sur le PC d'essai : essayer en tapant d'abord l'adresse, sinon lire le journal WebAuthN de Windows. Une fenêtre à part de style Chrome n'est plus la piste | Avant la V1 |
+| Passkey Google avec Windows Hello : essayer le contournement sur le PC d'essai, sinon lire le journal WebAuthN de Windows | Avant la V1 |
 | Protection contre l'hameçonnage et les fichiers malveillants (Safe Browsing est coupé) | Avant la V1 |
 | Adresse publique des mises à jour et garde de la clé de signature | Avant la première version publiée |
-| Licence open source du projet | Avant de rendre le dépôt public |
+| Joindre au paquet les licences des bibliothèques Rust (celles de Chromium y sont déjà) | Avant toute distribution |
 | Obligations européennes (CRA), à faire confirmer par un juriste | Avant toute distribution |
 | Format du coffre | V3 |
 | Extensions tierces | Après la V3 |

@@ -317,17 +317,22 @@ if (premier === "--refus") {
     const page = await s.page("http://localhost");
     await page.envoyer("WebAuthn.enable");
     await page.envoyer("WebAuthn.addVirtualAuthenticator", {
-      options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true },
+      options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, hasPrf: true, ctap2Version: "ctap2_1" },
     });
     const commun = "challenge: new Uint8Array(32)";
     const creer = `navigator.credentials.create({ publicKey: { ${commun}, rp: { id: "localhost", name: "Essai" },
       user: { id: new Uint8Array(8), name: "essai", displayName: "essai" }, pubKeyCredParams: [{ type: "public-key", alg: -7 }],
-      authenticatorSelection: { residentKey: "required", userVerification: "required" } } }).then((c) => c.id)`;
+      authenticatorSelection: { residentKey: "required", userVerification: "required" }, extensions: { prf: {} } } }).then((c) => c.id)`;
     // Chromium exige une page au premier plan : la fenêtre d'un autre essai peut la lui prendre.
     const devant = (js) => jusqua("passkey", async () => (await page.envoyer("Page.bringToFront"), page.evaluer(js, true)));
     const id = await devant(creer);
     const utiliser = `navigator.credentials.get({ publicKey: { ${commun}, rpId: "localhost" } }).then((c) => c.id)`;
     assert.equal(await devant(utiliser), id);
+    // Windows Hello échoue sur l'extension PRF d'une passkey suggérée : elle est retirée là, et là seulement.
+    const prf = (mediation) => devant(`navigator.credentials.get({ mediation: "${mediation}", publicKey: { ${commun}, rpId: "localhost",
+      extensions: { prf: { eval: { first: new Uint8Array(32) } } } } }).then((c) => c.id + " " + !!c.getClientExtensionResults().prf?.results)`);
+    assert.equal(await prf("conditional"), `${id} false`);
+    assert.equal(await prf("optional"), `${id} true`);
     await s.quitter();
   });
 
