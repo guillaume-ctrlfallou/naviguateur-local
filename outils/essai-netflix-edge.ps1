@@ -87,10 +87,16 @@ catch {
     if (-not $Auto) { Write-Host "Échec : $_"; Read-Host 'Entrée pour fermer' }
 }
 finally {
+    # Le profil d'abord, connexion comprise. PowerShell garde les DLL ouvertes : le reste part après lui.
     foreach ($i in 1..10) {
-        Remove-Item -Recurse -Force $dossier -ErrorAction SilentlyContinue
-        if (-not (Test-Path $dossier)) { break }
+        Remove-Item -Recurse -Force "$dossier\profil" -ErrorAction SilentlyContinue
+        if (-not (Test-Path "$dossier\profil")) { break }
         Start-Sleep 1
     }
-    if (Test-Path $dossier) { Write-Host "À effacer à la main : $dossier"; if (-not $Auto) { Read-Host 'Entrée pour fermer' } }
+    if (Test-Path "$dossier\profil") {
+        Write-Host "À effacer à la main : $dossier"
+        if (-not $Auto) { Read-Host 'Entrée pour fermer' }
+    }
+    $menage = "Wait-Process -Id $PID -ErrorAction SilentlyContinue; Remove-Item -Recurse -Force -LiteralPath '$($dossier.Replace("'", "''"))'"
+    Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($menage)))
 }

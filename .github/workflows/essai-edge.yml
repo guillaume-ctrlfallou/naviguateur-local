@@ -14,8 +14,9 @@ jobs:
         with:
           persist-credentials: false
       - shell: cmd
-        run: powershell -NoProfile -STA -ExecutionPolicy Bypass -File outils\essai-netflix-edge.ps1 -Auto
+        run: powershell -NoProfile -STA -ExecutionPolicy Bypass -File outils\essai-netflix-edge.ps1 -Auto > sortie.txt 2>&1 & type sortie.txt & findstr /C:"la main" sortie.txt && exit 1 || exit 0
       - shell: powershell
         run: |
+          Start-Sleep 8
           Get-Content -Encoding UTF8 outils\resultat-essai-edge.txt | ForEach-Object { "::notice::$_" }
           Get-ChildItem $env:TEMP -Filter 'essai-edge-*' | ForEach-Object { "::error::Reste $_"; exit 1 }
