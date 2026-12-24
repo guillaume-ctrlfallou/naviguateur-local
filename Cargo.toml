@@ -1,3 +1,10 @@
+[workspace]
+# Sans `-p naviguateur-tor`, cargo ne construit que le navigateur, donc sans compiler Arti.
+members = ["tor"]
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
 [package]
 name = "naviguateur"
 version = "0.1.0"
@@ -15,6 +22,8 @@ crate-type = ["cdylib", "rlib"]
 essais = []
 
 [dependencies]
+# Filtres réseau seuls. Sans `single-thread` : le moteur est interrogé depuis le fil IO de CEF.
+adblock = { version = "=0.14.0", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 # Version figée : voir « Version de CEF » dans CLAUDE.md avant d'y toucher.
 cef = { version = "=156.7.0", default-features = false, features = ["sandbox"] }
 url = "2"
@@ -23,5 +32,5 @@ url = "2"
 strip = true
 lto = "thin"
 
-[lints.rust]
-unsafe_code = "deny"
+[lints]
+workspace = true

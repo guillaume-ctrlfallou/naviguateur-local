@@ -8,6 +8,13 @@ all-features = true
 # Vulnérabilités et crates non sûres sont toujours refusées.
 yanked = "deny"
 unmaintained = "all"
+# Tirées par Arti (service Tor), sans version corrigée ou de remplacement. À revoir à chaque mise à
+# jour d'Arti.
+ignore = [
+    { id = "RUSTSEC-2023-0071", reason = "rsa : fuite de temps sur les clés privées, que notre client n'utilise pas (relais et autorités)" },
+    { id = "RUSTSEC-2024-0436", reason = "paste : plus maintenue, utilisée à la compilation seulement" },
+    { id = "RUSTSEC-2026-0542", reason = "humantime : plus maintenue, sans faille connue" },
+]
 
 [licenses]
 allow = [
@@ -22,6 +29,9 @@ allow = [
     "CDLA-Permissive-2.0",
     "Unicode-3.0",
     "MPL-2.0",
+    # Domaine public : async_executors et notify, tirées par Arti (service Tor).
+    "Unlicense",
+    "CC0-1.0",
 ]
 # Le projet n'a pas encore de licence (décision ouverte) et n'est pas publié sur crates.io.
 private = { ignore = true }

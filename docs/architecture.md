@@ -1,6 +1,6 @@
 # Architecture
 
-Synthèse du plan technique du 24 décembre 2026. Seul le proto 1 est codé (espace Comptes et espace éphémère, en direct) : le reste décrit une cible. Les contraintes ont été relevées à cette date et sont à revérifier avant de s'appuyer dessus.
+Synthèse du plan technique du 24 décembre 2026. Les protos 1 et 2 sont codés (trois espaces, blocage, bascule) : le reste décrit une cible. Les contraintes ont été relevées à cette date et sont à revérifier avant de s'appuyer dessus.
 
 ## Les trois espaces
 
@@ -13,6 +13,7 @@ Synthèse du plan technique du 24 décembre 2026. Seul le proto 1 est codé (esp
 - Le hub est la page de nouvel onglet. « Connecter Google » y ouvre la vraie page de Google dans l'espace Comptes. Le navigateur garde la session, jamais le mot de passe.
 - Tor et le direct tournent dans deux instances séparées du moteur, avec des dossiers de données distincts.
 - L'interface affiche « Routé par Tor », pas « anonyme ».
+- Chaque instance a sa fenêtre : « Comptes » (avec ses onglets éphémères) et « Tor ». Jusqu'à la V1, le navigateur s'ouvre sur Comptes, et une adresse tapée reste dans l'espace de sa fenêtre, sauf un service Google tapé sous Tor.
 
 ## Passer de Tor à Comptes
 
@@ -28,6 +29,13 @@ La décision se prend avant l'envoi de la moindre requête.
 | « Se connecter avec Google » sur un autre site | Le site entier est rouvert dans Comptes, après accord |
 | Recherche Google | Reste sous Tor et sans compte |
 
+La règle est dans `src/bascule.rs`, sans dépendance au moteur. L'adresse passe d'une instance à l'autre en relançant le programme avec l'autre espace : CEF la transmet à la fenêtre déjà ouverte. Rien d'autre ne passe, et l'adresse s'ouvre comme un lien venu d'un autre site, donc sans les cookies `SameSite=Strict`.
+
+- **Services pris sous Tor :** YouTube et les sous-domaines Google à compte (Gmail, Drive, Docs, Agenda, etc.). La recherche Google n'en fait pas partie.
+- **Rebond :** un service qui redirige aussitôt vers un site quelconque l'ouvre sous Tor, jamais en direct.
+- **« Se connecter avec Google » :** le site accepté est retenu dans `reglages.txt`. C'est la seule trace qu'un passage par Tor laisse sur le disque, avec l'accord de l'utilisateur.
+- **Limite :** un formulaire envoyé vers l'autre espace perd son contenu.
+
 **Ce qui peut quand même relier les deux espaces :** une adresse unique fabriquée par un site, l'heure des visites, l'empreinte de la machine, un fichier téléchargé sous Tor puis ouvert dans une autre application. Le mode « sans demander » doit indiquer ce risque dans son réglage.
 
 ## Processus
@@ -42,7 +50,7 @@ La décision se prend avant l'envoi de la moindre requête.
 | Coffre (V3) | Chiffrement, déverrouillage | Réseau |
 | Passerelle MCP (V3) | Traduit MCP en actions autorisées | Cookies, coffre, protocole de débogage |
 
-Les processus maison communiquent par canal local (named pipe sous Windows, socket Unix sous Linux), avec messages typés, vérification de l'appelant et taille limitée.
+Le service Tor est un enfant de l'instance Tor : il dit son état sur sa sortie standard et s'arrête quand son entrée se ferme, donc aussi si le navigateur plante. Les futurs processus (coffre, MCP) communiqueront par canal local (named pipe sous Windows, socket Unix sous Linux), avec messages typés, vérification de l'appelant et taille limitée.
 
 ## Modules
 
@@ -66,8 +74,8 @@ Les processus maison communiquent par canal local (named pipe sous Windows, sock
 | Bindings | [cef-rs](https://github.com/tauri-apps/cef-rs), version figée | Utilisé au proto 1 |
 | Interface | Fenêtre CEF Views, style Alloy, commandes natives. Seul le hub est une page locale, sans script | Utilisé au proto 1 |
 | Stockage | SQLite via rusqlite | Proposé |
-| Blocage | [adblock-rust](https://github.com/brave/adblock-rust) (MPL-2.0) | Proposé, licences des listes à vérifier |
-| Client Tor | [Arti](https://arti.torproject.org/FAQs), C tor en repli | À confirmer au proto 2 |
+| Blocage | [adblock-rust](https://github.com/brave/adblock-rust) (MPL-2.0), listes EasyList et EasyPrivacy épinglées dans `listes.json` | Utilisé au proto 2, licence des listes à confirmer avant de distribuer |
+| Client Tor | [Arti](https://arti.torproject.org/FAQs) dans un programme à part, `tor/` | Utilisé au proto 2 |
 | Mises à jour | Métadonnées signées de type TUF | À concevoir |
 | Dépendances | cargo-deny, cargo-audit | Dès le premier code |
 | Coffre | Format KeePass (KDBX 4) plutôt que maison | À étudier en V3 |
@@ -97,6 +105,14 @@ Les processus maison communiquent par canal local (named pipe sous Windows, sock
 - Les adresses locales contournent le proxy par défaut : cette exception est à supprimer.
 - Le bloqueur de Brave [a fait fuiter des requêtes DNS](https://www.eset.com/blog/en/home-topics/privacy-and-identity-protection/brave-browser-tor-mode-exposed-dark-web-activity/) en 2021 : un module annexe suffit à casser la protection.
 
+- Avec un proxy SOCKS5, Chromium envoie même les adresses IP sous forme de noms. Le service Tor doit donc reconnaître et refuser `127.0.0.1` ou `10.0.0.1` écrits en texte.
+- Le contexte global de CEF écrit sur le disque même sans dossier de cache : l'espace Tor utilise un contexte à part, gardé en mémoire.
+- Un seul circuit logique pour toute la fenêtre Tor : deux sites visités ensemble peuvent sortir par le même relais. Les séparer demande un port par onglet, à étudier avant la V1.
+
+**Blocage**
+- CEF ne montre pas les WebSockets au filtre (mesuré sur la 156) : un traqueur qui n'utilise que cette voie n'est pas bloqué. Sous Tor, elles restent dans le proxy.
+- Seules les requêtes sont filtrées : les cadres vides laissés par les publicités ne sont pas masqués.
+
 **Protections de Brave**
 - Son moteur de blocage est réutilisable. Ses protections contre l'empreinte sont en grande partie des modifications de Chromium, donc non reprises avec CEF standard.
 
@@ -120,7 +136,7 @@ Relevées sous Linux avec le journal réseau du moteur, profil neuf, au repos su
 | `clients2.google.com/time` (heure), `www.google.com/async/folae` (IA) | Coupées |
 | Préchargement des pages et résolutions DNS anticipées | Coupés |
 
-L'espace Tor du proto 2 devra supprimer ou router toutes ces connexions.
+Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mises à jour de composants (`update.googleapis.com`, `redirector.gvt1.com`) y sont demandées à travers Tor.
 
 ## Modèle de menace
 
@@ -131,6 +147,7 @@ L'espace Tor du proto 2 devra supprimer ou router toutes ces connexions.
 ## Tests
 
 - Isolation, sandbox et fuites Tor : rejouées à chaque mise à jour du moteur.
+- `tests-e2e/fuites.sh` (Linux, compteurs du noyau) et `tests-e2e/fuites.ps1` (journaux de Windows) prouvent que rien ne sort hors du proxy. La même page ouverte en direct sert de témoin : si la mesure ne voit pas ses fuites, l'essai échoue.
 - Capture réseau au démarrage, au repos et en navigation. Une connexion inconnue bloque la version.
 - Échecs provoqués : Tor coupé, disque plein, mise à jour interrompue ou falsifiée.
 - Playwright sur des builds de test pour la navigation, les pop-ups et l'authentification.
@@ -141,7 +158,8 @@ L'espace Tor du proto 2 devra supprimer ou router toutes ces connexions.
 | Décision | Se tranche |
 |---|---|
 | CEF comme moteur définitif, selon la connexion Google et les codecs | Fin du proto 1 |
-| Arti ou C tor, Tor par défaut | Proto 2 |
+| Tor par défaut au démarrage | V1, si l'essai de fuite reste bon |
+| WebSockets des traqueurs, séparation des circuits par site | Avant la V1 |
 | Moteur de recherche par défaut (DuckDuckGo proposé) | Avant la V1 |
 | Passkeys, sans doute par une fenêtre de connexion à part, de style Chrome | Avant la V1 |
 | Protection contre l'hameçonnage | Avant la V1 |
