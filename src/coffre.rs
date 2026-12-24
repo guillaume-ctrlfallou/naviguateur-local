@@ -3,8 +3,10 @@
 
 use std::io::{self, BufRead, BufReader, Write as _};
 use std::path::Path;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::Mutex;
+use std::sync::mpsc::{Receiver, channel};
+use std::time::Duration;
 
 use naviguateur_coffre::Erreur;
 pub use naviguateur_coffre::{Commande, Entree, Etat, Reponse, Secret};
@@ -18,6 +20,9 @@ use crate::pages::echapper;
 pub const PAGE: &str = "naviguateur://motsdepasse/";
 /// Le coffre se referme seul après ce temps sans servir.
 const DELAI: u32 = 600;
+/// Au-delà, le programme est tenu pour bloqué et arrêté. Un coffre venu d'ailleurs peut demander
+/// quelques dizaines de secondes de calcul.
+const PATIENCE: Duration = Duration::from_secs(120);
 
 /// Lancé à la première demande. Il s'arrête avec le navigateur, quand son entrée se ferme.
 static PROGRAMME: Mutex<Option<Programme>> = Mutex::new(None);
@@ -25,7 +30,7 @@ static PROGRAMME: Mutex<Option<Programme>> = Mutex::new(None);
 struct Programme {
     processus: Child,
     entree: ChildStdin,
-    sortie: BufReader<ChildStdout>,
+    reponses: Receiver<Zeroizing<Vec<u8>>>,
 }
 
 impl Programme {
@@ -46,9 +51,20 @@ impl Programme {
             std::os::windows::process::CommandExt::creation_flags(&mut commande, CREATE_NO_WINDOW);
         }
         let mut processus = commande.spawn()?;
+        let mut sortie = BufReader::new(processus.stdout.take().expect("demandée ci-dessus"));
+        let (envoi, reponses) = channel();
+        std::thread::spawn(move || {
+            loop {
+                let mut ligne = Zeroizing::new(Vec::new());
+                let lus = sortie.read_until(b'\n', &mut ligne);
+                if !matches!(lus, Ok(1..)) || envoi.send(ligne).is_err() {
+                    return;
+                }
+            }
+        });
         Ok(Self {
             entree: processus.stdin.take().expect("demandée ci-dessus"),
-            sortie: BufReader::new(processus.stdout.take().expect("demandée ci-dessus")),
+            reponses,
             processus,
         })
     }
@@ -57,8 +73,8 @@ impl Programme {
         let mut demande = Zeroizing::new(serde_json::to_vec(commande)?);
         demande.push(b'\n');
         self.entree.write_all(&demande)?;
-        let mut ligne = Zeroizing::new(Vec::new());
-        self.sortie.read_until(b'\n', &mut ligne)?;
+        let ligne = self.reponses.recv_timeout(PATIENCE);
+        let ligne = ligne.map_err(io::Error::other)?;
         Ok(serde_json::from_slice(&ligne)?)
     }
 }
@@ -70,7 +86,8 @@ impl Drop for Programme {
     }
 }
 
-/// Peut prendre une seconde : ouvrir ou enregistrer dérive la clé du coffre. L'erreur est une phrase
+/// Peut prendre une seconde ou plus, donc jamais sur le fil d'interface ni sur le fil réseau de CEF :
+/// ouvrir ou enregistrer dérive la clé du coffre. L'erreur est une phrase
 /// à montrer.
 pub fn demander(racine: &Path, commande: &Commande) -> Result<Reponse, &'static str> {
     const PANNE: &str = "Le coffre ne répond pas. Recommencez.";
@@ -115,6 +132,14 @@ fn phrase(erreur: Erreur) -> &'static str {
 pub fn origine(url: &str) -> Option<String> {
     let url = Url::parse(url).ok()?;
     (url.scheme() == "https").then(|| url.origin().ascii_serialization())
+}
+
+/// Vrai si cette règle `Content-Security-Policy` prive le document de l'origine de son adresse.
+pub fn csp_isole(valeur: &str) -> bool {
+    valeur.to_ascii_lowercase().split([';', ',']).any(|regle| {
+        let mut mots = regle.split_ascii_whitespace();
+        mots.next() == Some("sandbox") && !mots.any(|m| m == "allow-same-origin")
+    })
 }
 
 /// Ce que demande un formulaire de la page.
@@ -179,13 +204,14 @@ fn tableau(entrees: &[Entree]) -> String {
 
 /// Remplit la page affichée. `nouveau` : inscription ou changement, tous les champs sauf l'ancien.
 ///
-/// La page a pu changer depuis la demande : l'origine est vérifiée dans la page même, où ni
-/// `location` ni son origine ne peuvent être remplacées par un site.
+/// La page a pu changer depuis la demande : l'origine est vérifiée dans la page même, où un site ne
+/// peut pas remplacer `location`. Un document isolé (`CSP: sandbox`) garde l'adresse du site sans en
+/// avoir l'origine : `self.origin` le dit s'il n'est pas hostile, et `moteur::coffre` refuse les autres.
 // shortcut: ne voit ni les champs d'un cadre, ni ceux d'un composant fermé (shadow DOM). À revoir si
 // des sites courants ne se remplissent pas.
 pub fn script(origine: &str, identifiant: &str, secret: &Secret, nouveau: bool) -> Secret {
     const REMPLIR: &str = "((origine, identifiant, secret, nouveau) => {
-  if (location.origin !== origine) return;
+  if (location.origin !== origine || self.origin !== origine) return;
   const champs = [...document.querySelectorAll('input')].filter((c) => !c.disabled && !c.readOnly
     && c.getClientRects().length && getComputedStyle(c).visibility === 'visible');
   const actif = document.activeElement;
@@ -226,6 +252,14 @@ mod tests {
         for refusee in ["http://a.fr/", "naviguateur://hub/", "about:blank", ""] {
             assert_eq!(origine(refusee), None, "{refusee}");
         }
+    }
+
+    #[test]
+    fn document_isole() {
+        assert!(csp_isole("default-src 'self'; Sandbox allow-scripts"));
+        assert!(csp_isole("img-src *, sandbox"));
+        assert!(!csp_isole("sandbox allow-scripts allow-same-origin"));
+        assert!(!csp_isole("frame-src https://sandbox.paiement.fr"));
     }
 
     #[test]

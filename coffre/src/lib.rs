@@ -47,7 +47,10 @@ pub enum Commande {
 impl Commande {
     /// Demandes que le navigateur envoie de lui-même : elles ne retardent pas le verrouillage.
     pub fn passive(&self) -> bool {
-        matches!(self, Self::Etat | Self::Correspondances { .. })
+        matches!(
+            self,
+            Self::Etat | Self::Lister | Self::Correspondances { .. }
+        )
     }
 }
 

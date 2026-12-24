@@ -193,6 +193,8 @@ Le programme `coffre/` est livré à côté du navigateur, qui le lance au premi
 
 Dans le navigateur :
 - Un mot de passe ne sort que sur un geste (menu ou Ctrl+Maj+L), pour l'origine que donne le moteur. Le script de remplissage revérifie l'origine dans la page, qui a pu changer entre-temps.
+- Un document isolé par `CSP: sandbox` a l'adresse du site sans être le site, par exemple un fichier déposé par un inconnu. Le navigateur lit cet en-tête et ne remplit plus rien pour ce site dans cet onglet.
+- La page « Mots de passe » attend le coffre hors du fil réseau. Un coffre bloqué est arrêté après deux minutes.
 - Onglets Comptes seulement : rien sous Tor ni dans les onglets éphémères.
 - Les secrets se tapent dans une fenêtre native, jamais dans une page. Ils traversent le processus principal, qui efface ses copies au mieux : le moteur garde les siennes.
 - Sans mot de passe tapé, le coffre en crée un de 20 caractères et la page le reçoit.

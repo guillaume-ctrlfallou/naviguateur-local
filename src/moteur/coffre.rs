@@ -8,7 +8,8 @@ use super::{Contexte, fenetre};
 use crate::adresse::nettoyer;
 use crate::coffre::{self, Commande, Demande, Entree, Etat, Reponse, Secret};
 use cef::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use zeroize::Zeroizing;
 
@@ -33,6 +34,7 @@ enum Sujet {
 
 #[derive(Clone)]
 struct Dialogue {
+    numero: u32,
     fenetre: Window,
     sujet: Sujet,
     champs: Vec<Textfield>,
@@ -40,7 +42,35 @@ struct Dialogue {
 }
 
 thread_local! {
+    static NUMERO: Cell<u32> = const { Cell::new(0) };
     static DIALOGUE: RefCell<Option<Dialogue>> = const { RefCell::new(None) };
+}
+
+/// (onglet, origine) où s'est affiché un document isolé par `CSP: sandbox` : il a l'adresse du site
+/// sans être le site, et le script de remplissage ne peut pas s'en assurer face à une page hostile.
+// shortcut: le refus dure autant que l'onglet, même sur les autres pages du site. À affiner si un site
+// courant isole une de ses pages.
+static ISOLES: Mutex<BTreeSet<(i32, String)>> = Mutex::new(BTreeSet::new());
+
+/// Appelé sur le fil réseau de CEF, pour chaque document principal.
+pub fn noter_reponse(onglet: i32, url: &str, reponse: &Response) {
+    let mut entetes = CefStringMultimap::new();
+    reponse.header_map(Some(&mut entetes));
+    let isole = entetes.into_iter().any(|(nom, valeurs)| {
+        nom.eq_ignore_ascii_case("content-security-policy")
+            && valeurs.iter().any(|v| coffre::csp_isole(v))
+    });
+    if isole
+        && let Some(origine) = coffre::origine(url)
+        && let Ok(mut isoles) = ISOLES.lock()
+    {
+        isoles.insert((onglet, origine));
+    }
+}
+
+fn isole(geste: &Geste) -> bool {
+    let cle = (geste.onglet, geste.origine.clone());
+    ISOLES.lock().map_or(true, |isoles| isoles.contains(&cle))
 }
 
 // --- Demandes de l'utilisateur ---
@@ -157,6 +187,11 @@ fn remplir(geste: Geste, id: String, nouveau: bool) {
         let Some(cadre) = cadre else {
             return fenetre::statut("La page a changé : rien n'a été rempli.");
         };
+        if isole(&geste) {
+            return fenetre::statut(
+                "Ce site a affiché ici une page isolée. Ouvrez-le dans un nouvel onglet.",
+            );
+        }
         let code = coffre::script(&geste.origine, &identifiant, &secret, nouveau);
         cadre.execute_java_script(Some(&code.as_str().into()), None, 0);
         fenetre::statut(
@@ -257,6 +292,10 @@ const COMPTES: i32 = 3;
 const COMPTES_MAX: usize = 8;
 
 fn montrer(sujet: Sujet, entrees: &[Entree]) {
+    // Le coffre peut répondre après la fermeture de la fenêtre principale.
+    if fenetre::fermee() {
+        return;
+    }
     // Une seule à la fois : la nouvelle demande remplace l'ancienne.
     fermer();
     let (titre, lignes, champs, valider) = match &sujet {
@@ -366,7 +405,9 @@ fn montrer(sujet: Sujet, entrees: &[Entree]) {
     fenetre.set_accelerator(ANNULER, fenetre::ECHAP, 0, 0, 0, 1);
     fenetre.center_window(Some(&taille));
     let premier = champs.first().cloned();
+    NUMERO.set(NUMERO.get() + 1);
     DIALOGUE.set(Some(Dialogue {
+        numero: NUMERO.get(),
         fenetre: fenetre.clone(),
         sujet,
         champs,
@@ -501,9 +542,12 @@ fn soumettre<T: Send + 'static>(
     avertir(&dialogue, "Un instant…");
     // Une seconde validation pendant l'attente partirait en double.
     dialogue.fenetre.set_enabled(0);
-    en_fond(travail, |resultat| {
-        // Fermée entre-temps : l'utilisateur a renoncé à la suite.
-        let Some(dialogue) = ouvert() else { return };
+    let numero = dialogue.numero;
+    en_fond(travail, move |resultat| {
+        // Fermée ou remplacée entre-temps : l'utilisateur a renoncé à la suite.
+        let Some(dialogue) = ouvert().filter(|d| d.numero == numero) else {
+            return;
+        };
         match resultat {
             Ok(valeur) => {
                 fermer();

@@ -407,18 +407,18 @@ if (premier === "--refus") {
         };
         const s = await Session.ouvrir(premier, temporaire(), `${SITE}/comptes`, `${SITE}/ephemere`, { DISPLAY });
         const [page, ephemere] = [await s.page(`${SITE}/comptes`), await s.page(`${SITE}/ephemere`)];
-        const aller = async (onglet, url) => {
+        const aller = async (onglet, url, entetes = [], tete = "") => {
           await onglet.envoyer("Fetch.enable", { patterns: [{ urlPattern: "https://*" }] });
           onglet.envoyer("Page.navigate", { url }).catch(() => {});
           const { params } = await jusqua(url, () => {
             const i = onglet.evenements.findIndex((e) => e.method === "Fetch.requestPaused" && e.params.request.url === url);
             return i >= 0 && onglet.evenements.splice(i, 1)[0];
           });
-          const html = "<title>Connexion</title><form><input name=nom><input type=password name=secret><input type=password style='display:none' name=cache></form>";
+          const html = tete + "<title>Connexion</title><form><input name=nom><input type=password name=secret><input type=password style='display:none' name=cache></form>";
           await onglet.envoyer("Fetch.fulfillRequest", {
             requestId: params.requestId,
             responseCode: 200,
-            responseHeaders: [{ name: "Content-Type", value: "text/html" }],
+            responseHeaders: [{ name: "Content-Type", value: "text/html" }, ...entetes],
             body: Buffer.from(html).toString("base64"),
           });
           await jusqua(`${url} affichée`, () => onglet.evaluer(`location.href === "${url}" && document.readyState === "complete"`));
@@ -452,6 +452,15 @@ if (premier === "--refus") {
         await taper("Naviguateur", "ctrl+shift+l");
         await jusqua("deuxième remplissage", async () => (await champs(page))[1] === secret);
 
+        // Un document isolé a l'adresse du site, pas son origine, et peut mentir sur celle-ci.
+        const csp = (value) => ({ name: "Content-Security-Policy", value });
+        const mensonge = "<script>window.origin = 'https://essai.test'</script>";
+        await aller(page, "https://essai.test/isole", [csp("script-src 'unsafe-inline'"), csp("sandbox allow-scripts")], mensonge);
+        assert.equal(await page.evaluer("self.origin"), "https://essai.test", "la page ment");
+        await taper("Naviguateur", "ctrl+shift+l");
+        await attendre(1000);
+        assert.deepEqual(await champs(page), ["", "", ""], "rien dans un document isolé");
+
         await page.envoyer("Fetch.disable");
         await page.envoyer("Page.navigate", { url: "naviguateur://motsdepasse/" });
         const liste = await s.page("naviguateur://motsdepasse/");
@@ -459,6 +468,16 @@ if (premier === "--refus") {
         assert.match(html, /moi/);
         assert.match(html, /https:\/\/essai\.test/);
         assert(!html.includes(secret), "la page ne contient pas le mot de passe");
+        // Un coffre bloqué ne doit pas geler les autres onglets.
+        const coffre = execFileSync("pgrep", ["-P", String(s.processus.pid), "-f", "naviguateur-coffre"], { encoding: "utf8" }).trim();
+        process.kill(Number(coffre), "SIGSTOP");
+        await liste.envoyer("Page.reload");
+        await attendre(500);
+        await ephemere.envoyer("Fetch.disable");
+        await ephemere.envoyer("Page.navigate", { url: `${SITE}/libre` });
+        await jusqua("autre onglet libre", () => ephemere.evaluer("location.pathname === '/libre' && document.readyState === 'complete'"), 5000);
+        process.kill(Number(coffre), "SIGCONT");
+        await jusqua("page revenue", () => liste.evaluer("document.readyState === 'complete' && document.body.innerText.includes('essai.test')"));
         const presser = (nom) => liste.evaluer(`document.querySelector('button[value=${nom}]').click()`, true);
         await presser("verrouiller");
         await jusqua("coffre fermé", () => liste.evaluer("document.body.innerText.includes('Le coffre est fermé')"));

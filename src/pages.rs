@@ -23,6 +23,10 @@ pub enum Reponse {
     Profil(PathBuf),
     /// À faire par le coffre, puis revenir à la page des mots de passe.
     Coffre(coffre::Demande),
+    /// Page des mots de passe, à finir par `mots_de_passe` hors du fil réseau : le coffre peut tarder.
+    MotsDePasse {
+        jeton: String,
+    },
 }
 
 const PAGES: [(&str, &str); 6] = [
@@ -119,20 +123,29 @@ pub fn repondre(
     }
 
     let contenu = match page {
+        "motsdepasse" => {
+            let jeton = stockage.jeton().into();
+            return Ok(Some(Reponse::MotsDePasse { jeton }));
+        }
         "favoris" => favoris(stockage)?,
         "historique" => historique(stockage, &recherche, avant)?,
         "telechargements" => telechargements(stockage)?,
-        "motsdepasse" => coffre::page(racine),
         "profils" => page_profils(racine),
         _ => page_reglages(racine),
     };
+    let html = habiller(page, titre, &contenu, stockage.jeton());
+    Ok(Some(Reponse::Page(html)))
+}
+
+pub fn mots_de_passe(racine: &Path, jeton: &str) -> String {
+    habiller("motsdepasse", "Mots de passe", &coffre::page(racine), jeton)
+}
+
+fn habiller(page: &str, titre: &str, contenu: &str, jeton: &str) -> String {
     // Le texte venu des sites est échappé : seuls nos formulaires correspondent.
     let contenu = contenu.replace(
         r#"<form method="post">"#,
-        &format!(
-            r#"<form method="post"><input type="hidden" name="jeton" value="{}">"#,
-            stockage.jeton()
-        ),
+        &format!(r#"<form method="post"><input type="hidden" name="jeton" value="{jeton}">"#),
     );
     let mut liens = r#"<a href="naviguateur://hub/">Hub</a>"#.to_string();
     for (nom, libelle) in PAGES {
@@ -146,7 +159,7 @@ pub fn repondre(
             r#"<a href="naviguateur://{nom}/"{courant}>{libelle}</a>"#
         );
     }
-    Ok(Some(Reponse::Page(format!(
+    format!(
         r#"<!doctype html>
 <html lang="fr">
 <meta charset="utf-8">
@@ -160,7 +173,7 @@ pub fn repondre(
 {contenu}</main>
 </html>
 "#
-    ))))
+    )
 }
 
 /// Avertissement montré à la place d'un site dangereux, dans tous les espaces.
