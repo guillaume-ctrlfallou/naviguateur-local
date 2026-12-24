@@ -52,13 +52,16 @@ fn reponse(
     corps: &[u8],
     entetes: Option<CefStringMultimap>,
 ) -> Option<ResourceHandler> {
+    // Un site ne doit pas pouvoir afficher ces pages dans les siennes. Ignoré en balise `meta`.
+    let mut entetes = entetes.unwrap_or_default();
+    entetes.append("Content-Security-Policy", "frame-ancestors 'none'");
     // CEF copie les octets.
     let flux = stream_reader_create_for_data(corps.as_ptr().cast_mut(), corps.len())?;
     Some(StreamResourceHandler::new(
         statut,
         String::new(),
         "text/html".into(),
-        entetes,
+        Some(entetes),
         Some(flux),
     ))
 }

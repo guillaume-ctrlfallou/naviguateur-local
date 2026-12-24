@@ -142,12 +142,12 @@ Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mise
 
 ## Fonctions courantes (V1)
 
-- **Pages internes :** `naviguateur://favoris/`, `historique/`, `telechargements/` et `reglages/` sont rendues en Rust, sans script. Les actions sont des formulaires. Un site ne peut ni les lire, ni les ouvrir, ni leur envoyer un formulaire (essai de bout en bout). Les onglets éphémères et la fenêtre Tor n'y ont pas accès.
-- **Ce qui est écrit :** la base n'est ouverte que par la fenêtre Comptes. Un onglet éphémère n'y laisse rien.
-- **Permissions :** la seule source de vérité est le réglage par site de Chromium. Sont demandés : caméra, micro, notifications, lecture du presse-papiers, téléchargements multiples et pop-ups. Une réponse se change dans le menu du site, à gauche de l'adresse. Sous Tor, tout est refusé sauf les pop-ups.
+- **Pages internes :** `naviguateur://favoris/`, `historique/`, `telechargements/` et `reglages/` sont rendues en Rust, sans script. Les actions sont des formulaires. Un site ne peut ni les lire, ni les afficher chez lui, ni leur envoyer un formulaire : chacun porte un jeton secret, car une redirection 307 passe la barrière de Chromium (essai de bout en bout). Les onglets éphémères et la fenêtre Tor n'y ont pas accès.
+- **Ce qui est écrit :** la base n'est ouverte que par la fenêtre Comptes. Un onglet éphémère n'y laisse rien. L'historique propre à Chromium est coupé, et son fichier est supprimé à l'arrêt. « Effacer l'historique » ne touche ni les cookies ni le cache.
+- **Permissions :** la seule source de vérité est le réglage par site de Chromium. Sont demandés : caméra, micro, notifications, lecture du presse-papiers, téléchargements multiples et pop-ups. Une réponse se change dans le menu du site, à gauche de l'adresse. Sous Tor, tout est refusé sauf les pop-ups. Une caméra ou un micro accordés à un cadre intégré ne valent que pour cette fois.
 - **Refusés sans demander :** la position (Chromium la demande à Google, qui refuse sans clé, et lui enverrait les réseaux Wi-Fi proches) et le partage d'écran (pas encore d'écran pour choisir la fenêtre).
-- **Veille des onglets :** après 30 minutes par défaut, la page est détruite et l'onglet reste. Au retour, elle se recharge dans le même contexte. Le style Alloy n'offre pas la mise en veille de Chrome, qui garde l'état : le défilement, « Suivant » et le `sessionStorage` sont perdus. Restent éveillés : l'onglet affiché, ceux qui jouent un média, utilisent la caméra ou le micro, contiennent une saisie ou un téléchargement, et ceux reliés à une pop-up.
-- **Téléchargements :** l'emplacement est toujours demandé. CEF interrompt un téléchargement quand son onglet se ferme, donc cette fermeture se confirme en fermant deux fois.
+- **Veille des onglets :** après 30 minutes par défaut, la page est détruite et l'onglet reste. Au retour, elle se recharge dans le même contexte. Le style Alloy n'offre pas la mise en veille de Chrome, qui garde l'état : le défilement, « Suivant » et le `sessionStorage` sont perdus. Restent éveillés : l'onglet affiché, ceux qui jouent un média, utilisent la caméra ou le micro, contiennent une saisie ou un téléchargement, préviennent avant leur fermeture (`beforeunload`), et ceux reliés à une pop-up.
+- **Téléchargements :** l'emplacement est toujours demandé. Un téléchargement s'arrête quand son onglet se ferme, donc cette fermeture se confirme en fermant deux fois.
 
 ## Modèle de menace
 

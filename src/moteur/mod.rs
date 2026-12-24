@@ -121,6 +121,12 @@ pub fn lancer(main_args: &MainArgs, sandbox_info: *mut u8) -> i32 {
     }
     run_message_loop();
     shutdown();
+    // Historique propre à Chromium. Le nôtre fait foi, et « Effacer » ne toucherait pas celui-ci,
+    // où les téléchargements s'écrivent malgré le réglage. Un arrêt brutal le laisse jusqu'au
+    // prochain arrêt normal.
+    for nom in ["History", "History-journal"] {
+        let _ = std::fs::remove_file(donnees.join("Default").join(nom));
+    }
     0
 }
 

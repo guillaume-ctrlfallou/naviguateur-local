@@ -38,18 +38,20 @@ pub fn annuler() {
     }
 }
 
-/// CEF interrompt les téléchargements d'un onglet qui se ferme, sans le signaler.
+/// CEF ne suit plus les téléchargements d'un onglet fermé. Les annuler évite qu'un fichier arrive
+/// sans que rien ne le montre.
 pub fn onglet_ferme(navigateur: i32) {
     let perdus: Vec<_> = LISTE.with_borrow_mut(|l| {
         l.iter_mut()
             .filter(|t| t.navigateur == navigateur)
             .filter_map(|t| {
-                t.en_cours.take()?;
-                Some((t.cle.0, t.chemin.clone(), t.url.clone()))
+                let suite = t.en_cours.take()?;
+                Some((suite, t.cle.0, t.chemin.clone(), t.url.clone()))
             })
             .collect()
     });
-    for (contexte, chemin, url) in &perdus {
+    for (suite, contexte, chemin, url) in &perdus {
+        suite.cancel();
         if *contexte == Some(Contexte::Comptes) {
             donnees::avec(|s| s.noter_telechargement(chemin, url, Etat::Interrompu));
         }

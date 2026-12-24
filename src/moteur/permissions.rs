@@ -184,6 +184,7 @@ pub fn repondre(reponse: Reponse) {
     });
     if let Some(demande) = demande {
         if let (Suite::Media(..), Reponse::Autoriser | Reponse::Bloquer) = (&demande.suite, reponse)
+            && demande.demandeur == demande.page
             && let Some(contexte) = fenetre::contexte_actif()
         {
             let valeur = if reponse == Reponse::Autoriser {
@@ -264,10 +265,13 @@ wrap_permission_handler! {
             }
             let etats: Vec<_> =
                 voulues.iter().map(|q| lire(&contexte, &demandeur, &page, *q)).collect();
+            // Chromium retient ce choix pour le site, quelle que soit la page qui l'intègre : un
+            // cadre d'un autre site redemande donc à chaque fois.
+            let integre = demandeur != page;
             if etats.contains(&ContentSettingValues::BLOCK) {
                 return 0;
             }
-            if etats.iter().all(|e| *e == ContentSettingValues::ALLOW) {
+            if !integre && etats.iter().all(|e| *e == ContentSettingValues::ALLOW) {
                 suite.cont(bits);
                 return 1;
             }

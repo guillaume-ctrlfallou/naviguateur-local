@@ -1,7 +1,7 @@
 //! Pages internes, rendues en Rust et sans aucun script : les actions sont des formulaires.
 //!
-//! L'appelant ne doit transmettre un POST que s'il vient d'une page `naviguateur://` : rien ici
-//! ne permet de le vérifier.
+//! Un site peut envoyer ici son propre formulaire par une redirection 307, et Chromium n'indique
+//! alors aucune origine fiable. Chaque formulaire porte donc un jeton qu'un site ne peut pas lire.
 
 use std::fmt::Write;
 use std::path::Path;
@@ -81,6 +81,9 @@ pub fn repondre(
     let avant: Option<i64> = parametre("avant").and_then(|v| v.parse().ok());
 
     if methode == "POST" {
+        if !parse(corps).any(|p| p.0 == "jeton" && p.1 == stockage.jeton()) {
+            return Ok(None);
+        }
         let efface = agir(stockage, racine, page, corps)?;
         let mut suite = Serializer::new(String::new());
         if !recherche.is_empty() {
@@ -102,6 +105,14 @@ pub fn repondre(
         "telechargements" => telechargements(stockage)?,
         _ => page_reglages(racine),
     };
+    // Le texte venu des sites est échappé : seuls nos formulaires correspondent.
+    let contenu = contenu.replace(
+        r#"<form method="post">"#,
+        &format!(
+            r#"<form method="post"><input type="hidden" name="jeton" value="{}">"#,
+            stockage.jeton()
+        ),
+    );
     let mut liens = r#"<a href="naviguateur://hub/">Hub</a>"#.to_string();
     for (nom, libelle) in PAGES {
         let courant = if nom == page {
@@ -388,6 +399,13 @@ mod tests {
     }
 
     fn post(s: &Stockage, d: &Path, url: &str, corps: &str) -> String {
+        assert!(
+            repondre(s, d, "POST", url, corps.as_bytes())
+                .unwrap()
+                .is_none(),
+            "sans jeton, rien ne se fait"
+        );
+        let corps = format!("jeton={}&{corps}", s.jeton());
         match repondre(s, d, "POST", url, corps.as_bytes()).unwrap() {
             Some(Reponse::Redirection(vers)) => vers,
             _ => panic!("pas de redirection pour {url}"),

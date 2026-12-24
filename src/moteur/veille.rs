@@ -11,16 +11,26 @@ use std::time::Duration;
 
 /// Vrai si la page peut disparaître sans rien interrompre. Un site qui mentirait ne ferait
 /// qu'empêcher ou permettre sa propre veille.
-// shortcut: ne voit ni les cadres intégrés d'un autre site, ni le son d'une page qui ne déclare
-// rien. À revoir si des lectures sont coupées à l'usage.
+/// Une page qui écoute `beforeunload` veut prévenir d'une perte : elle ne dort pas.
+// shortcut: ne voit ni les cadres d'un autre site, ni le son d'une page qui ne déclare rien, ni une
+// saisie cachée dans un composant. À revoir si quelque chose se perd à l'usage.
 const SONDE: &str = "(() => {
-  const media = [...document.querySelectorAll('audio, video')].some((m) => !m.paused && !m.ended);
-  const saisie = [...document.querySelectorAll('input, textarea')].some((c) =>
-    c.type === 'checkbox' || c.type === 'radio' ? c.checked !== c.defaultChecked
-      : c.type !== 'hidden' && c.value !== c.defaultValue);
-  const texte = [...document.querySelectorAll('[contenteditable]:not([contenteditable=false])')]
-    .some((e) => e.textContent.trim());
-  return !media && !saisie && !texte && navigator.mediaSession?.playbackState !== 'playing';
+  const libre = (f) => {
+    const d = f.document, tous = (s) => [...d.querySelectorAll(s)];
+    return !f.onbeforeunload && !getEventListeners(f).beforeunload
+      && f.navigator.mediaSession?.playbackState !== 'playing' && d.designMode !== 'on'
+      && !tous('audio, video').some((m) => !m.paused && !m.ended)
+      && !tous('input, textarea').some((c) =>
+        c.type === 'checkbox' || c.type === 'radio' ? c.checked !== c.defaultChecked
+          : c.type !== 'hidden' && c.value !== c.defaultValue)
+      && !tous('select').some((s) => [...s.options].some((o) => o.defaultSelected && !o.selected))
+      && !tous('[contenteditable]:not([contenteditable=false])').some((e) => e.textContent.trim())
+      && [...Array(f.length).keys()].every((i) => {
+        try { f[i].document } catch { return true }
+        return libre(f[i]);
+      });
+  };
+  return libre(window);
 })()";
 
 thread_local! {
@@ -63,6 +73,8 @@ fn sonder(navigateur: &Browser) {
         return;
     };
     parametres.set_string(Some(&"expression".into()), Some(&SONDE.into()));
+    // Donne accès à `getEventListeners`.
+    parametres.set_bool(Some(&"includeCommandLineAPI".into()), 1);
     let Some(inscription) = hote.add_dev_tools_message_observer(Some(&mut Reponse::new())) else {
         return;
     };

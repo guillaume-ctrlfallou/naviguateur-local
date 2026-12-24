@@ -257,6 +257,8 @@ fn regler(contexte: Option<RequestContext>, comptes: bool) {
     preference(&contexte, "net.network_prediction_options", |v| {
         v.set_int(2)
     });
+    // Notre base fait foi : sinon Chromium garde sa propre copie, que « Effacer » ne toucherait pas.
+    preference(&contexte, "history.saving_disabled", |v| v.set_bool(1));
     // Le correcteur télécharge ses dictionnaires chez Google.
     preference(&contexte, "browser.enable_spellchecking", |v| v.set_bool(0));
     // Safe Browsing ne marche pas sans clé Google. Il enverrait quand même à Google l'adresse et
@@ -645,6 +647,10 @@ fn rafraichir() {
     let (Some(ui), Some((vue, contexte))) = (interface(), vue_active()) else {
         return;
     };
+    if instance().espace == Espace::Tor {
+        // La page Réglages de l'autre fenêtre a pu le changer.
+        nommer_reglage(&ui.reglage);
+    }
     let navigateur = vue.browser();
     let url = url_affichee(navigateur.as_ref());
     let avant = ETAT.with_borrow(|e| e.onglets.get(e.actif).is_some_and(|o| !o.avant.is_empty()));
@@ -1119,6 +1125,8 @@ fn confirmer_fermeture() -> bool {
 }
 
 fn fermer_page(navigateur: &Browser) {
+    // Une fermeture de la fenêtre a pu être refusée par une page : elle ne vaut plus.
+    ETAT.with_borrow_mut(|e| e.fermeture = false);
     if telechargements::en_cours_dans(navigateur.identifier()) && !confirmer_fermeture() {
         return;
     }
@@ -1880,8 +1888,8 @@ wrap_button_delegate! {
                 Some((_, Some(navigateur))) => fermer_page(&navigateur),
                 // En veille, il n'y a pas de page à prévenir. Pas tout de suite : ce bouton va
                 // disparaître.
-                Some((indice, None)) => {
-                    post_task(ThreadId::UI, Some(&mut RetirerEndormi::new(indice)));
+                Some((_, None)) => {
+                    post_task(ThreadId::UI, Some(&mut RetirerEndormi::new(vue)));
                 }
                 None => {}
             }
@@ -1891,16 +1899,19 @@ wrap_button_delegate! {
 
 wrap_task! {
     struct RetirerEndormi {
-        indice: usize,
+        fermer: View,
     }
 
     impl Task {
         fn execute(&self) {
+            let mut fermer = self.fermer.clone();
             let endormi = ETAT.with_borrow(|e| {
-                e.onglets.get(self.indice).is_some_and(|o| o.vue.is_none())
+                e.onglets
+                    .iter()
+                    .position(|o| o.vue.is_none() && o.fermer.is_same(Some(&mut fermer)) == 1)
             });
-            if endormi {
-                retirer(self.indice);
+            if let Some(indice) = endormi {
+                retirer(indice);
             }
         }
     }

@@ -25,7 +25,7 @@ const MIGRATIONS: [&str; 1] = ["
 /// Colonne `date` (secondes Unix) en heure locale : SQLite évite une crate de dates.
 const DATE: &str = "strftime('%d/%m/%Y %H:%M', date, 'unixepoch', 'localtime')";
 
-pub struct Stockage(Connection);
+pub struct Stockage(Connection, String);
 
 pub struct Visite {
     pub id: i64,
@@ -81,7 +81,13 @@ impl Stockage {
             transaction.pragma_update(None, "user_version", indice as u32 + 1)?;
             transaction.commit()?;
         }
-        Ok(Self(base))
+        let jeton = base.query_row("SELECT hex(randomblob(16))", [], |l| l.get(0))?;
+        Ok(Self(base, jeton))
+    }
+
+    /// Tiré au sort à chaque ouverture. Les formulaires des pages internes doivent le rendre.
+    pub fn jeton(&self) -> &str {
+        &self.1
     }
 
     /// Suppression, puis journal WAL vidé pour que l'effacé n'y subsiste pas.

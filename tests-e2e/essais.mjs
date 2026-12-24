@@ -7,12 +7,16 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { setTimeout as attendre } from "node:timers/promises";
-import { DELAI, Session, WINDOWS, executer, jusqua, lancer, portLibre, portOuvert, rendusConfines, temporaire } from "./outils.mjs";
+import { DELAI, Session, WINDOWS, executer, jusqua, lancer, portLibre, portOuvert, relier, rendusConfines, temporaire } from "./outils.mjs";
 
 const essais = [];
 const essai = (nom, corps) => essais.push([nom, corps]);
 
 const serveur = http.createServer((req, res) => {
+  if (req.url.startsWith("/renvoi-")) {
+    res.writeHead(Number(req.url.slice(8)), { Location: "naviguateur://historique/" }).end();
+    return;
+  }
   if (req.url === "/pose") res.setHeader("Set-Cookie", "session=oui; Max-Age=3600; SameSite=Lax");
   if (req.url.startsWith("/fichier")) res.setHeader("Content-Disposition", `attachment; filename=${path.basename(req.url)}.bin`);
   res.setHeader("Content-Type", "text/html; charset=utf-8");
@@ -170,6 +174,10 @@ if (premier === "--refus") {
       return !(await page.evaluer("document.body.innerText")).includes("/visitee");
     });
     await s.quitter();
+    // Le cache HTTP, lui, garde les pages : seules les bases d'historique sont visées ici.
+    for (const nom of fs.readdirSync(donnees, { recursive: true }).filter((f) => /navigation\.sqlite|History/.test(f))) {
+      assert(!fs.readFileSync(path.join(donnees, nom)).includes("/visitee"), `trace de la visite dans ${nom}`);
+    }
   });
 
   essai("un site ne peut ni lire ni commander les pages internes", async () => {
@@ -182,8 +190,22 @@ if (premier === "--refus") {
       '<input name="action" value="effacer"><input name="periode" value="tout"></form>';
       document.forms[0].target = "cadre"; document.forms[0].submit(); 0`, true);
     await attendre(1000);
-    await page.evaluer(`document.forms[0].target = ""; document.forms[0].submit(); 0`, true);
+    await page.evaluer(`document.forms[0].action = "/renvoi-307"; document.forms[0].submit(); 0`, true);
     await attendre(1000);
+    await page.evaluer(`document.querySelector("iframe").src = "/renvoi-302"; 0`);
+    await attendre(1000);
+    const cadre = await page.evaluer(`(() => { try { return document.querySelector("iframe").contentDocument.body.innerText } catch { return "" } })()`);
+    assert(!cadre.includes("Historique"));
+    for (const action of ["naviguateur://historique/", "/renvoi-307"]) {
+      page = await s.page(SITE);
+      await page.evaluer(`document.body.innerHTML = '<form method="post"><input name="action" value="effacer"><input name="periode" value="tout"></form>';
+        document.forms[0].action = "${action}"; document.forms[0].submit(); 0`, true).catch(() => {});
+      await attendre(1000);
+      const [cible] = await s.pages();
+      page = await relier(cible);
+      await page.envoyer("Page.navigate", { url: `${SITE}/suite` });
+      await s.page(`${SITE}/suite`);
+    }
     page = await s.page(SITE);
     await page.envoyer("Page.navigate", { url: "naviguateur://historique/" });
     page = await s.page("naviguateur://historique/");
@@ -234,13 +256,15 @@ if (premier === "--refus") {
     };
     const dormeur = await s.page(`${SITE}/dormeur`);
     const saisie = await autre("/saisie");
-    await saisie.evaluer("document.body.innerHTML = '<input>'; document.querySelector('input').value = 'brouillon'; 0");
+    await saisie.evaluer(`document.body.innerHTML = "<iframe></iframe>"; frames[0].document.body.innerHTML = "<input>"; frames[0].document.querySelector("input").value = "brouillon"; 0`);
+    const previent = await autre("/previent");
+    await previent.evaluer("addEventListener('beforeunload', () => {}); 0");
     await autre("/actif");
     dormeur.fermer();
-    await jusqua("mise en veille", async () => (await s.pages()).length === 2);
+    await jusqua("mise en veille", async () => (await s.pages()).length === 3);
     await attendre(3000);
-    assert.deepEqual((await s.pages()).map((c) => c.url.replace(SITE, "")).sort(), ["/actif", "/saisie"]);
-    // Fermer les deux autres ramène l'onglet endormi au premier plan.
+    assert.deepEqual((await s.pages()).map((c) => c.url.replace(SITE, "")).sort(), ["/actif", "/previent", "/saisie"]);
+    // Fermer les autres ramène l'onglet endormi au premier plan.
     for (const c of await s.pages()) await fetch(`http://127.0.0.1:${s.port}/json/close/${c.id}`);
     await s.page(`${SITE}/dormeur`);
     await s.quitter();
