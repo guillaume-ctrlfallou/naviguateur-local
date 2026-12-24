@@ -43,6 +43,8 @@ pub struct Reglages {
     pub veille: u32,
     /// Sites rouverts dans Comptes avec l'accord de l'utilisateur (« Se connecter avec Google »).
     pub autorises: Vec<String>,
+    /// Accord pour le moteur d'Edge, qui envoie des données à Microsoft.
+    pub edge: bool,
 }
 
 impl Default for Reglages {
@@ -52,6 +54,7 @@ impl Default for Reglages {
             services: Vec::new(),
             veille: 30,
             autorises: Vec::new(),
+            edge: false,
         }
     }
 }
@@ -90,6 +93,7 @@ pub fn lire(racine: &Path) -> Reglages {
             Some(("veille", valeur)) => {
                 reglages.veille = veille_valide(valeur).unwrap_or(reglages.veille);
             }
+            Some(("edge", valeur)) => reglages.edge = valeur == "accepte",
             Some(("autorise", site)) => reglages.autorises.push(site.into()),
             _ => {}
         }
@@ -105,6 +109,9 @@ pub fn ecrire(racine: &Path, reglages: &Reglages) -> std::io::Result<()> {
     );
     for (service, choix) in &reglages.services {
         texte.push_str(&format!("service={service}:{}\n", choix.nom()));
+    }
+    if reglages.edge {
+        texte.push_str("edge=accepte\n");
     }
     for site in &reglages.autorises {
         texte.push_str(&format!("autorise={site}\n"));
@@ -129,6 +136,7 @@ mod tests {
             services: vec![("youtube".into(), Bascule::Tor)],
             veille: 0,
             autorises: vec!["exemple.fr".into()],
+            edge: true,
         };
         ecrire(&dossier, &voulu).unwrap();
         assert_eq!(lire(&dossier), voulu);

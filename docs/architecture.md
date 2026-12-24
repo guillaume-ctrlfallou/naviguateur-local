@@ -68,6 +68,7 @@ L'instance Comptes tient la fenêtre et la barre d'onglets. Elle lance l'instanc
 
 Le moteur de CEF ne lit pas Netflix : il n'a ni H.264, ni AAC, ni Widevine signé. Sous Windows, un onglet de Comptes qui va sur `netflix.com` l'affiche donc avec WebView2, le moteur d'Edge livré avec Windows 11. Choix de Guillaume le 24 décembre 2026, après un essai réussi avec son compte.
 
+- **Accord d'abord :** la première fois, une page prévient que ce moteur envoie des données à Microsoft. Il ne démarre jamais sans cet accord, retenu dans `reglages.txt` et retirable dans les réglages.
 - **Un processus par onglet** (`edge/`, `naviguateur-edge.exe`), piloté par `src/moteur/edge.rs`. Sa fenêtre est posée sur la page, comme celle de Tor sous Windows, et il parle par l'entrée et la sortie standard. Il s'arrête avec l'onglet.
 - **Netflix seulement :** les deux côtés vérifient l'adresse. Un lien vers un autre site s'ouvre dans notre moteur, avec les règles de bascule habituelles.
 - **Jamais sous Tor ni en éphémère :** WebView2 ne connaît pas nos contextes. Avec le réglage « Tor » pour Netflix, la page reste sous Tor et les vidéos n'y passent pas.

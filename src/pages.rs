@@ -177,6 +177,30 @@ pub fn danger(hote: &str, continuer: &str, accueil: &str) -> String {
     )
 }
 
+/// Avant le premier démarrage du moteur d'Edge.
+pub fn avis_edge(continuer: &str) -> String {
+    let continuer = echapper(continuer);
+    format!(
+        r#"<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Avant d'ouvrir Netflix</title>
+<style>{STYLE}</style>
+<main>
+<h1>Netflix s'ouvre avec le moteur d'Edge</h1>
+<p>Notre moteur ne sait pas lire les vidéos protégées de Netflix. Cette page, et elle seule, utilise celui de Microsoft Edge, déjà présent dans Windows.</p>
+<p><strong>Quand Netflix est ouvert, ce moteur envoie des données de diagnostic à Microsoft.</strong> Une partie ne peut pas être coupée. Le réglage « Données de diagnostic » de Windows limite le reste. Notre blocage des traqueurs ne s'applique pas à cette page.</p>
+<p>Rien n'a encore démarré. Votre accord est retenu, et se retire dans les réglages.</p>
+<p><a href="{continuer}">Accepter et ouvrir Netflix</a></p>
+<p><a href="naviguateur://hub/">Revenir à l'accueil</a></p>
+</main>
+</html>
+"#
+    )
+}
+
 /// Applique un formulaire, ignoré s'il est invalide. Vrai si des visites ont été effacées.
 fn agir(stockage: &Stockage, racine: &Path, page: &str, corps: &[u8]) -> rusqlite::Result<bool> {
     let champ = |nom: &str| parse(corps).find(|p| p.0 == nom).map(|p| p.1);
@@ -204,9 +228,11 @@ fn agir(stockage: &Stockage, racine: &Path, page: &str, corps: &[u8]) -> rusqlit
         }
         ("telechargements", "retirer", Some(id)) => stockage.oublier_telechargement(id)?,
         ("telechargements", "vider", _) => stockage.oublier_telechargements()?,
-        ("reglages", "enregistrer" | "retirer", _) => {
+        ("reglages", "enregistrer" | "retirer" | "refuser-edge", _) => {
             let mut voulus = reglages::lire(racine);
-            if action == "retirer" {
+            if action == "refuser-edge" {
+                voulus.edge = false;
+            } else if action == "retirer" {
                 voulus
                     .autorises
                     .retain(|s| champ("site").as_deref() != Some(s));
@@ -515,6 +541,9 @@ fn page_reglages(racine: &Path) -> String {
         "<h2>Sites dangereux</h2>\n<p>{}</p>",
         etat_danger(racine)
     );
+    if actuels.edge {
+        html += "<h2>Netflix</h2>\n<form method=\"post\"><span>Vous avez accepté le moteur d'Edge, qui envoie des données de diagnostic à Microsoft.</span><button name=\"action\" value=\"refuser-edge\">Retirer mon accord</button></form>\n";
+    }
     html += "<h2>Sites rouverts dans Comptes</h2>\n";
     if actuels.autorises.is_empty() {
         return html

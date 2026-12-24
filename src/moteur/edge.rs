@@ -4,13 +4,16 @@
 
 use super::greffe::natif;
 use super::instance::instance;
-use super::{WINDOWS, fenetre};
-use crate::adresse;
+use super::{WINDOWS, danger, fenetre};
+use crate::{adresse, pages, reglages};
 use cef::*;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use url::Url;
+
+/// Avis avant le premier démarrage : rien de ce moteur ne tourne sans accord.
+pub const PAGE: &str = "naviguateur://edge/";
 
 pub struct Edge {
     /// Une nouvelle d'un processus déjà remplacé ne doit pas toucher au suivant.
@@ -91,6 +94,25 @@ fn pour_edge(url: &str) -> bool {
 
 pub fn concerne(url: &str) -> bool {
     WINDOWS && pour_edge(url)
+}
+
+pub fn avis(url: &str) -> String {
+    danger::adresse(PAGE, "", url)
+}
+
+pub fn page(adresse_page: &str) -> String {
+    let (_, url) = danger::lire(adresse_page.trim_start_matches(PAGE));
+    pages::avis_edge(&danger::adresse(PAGE, &danger::JETON, &url))
+}
+
+pub fn accepte() -> bool {
+    reglages::lire(&instance().racine).edge
+}
+
+/// Page à ouvrir si `cible` est le lien d'accord de l'avis. Un site ne connaît pas son jeton.
+pub fn accord(cible: &str) -> Option<String> {
+    let (jeton, url) = danger::lire(cible.strip_prefix(PAGE)?);
+    (jeton == *danger::JETON && concerne(&url)).then_some(url)
 }
 
 pub fn lancer(url: &str) -> std::io::Result<Edge> {

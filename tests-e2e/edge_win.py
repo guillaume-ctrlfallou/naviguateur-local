@@ -81,8 +81,8 @@ def image(nom):
         print(f"IMG {nom} {texte[i:i + 4000]}")
 
 
-def evaluer(expression):
-    cibles = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=5))
+def evaluer(expression, vers=None):
+    cibles = json.load(urllib.request.urlopen(f"http://127.0.0.1:{vers or port}/json/list", timeout=5))
     page = next(c for c in cibles if c["type"] == "page")
     ws = websocket.create_connection(page["webSocketDebuggerUrl"], suppress_origin=True, timeout=10)
     try:
@@ -100,17 +100,22 @@ def reste():
     return b"naviguateur-edge" in sortie.stdout
 
 
-with socket.create_server(("127.0.0.1", 0)) as s:
-    port = s.getsockname()[1]
-env = dict(os.environ, NAVIGUATEUR_ESSAI_SOCKS="9",
+with socket.create_server(("127.0.0.1", 0)) as s, socket.create_server(("127.0.0.1", 0)) as t:
+    port, commune = s.getsockname()[1], t.getsockname()[1]
+env = dict(os.environ, NAVIGUATEUR_ESSAI_SOCKS="9", NAVIGUATEUR_PORT_ESSAIS=str(commune),
            WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f"--remote-debugging-port={port}")
 # Règle d'administrateur : sur les machines de GitHub, WebView2 semble ignorer la variable.
 cle = winreg.CreateKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments")
 winreg.SetValueEx(cle, "naviguateur-edge.exe", 0, winreg.REG_SZ, f"--remote-debugging-port={port}")
 exe = os.path.join(os.path.abspath(sys.argv[1]), "naviguateur.exe")
-p = subprocess.Popen([exe, "--donnees=" + tempfile.mkdtemp(), "https://www.netflix.com/"], env=env)
+donnees = tempfile.mkdtemp()
+p = subprocess.Popen([exe, "--donnees=" + donnees, "https://www.netflix.com/"], env=env)
 try:
     P = jusqua("fenêtre commune", lambda: u.FindWindowW(None, "Naviguateur"))
+    jusqua("avis avant le premier démarrage", lambda: "edge" == evaluer("document.querySelector('a[href*=jeton]') && location.host", commune))
+    image("avis")
+    assert not reste(), "le moteur d'Edge ne démarre pas sans accord"
+    evaluer("document.querySelector('a[href*=jeton]').click()", commune)
     E = jusqua("fenêtre Netflix", lambda: u.FindWindowW("NaviguateurEdge", None))
     jusqua("Netflix visible", lambda: u.IsWindowVisible(E))
     assert u.GetWindow(E, 4) == P, "possédée par la fenêtre commune"
@@ -123,6 +128,9 @@ try:
     jusqua("page chargée", lambda: "netflix.com" in evaluer("document.readyState=='complete' && location.host"))
     time.sleep(2)
     image("page")
+
+    with open(os.path.join(donnees, "reglages.txt"), encoding="utf-8") as f:
+        assert "edge=accepte" in f.read(), "accord retenu"
 
     g, h, d, b = cadre(E)
     cliquer((g + d) // 2, h + 250)

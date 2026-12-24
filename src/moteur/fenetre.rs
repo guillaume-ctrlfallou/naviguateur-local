@@ -608,6 +608,12 @@ wrap_task! {
         fn execute(&self) {
             let mut navigateur = browser_host_get_browser_by_identifier(self.id);
             let Some(indice) = indice_de(navigateur.as_mut()) else { return };
+            if !edge::accepte() {
+                if let Some(cadre) = navigateur.and_then(|n| n.main_frame()) {
+                    cadre.load_url(Some(&edge::avis(&self.url).as_str().into()));
+                }
+                return;
+            }
             let ouvert = ETAT.with_borrow_mut(|e| {
                 let onglet = &mut e.onglets[indice];
                 onglet.voulue = None;
@@ -1759,10 +1765,17 @@ pub fn aiguiller(
     // Un onglet tout neuf n'est pas encore dans la liste : `OuvrirEdge` revérifie.
     if contexte == Contexte::Comptes
         && !nouvel_onglet
-        && edge::concerne(cible)
         && let Some(id) = id
+        && let accord = edge::accord(cible)
+        && (accord.is_some() || edge::concerne(cible))
     {
-        post_task(ThreadId::UI, Some(&mut OuvrirEdge::new(id, cible.into())));
+        if accord.is_some() {
+            let mut reglages = reglages::lire(&instance().racine);
+            reglages.edge = true;
+            enregistrer(&reglages);
+        }
+        let url = accord.unwrap_or_else(|| cible.into());
+        post_task(ThreadId::UI, Some(&mut OuvrirEdge::new(id, url)));
         return true;
     }
     // Un favori ou une ligne de l'historique est un choix de l'utilisateur, comme une adresse tapée.
