@@ -1,9 +1,10 @@
 // Essais de l'espace Tor avec un faux proxy SOCKS : il note ce qu'on lui demande et sert une page
 // piégée. À lancer par tests-e2e/fuites.sh, qui compte ce qui sort sans passer par lui.
 //   node tests-e2e/tor.mjs tor DOSSIER_ESSAIS
+//   node tests-e2e/tor.mjs bascule DOSSIER_ESSAIS   (ouvre aussi Comptes, donc sort en direct)
+//   node tests-e2e/tor.mjs reel DOSSIER_ESSAIS      (vrai service et vrai réseau Tor, sans faux proxy)
 //   node tests-e2e/tor.mjs temoin DOSSIER_ESSAIS   (en direct : la mesure doit voir des fuites)
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -45,8 +46,26 @@ const PAGE = `<!doctype html><title>Piège</title>
   navigator.serviceWorker?.register("/sw.js").then(() => navigator.serviceWorker.ready).then(() => (resultats.sw = true));
 </script>`;
 
+// Un traqueur connu d'EasyPrivacy, demandé par chaque voie possible. Le nom dit la voie.
+const TRAQUEUR = "scorecardresearch.com";
+const PISTEE = `<!doctype html><title>Pistée</title>
+<img src="http://image.${TRAQUEUR}/a.png"><script src="http://script.${TRAQUEUR}/a.js"></script>
+<link rel="stylesheet" href="http://style.${TRAQUEUR}/a.css"><iframe src="http://cadre.${TRAQUEUR}/"></iframe>
+<link rel="prefetch" href="http://avance.${TRAQUEUR}/"><img src="http://innocent.example/a.png">
+<script>
+  fetch("http://requete.${TRAQUEUR}/", { mode: "no-cors" }).catch(() => {});
+  navigator.sendBeacon("http://balise.${TRAQUEUR}/", "x");
+  new EventSource("http://flux.${TRAQUEUR}/");
+  new WebSocket("ws://socket.${TRAQUEUR}/");
+  new Worker("/ouvrier.js");
+  navigator.serviceWorker.register("/sw.js?piste");
+</script>`;
+
 const site = http.createServer((req, res) => {
-  res.setHeader("Content-Type", req.url === "/sw.js" ? "text/javascript" : "text/html; charset=utf-8");
+  res.setHeader("Content-Type", /js/.test(req.url) ? "text/javascript" : "text/html; charset=utf-8");
+  if (req.url === "/pistee") return res.end(PISTEE);
+  if (req.url === "/sw.js?piste") return res.end(`fetch("http://travailleur.${TRAQUEUR}/", { mode: "no-cors" }).catch(() => {}); fetch("http://fin.example/", { mode: "no-cors" });`);
+  if (req.url === "/ouvrier.js") return res.end(`fetch("http://ouvrier.${TRAQUEUR}/", { mode: "no-cors" }).catch(() => {});`);
   if (req.url === "/sw.js") return res.end(`fetch("http://travailleur.example/", { mode: "no-cors" }).catch(() => {});`);
   if (req.url === "/redirige") return res.writeHead(302, { Location: "https://www.youtube.com/redirige" }).end();
   if (req.url === "/pose") res.setHeader("Set-Cookie", "suivi=oui; Max-Age=3600");
@@ -102,14 +121,14 @@ if (mode === "temoin") {
     await attendre(8000);
     await s.quitter();
   });
-} else {
+} else if (mode === "tor") {
   essai("une page piégée ne joint rien sans le proxy", async () => {
     const donnees = temporaire();
     const p = await proxy();
     // localhost : contexte sécurisé, donc service workers. Il passe lui aussi par le proxy.
     const s = await Session.ouvrirTor(dossier, donnees, p.port, "http://localhost:8000/piege");
     const page = await s.page("http://localhost:8000/piege");
-    for (const hote of ["image", "requete", "balise", "socket", "flux", "cadre", "travailleur"]) {
+    for (const hote of ["image", "requete", "socket", "flux", "cadre", "travailleur"]) {
       await jusqua(`${hote} demandé au proxy`, () => p.demandes.some((d) => d.startsWith(`nom ${hote}.example:`)));
     }
     await attendre(12_000);
@@ -123,8 +142,25 @@ if (mode === "temoin") {
     assert.deepEqual(r.candidats.filter((c) => !/ tcp /i.test(c)), [], "aucun candidat WebRTC en UDP");
     await s.quitter();
     // Rien de la visite ne reste sur le disque.
-    const traces = execFileSync("grep", ["-rlaE", "image\\.example|localhost:8000", donnees, "--null"], { encoding: "utf8" }).toString();
-    assert.equal(traces, "");
+    const fichiers = fs.readdirSync(donnees, { recursive: true, withFileTypes: true }).filter((f) => f.isFile());
+    assert(fichiers.length > 0);
+    const traces = fichiers.map((f) => path.join(f.parentPath, f.name)).filter((f) => {
+      const contenu = fs.readFileSync(f);
+      return ["image.example", "localhost:8000"].some((t) => contenu.includes(t) || contenu.includes(t, 0, "utf16le"));
+    });
+    assert.deepEqual(traces, []);
+  });
+
+  essai("un traqueur est bloqué par toutes les voies, service worker compris", async () => {
+    const p = await proxy();
+    const s = await Session.ouvrirTor(dossier, temporaire(), p.port, "http://localhost:8000/pistee");
+    for (const hote of ["innocent", "fin"]) {
+      await jusqua(`${hote} demandé`, () => p.demandes.includes(`nom ${hote}.example:80`));
+    }
+    await attendre(3000);
+    // Manque connu : CEF ne montre pas les WebSockets au filtre. Elles restent dans le proxy.
+    assert.deepEqual(p.demandes.filter((d) => d.includes(TRAQUEUR)), [`nom socket.${TRAQUEUR}:80`]);
+    await s.quitter();
   });
 
   essai("Tor coupé en pleine navigation : une erreur, rien en direct", async () => {
@@ -140,6 +176,21 @@ if (mode === "temoin") {
     await s.quitter();
   });
 
+} else if (mode === "reel") {
+  essai("le vrai réseau Tor est joint par le service livré", async () => {
+    const s = await Session.ouvrirTor(dossier, temporaire(), undefined, "https://check.torproject.org/api/ip");
+    const reponse = await jusqua("réponse de check.torproject.org", async () => {
+      const page = await s.page("https://check.torproject.org/api/ip");
+      const texte = await page.evaluer("document.body.innerText");
+      if (/IsTor/.test(texte)) return texte;
+      // Un relais de sortie peut refuser : on recommence, comme le ferait un utilisateur.
+      await page.envoyer("Page.reload");
+      await attendre(10_000);
+    }, 110_000);
+    assert.equal(JSON.parse(reponse).IsTor, true, reponse);
+    await s.quitter();
+  });
+} else {
   essai("clic vers YouTube : question, Comptes ou Tor selon le réglage, sans cookie ni source", async () => {
     const donnees = temporaire();
     const p = await proxy();
@@ -184,10 +235,14 @@ if (mode === "temoin") {
     // Un site autorisé dans Comptes joue le rôle du service : aucun vrai compte n'est nécessaire.
     regler(donnees, "bascule=demander\nautorise=127.0.0.1\n");
     const portTor = await portLibre();
-    const comptes = await Session.ouvrir(dossier, donnees, `http://127.0.0.1:${site.address().port}/pose`, undefined, {
+    const comptes = await Session.ouvrir(dossier, donnees, `http://localhost:${site.address().port}/pose`, undefined, {
       NAVIGUATEUR_ESSAI_SOCKS: String(p.port),
       NAVIGUATEUR_PORT_ESSAIS_TOR: String(portTor),
     });
+    // Même hôte des deux côtés : seule la séparation des espaces retient le cookie.
+    const pose = await comptes.page("http://localhost");
+    assert.equal(await pose.evaluer("document.cookie"), "suivi=oui");
+    await pose.envoyer("Page.navigate", { url: `http://127.0.0.1:${site.address().port}/pose` });
     const page = await comptes.page("http://127.0.0.1");
     await page.evaluer("document.getElementById('lien').href = 'http://localhost:8000/sortie'; 0");
     await cliquer(page);

@@ -4,6 +4,7 @@
 //! Règle : ne jamais appeler une méthode CEF qui peut rappeler ce module pendant que `ETAT` est
 //! emprunté. On copie d'abord les poignées (ce sont des références comptées), puis on agit.
 
+use super::filtre::{self, Filtre};
 use super::instance::{Espace, EtatTor, instance, ouvrir_espace};
 use super::{Contexte, HUB, HUB_EPHEMERE, HUB_TOR, PagesInternes, SCHEMA, clients::ClientOnglet};
 use crate::adresse;
@@ -56,7 +57,9 @@ struct Etat {
     interface: Option<Interface>,
     onglets: Vec<Onglet>,
     actif: usize,
-    ephemere: Option<RequestContext>,
+    comptes: Option<RequestContext>,
+    /// Contexte gardé en mémoire : celui des onglets éphémères, ou de toute la fenêtre Tor.
+    memoire: Option<RequestContext>,
     navigateurs: usize,
     /// Dernière adresse écrite par nous dans la barre : si le texte diffère, l'utilisateur tape.
     affichee: String,
@@ -132,6 +135,9 @@ pub const ECHAP: i32 = 0x1B;
 pub fn ouvrir(url: Option<String>) {
     regler(request_context_get_global_context());
     window_create_top_level(Some(&mut DelegueFenetre::new()));
+    if let Some(erreur) = filtre::pret() {
+        statut(&format!("Traqueurs non bloqués : {erreur}"));
+    }
     if instance().espace == Espace::Tor {
         ETAT.with_borrow_mut(|e| e.attendue = url.and_then(|u| adresse::depuis_lien("", &u)));
         etat_tor(EtatTor::Connexion(0));
@@ -191,10 +197,9 @@ fn preference(contexte: &RequestContext, nom: &str, remplir: impl Fn(&Value) -> 
 
 pub fn nouvel_onglet(contexte: Contexte, url: Option<String>, origine: String) {
     let mut contexte_cef = match (instance().espace, contexte) {
-        (Espace::Comptes, Contexte::Comptes) | (Espace::Tor, Contexte::Tor) => {
-            request_context_get_global_context()
-        }
-        (Espace::Comptes, Contexte::Ephemere) => contexte_ephemere(),
+        (Espace::Comptes, Contexte::Comptes) => contexte_comptes(),
+        // Le contexte global écrit toujours sur le disque : Tor ne s'en sert pas.
+        (Espace::Comptes, Contexte::Ephemere) | (Espace::Tor, Contexte::Tor) => contexte_memoire(),
         _ => None,
     };
     if contexte_cef.is_none() {
@@ -228,14 +233,30 @@ pub fn nouvel_onglet(contexte: Contexte, url: Option<String>, origine: String) {
     }
 }
 
-fn contexte_ephemere() -> Option<RequestContext> {
-    if let Some(existant) = ETAT.with_borrow(|e| e.ephemere.clone()) {
+/// Même stockage que le contexte global, qui n'accepte pas de filtre lui-même.
+fn contexte_comptes() -> Option<RequestContext> {
+    if let Some(existant) = ETAT.with_borrow(|e| e.comptes.clone()) {
+        return Some(existant);
+    }
+    let nouveau = request_context_cef_create_context_shared(
+        request_context_get_global_context().as_mut(),
+        Some(&mut Filtre::new()),
+    );
+    ETAT.with_borrow_mut(|e| e.comptes = nouveau.clone());
+    nouveau
+}
+
+fn contexte_memoire() -> Option<RequestContext> {
+    if let Some(existant) = ETAT.with_borrow(|e| e.memoire.clone()) {
         return Some(existant);
     }
     // Sans cache_path, tout reste en mémoire.
-    let nouveau = request_context_create_context(Some(&RequestContextSettings::default()), None);
+    let nouveau = request_context_create_context(
+        Some(&RequestContextSettings::default()),
+        Some(&mut Filtre::new()),
+    );
     regler(nouveau.clone());
-    ETAT.with_borrow_mut(|e| e.ephemere = nouveau.clone());
+    ETAT.with_borrow_mut(|e| e.memoire = nouveau.clone());
     nouveau
 }
 
@@ -916,8 +937,8 @@ fn retirer(indice: usize) {
             e.actif.min(dernier)
         };
         e.actif = actif;
-        let garder = e.onglets.iter().any(|o| o.contexte == Contexte::Ephemere);
-        let contexte = if garder { None } else { e.ephemere.take() };
+        let garder = e.onglets.iter().any(|o| o.contexte != Contexte::Comptes);
+        let contexte = if garder { None } else { e.memoire.take() };
         (onglet, actif, e.onglets.is_empty(), contexte)
     });
     ui.barre_onglets

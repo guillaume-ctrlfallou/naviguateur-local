@@ -58,9 +58,11 @@ export async function relier(cible) {
   await new Promise((ok, ko) => ((ws.onopen = ok), (ws.onerror = ko)));
   let id = 0;
   const attente = new Map();
+  const evenements = [];
   ws.onmessage = ({ data }) => {
     const m = JSON.parse(data);
-    attente.get(m.id)?.(m);
+    if (m.method) evenements.push(m);
+    else attente.get(m.id)?.(m);
   };
   // Un onglet qui se ferme ne répond plus : sans ceci, l'essai attendrait pour toujours.
   ws.onclose = () => attente.forEach((repondre) => repondre({ error: { message: "page fermée" } }));
@@ -71,6 +73,7 @@ export async function relier(cible) {
     });
   return {
     envoyer,
+    evenements,
     fermer: () => ws.close(),
     async evaluer(expression, userGesture = false) {
       const r = await envoyer("Runtime.evaluate", { expression, userGesture, awaitPromise: true, returnByValue: true });
@@ -92,13 +95,13 @@ export class Session {
     });
     return s;
   }
-  /** Fenêtre Tor, reliée à un faux proxy SOCKS au lieu du vrai service. */
+  /** Fenêtre Tor. Avec `portSocks`, un faux proxy remplace le vrai service. */
   static async ouvrirTor(dossier, donnees, portSocks, url, env = {}) {
     const s = new Session();
     s.port = await portLibre();
     s.processus = lancer(dossier, ["--espace=tor", `--donnees=${donnees}`, ...(url ? [url] : [])], {
       NAVIGUATEUR_PORT_ESSAIS_TOR: String(s.port),
-      NAVIGUATEUR_ESSAI_SOCKS: String(portSocks),
+      ...(portSocks && { NAVIGUATEUR_ESSAI_SOCKS: String(portSocks) }),
       ...env,
     });
     await jusqua("démarrage de la fenêtre Tor", () => s.pages());

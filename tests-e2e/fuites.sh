@@ -60,6 +60,7 @@ paquets=$(dans nft list counter inet mesure total | grep -oE 'packets [0-9]+')
 echo "Hors du proxy, fenêtre Tor : ${paquets}. ${vues:-Aucune destination.}"
 [ -z "$vues" ] && [ "$paquets" = "packets 0" ] || { echo "ÉCHEC : fuite"; exit 1; }
 
+phase bascule
 phase temoin
 vues=$(sorties)
 echo "Témoin en direct : $vues"

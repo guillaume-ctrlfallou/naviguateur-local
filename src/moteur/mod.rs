@@ -2,6 +2,7 @@
 
 mod clients;
 mod fenetre;
+mod filtre;
 mod instance;
 #[cfg(target_os = "windows")]
 mod windows;
@@ -35,7 +36,7 @@ enum Contexte {
 }
 
 impl Contexte {
-    /// Contexte global de cette instance.
+    /// Contexte habituel de cette instance.
     fn principal() -> Self {
         match instance().espace {
             Espace::Comptes => Contexte::Comptes,
@@ -90,12 +91,8 @@ pub fn lancer(main_args: &MainArgs, sandbox_info: *mut u8) -> i32 {
         // --remote-debugging-port ne peuvent affaiblir le navigateur.
         command_line_args_disabled: 1,
         root_cache_path: chemin(&donnees),
-        // Contexte global : le profil « Default » de Chromium pour Comptes, la mémoire pour Tor.
-        cache_path: if tor {
-            CefString::default()
-        } else {
-            chemin(&donnees)
-        },
+        // L'espace Comptes est le contexte global, dans le profil « Default » de Chromium.
+        cache_path: chemin(&donnees),
         locale: "fr".into(),
         accept_language_list: "fr-FR,fr,en-US,en".into(),
         // Un journal pourrait garder des adresses visitées sous Tor.

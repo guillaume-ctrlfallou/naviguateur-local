@@ -124,6 +124,19 @@ if (premier === "--refus") {
     await s.quitter();
   });
 
+  essai("un traqueur est bloqué dans Comptes et dans Éphémère", async () => {
+    const s = await Session.ouvrir(premier, temporaire(), `${SITE}/comptes`, `${SITE}/ephemere`);
+    for (const adresse of [`${SITE}/comptes`, `${SITE}/ephemere`]) {
+      const page = await s.page(adresse);
+      await page.envoyer("Network.enable");
+      await page.evaluer("fetch('http://b.scorecardresearch.com/x', { mode: 'no-cors' }).catch(() => 0)");
+      const echec = await jusqua("échec de la requête", () => page.evenements.find((e) => e.method === "Network.loadingFailed"));
+      // Tout autre code voudrait dire que la requête est partie.
+      assert.equal(echec.params.errorText, "net::ERR_ABORTED", adresse);
+    }
+    await s.quitter();
+  });
+
   essai("une deuxième instance ouvre un onglet dans la première", async () => {
     const donnees = temporaire();
     const s = await Session.ouvrir(premier, donnees, `${SITE}/un`);
