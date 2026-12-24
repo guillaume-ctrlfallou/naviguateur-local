@@ -240,10 +240,15 @@ if (premier === "--refus") {
     await jusqua("premier fichier", () => fs.readdirSync(recus).length === 1);
     await page.evaluer("location.href = '/fichier'", true);
     await jusqua("second fichier", () => fs.readdirSync(recus).filter((f) => f.endsWith(".bin")).length === 2);
-    await attendre(500);
-    await page.envoyer("Page.navigate", { url: "naviguateur://telechargements/" });
-    page = await s.page("naviguateur://telechargements/");
-    assert.equal(await page.evaluer("document.querySelectorAll('ul.liste > li').length"), 1);
+    // Le fichier peut être là avant que le moteur annonce la fin, surtout sous Windows.
+    const noms = await jusqua("téléchargement listé", async () => {
+      await page.envoyer("Page.navigate", { url: "naviguateur://telechargements/" });
+      page = await s.page("naviguateur://telechargements/");
+      return page.evaluer("[...document.querySelectorAll('ul.liste > li')].map((l) => l.innerText).join('|')");
+    });
+    assert.match(noms, /fichier\.bin/);
+    assert.doesNotMatch(noms, /fichier-prive/);
+    assert.doesNotMatch(noms, /interrompu/i);
     await s.quitter();
   });
 
