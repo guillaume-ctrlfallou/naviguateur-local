@@ -161,7 +161,9 @@ L'assistant lance `naviguateur-mcp --donnees=DOSSIER`, qui ne fait que traduire.
 - **Lecture :** arbre d'accessibilité du moteur et attributs HTML, sans script dans la page. Le texte masqué est écarté (caché, transparent, hors de l'écran, caractères invisibles), pas le texte de la couleur du fond. Un bouton ou un lien transparent n'est pas proposé, un lien hors de l'écran l'est. Les cadres intégrés ne sont pas lus. Un clic est refusé si l'élément a changé depuis la lecture.
 - **Journal :** `ia/journal.jsonl`, en local, 2 Mo au plus. Il garde l'heure, l'action, le site et le résultat, ni l'adresse entière ni le texte. C'est une trace sur le disque des sites visités par l'assistant, alors que ses onglets n'en laissent pas. Si le journal ne peut pas s'écrire, l'action est annulée.
 - **Limites :** la liste de mots sensibles est contournable par un site. Seul un chargement de page en POST est retenu à coup sûr : un envoi par script (`fetch`) ou en GET ne l'est pas. Un envoi que la page lance d'elle-même est annulé sans recours, ce qui arrête certains paiements et connexions entre sites. Une case transparente posée sous un dessin n'est pas proposée. Les champs secrets mal déclarés sont reconnus à leur nom, donc pas tous. Un nom de domaine public qui pointe vers le réseau local n'est pas détecté. Un élément cliquable sans rôle ni accès au clavier n'est pas proposé.
-- **Reste à faire dans le navigateur :** le contrat est écrit sur le trait `Navigateur` (`mcp/src/session.rs`). Piste pour la lecture : les méthodes DevTools appelées à l'intérieur du processus, sans port ouvert et sur une liste fixe. Pas encore essayé avec CEF.
+- **Activation :** page « Claude » du menu ☰. L'accès est coupé à chaque démarrage, c'est donc un choix à refaire. La même page donne la configuration à coller dans Claude Desktop ou Claude Code.
+- **Onglets de l'assistant :** orange, marqués « [Claude] », ouverts en arrière-plan sans prendre l'affichage ni le clavier. Ils sont en **connexion directe, sans compte**, dans un contexte en mémoire effacé à la fin de la session. Tor est écarté pour l'instant : ses onglets vivent dans un autre processus, et beaucoup de sites y refusent un visiteur automatisé. Conséquence : les sites voient l'adresse IP. Téléchargements, choix de fichier, autorisations et boîtes de dialogue y sont refusés, et une pop-up se charge dans le même onglet.
+- **Commande des pages :** méthodes DevTools appelées à l'intérieur du processus (`send_dev_tools_message`), sur une liste fixe et sans port ouvert. Essayé avec CEF par `tests-e2e/assistant.mjs`.
 
 ## Moteur livré
 
@@ -236,6 +238,5 @@ Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mise
 | Adresse publique des mises à jour et garde de la clé de signature | Avant la première version publiée |
 | Joindre au paquet les licences des bibliothèques Rust (celles de Chromium y sont déjà) | Avant toute distribution |
 | Obligations européennes (CRA), à faire confirmer par un juriste | Avant toute distribution |
-| Réseau des onglets de l'assistant : direct sans compte (proposé), ou Tor | Au branchement de la passerelle |
 | Format du coffre | V3 |
 | Extensions tierces | Après la V3 |

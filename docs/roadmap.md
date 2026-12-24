@@ -72,7 +72,7 @@ La V1 sort en bêta et affiche qu'elle n'a pas été auditée. Sans certificat, 
 
 **État**
 - [x] Passerelle MCP, permissions, journal et arrêt, essayés avec des pages piégées face à un navigateur simulé (`mcp/`).
-- [ ] Branchement dans le navigateur : onglets de l'assistant, questions, bouton d'arrêt, activation dans les réglages. Attend l'interface de la V1 et la fenêtre commune.
+- [x] Branchement dans le navigateur : onglets de l'assistant, questions, bouton d'arrêt, page d'activation (menu ☰, Claude). Essayé de bout en bout avec des pages piégées.
 - [ ] Essai avec Claude sur un vrai PC.
 
 **Sortie quand :** les tests d'attaque et de pages piégées passent. Le gestionnaire de mots de passe reste marqué expérimental tant qu'il n'est pas audité, et sa publication est rediscutée avant.
