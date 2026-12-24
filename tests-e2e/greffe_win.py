@@ -35,32 +35,44 @@ def attend(t):
         time.sleep(.2)
     raise SystemExit("fenêtre absente : " + t)
 def cl(x, y): u.SetCursorPos(x, y); time.sleep(.2); u.mouse_event(2, 0, 0, 0, 0); u.mouse_event(4, 0, 0, 0, 0); time.sleep(1)
+def k(*vs):
+    for v in vs: u.keybd_event(v, 0, 0, 0)
+    for v in reversed(vs): u.keybd_event(v, 0, 2, 0)
+    time.sleep(.05)
 def tape(t):
-    for c in t.upper(): u.keybd_event(ord(c), 0, 0, 0); u.keybd_event(ord(c), 0, 2, 0); time.sleep(.05)
+    for c in t:
+        v = u.VkKeyScanW(C.c_wchar(c)); k(*([16] if v & 256 else []), v & 255)
     time.sleep(.7)
+u.GetWindow.restype = W.HWND; u.GetWindow.argtypes = [W.HWND, C.c_uint]; u.IsWindow.argtypes = [W.HWND]; u.IsWindowVisible.argtypes = [W.HWND]; u.ClientToScreen.argtypes = [W.HWND, C.POINTER(W.POINT)]
+u.GetWindowTextW.argtypes = [W.HWND, W.LPWSTR, C.c_int]
 vues = []
-def vue(n): i = ImageGrab.grab(); ImageDraw.Draw(i).text((400, 5), n, fill="red"); vues.append(i); print(n, "premier plan", u.GetForegroundWindow(), flush=True)
-subprocess.Popen([exe, "--espace=comptes", "--donnees=" + d], env=env); P = attend("Naviguateur"); time.sleep(4)
-subprocess.Popen([exe, "--espace=tor", "--donnees=" + d], env=dict(env, NAVIGUATEUR_ADRESSE="http://essai.example/")); T = attend("Naviguateur : Tor"); time.sleep(5)
-print("P", P, "T", T, "ecran", ImageGrab.grab().size)
-u.SetWindowPos(P, None, 0, 0, 900, 640, 0x14); time.sleep(1)
-r = W.RECT(); u.GetClientRect(P, C.byref(r))
-u.ShowWindow(T, 0)
-st = u.GetWindowLongPtrW(T, -16); print("style", hex(st & 0xffffffff))
-u.SetWindowLongPtrW(T, -16, (st & ~0x80CF0000 | 0x40000000) & 0x7fffffff)
-print("SetParent", u.SetParent(T, P), C.get_last_error())
-u.SetWindowPos(T, 0, 0, 44, r.right, r.bottom - 44, 0x20 | 0x40); time.sleep(2)
-u.SetForegroundWindow(P); vue("1 greffe")
+def nom(h): b = C.create_unicode_buffer(99); u.GetWindowTextW(h, b, 99); return b.value
+def vue(n): i = ImageGrab.grab(); ImageDraw.Draw(i).text((400, 5), n, fill="red"); vues.append(i); h = u.GetForegroundWindow(); print(n, "| premier plan", h, nom(h), flush=True)
+p = subprocess.Popen([exe, "--espace=comptes", "--donnees=" + d], env=env); P = attend("Naviguateur"); time.sleep(5)
+u.SetWindowPos(P, None, 0, 0, 1000, 690, 0x14); time.sleep(1)
+def client():
+    r = W.RECT(); o = W.POINT(); u.GetClientRect(P, C.byref(r)); u.ClientToScreen(P, C.byref(o)); return o.x, o.y, r.right, r.bottom
+def c(x, y):
+    ox, oy, w, h = client(); cl(ox + (x if x > 0 else w + x), oy + y)
+c(500, 400); c(260, 20); time.sleep(8); vue("0 onglet Tor")
+T = attend("Naviguateur : Tor"); print("P", P, "T", T, "possede par", u.GetWindow(T, 4), "client", client())
 r = W.RECT(); u.GetWindowRect(T, C.byref(r)); print("T a", r.left, r.top, r.right, r.bottom)
-cl(r.left + 100, r.top + 170); tape("abc"); vue("2 champ de la page")
-cl(r.left + 400, r.top + 60); tape("def"); vue("3 barre d'adresse")
-u.SetWindowPos(P, None, 60, 60, 800, 600, 0x14); time.sleep(1); r2 = W.RECT(); u.GetWindowRect(T, C.byref(r2))
-u.GetClientRect(P, C.byref(r)); u.SetWindowPos(T, 0, 0, 44, r.right, r.bottom - 44, 0x4); time.sleep(1)
-cl(r2.left + 335, r2.top + 170); vue("4 liste apres deplacement"); u.keybd_event(27, 0, 0, 0); u.keybd_event(27, 0, 2, 0); time.sleep(.5)
-cl(r2.right - 175, r2.top + 60); vue("5 menu")
-W0, H0 = vues[0].size
-p = Image.new("RGB", (W0 * 2, H0 * 3))
-for i, v in enumerate(vues): p.paste(v, (i % 2 * W0, i // 2 * H0))
+tape("http://essai.example/page.html"); k(13); time.sleep(3); vue("1 page")
+c(100, 199); tape("abc"); vue("2 champ")
+c(377, 199); vue("3 liste"); k(27); time.sleep(.5)
+u.SetWindowPos(P, None, 20, 40, 940, 600, 0x14); time.sleep(1); c(377, 199); vue("4 liste apres deplacement"); k(27); time.sleep(.5)
+c(-20, 62); vue("5 menu"); k(27); time.sleep(.5)
+c(60, 20); vue("6 onglet Hub"); print("T visible", u.IsWindowVisible(T))
+c(200 + 60, 20); time.sleep(1); tape("def"); vue("7 retour Tor")
+c(100, 199); tape("ghi"); vue("8 champ")
+ox, oy, w, h = client(); u.SetCursorPos(ox + 300, oy - 15); time.sleep(.2); u.mouse_event(2, 0, 0, 0, 0)
+for i in range(6): u.mouse_event(1, 8, 5, 0, 0); time.sleep(.05)
+time.sleep(.3); vue("9 pendant le glisser"); u.mouse_event(4, 0, 0, 0, 0); time.sleep(.5)
+u.ShowWindow(P, 6); time.sleep(1); vue("10 reduite"); u.ShowWindow(P, 9); time.sleep(1); c(100, 199); tape("j"); vue("11 restauree")
+k(0x12, 0x73); time.sleep(5); print("Alt+F4 : P", u.IsWindow(P), "T", u.IsWindow(T), "code", p.poll()); vue("12 fin")
+l, h = 768, 576
+p = Image.new("RGB", (l * 2, h * 7))
+for i, v in enumerate(vues): p.paste(v.resize((l, h)), (i % 2 * l, i // 2 * h))
 b = io.BytesIO(); p.convert("P", palette=Image.ADAPTIVE, colors=32).save(b, "PNG", optimize=True); t = base64.b64encode(b.getvalue()).decode()
 for i in range(0, len(t), 4000): print("IMG " + t[i:i + 4000])
 subprocess.run(["taskkill", "/f", "/im", "naviguateur.exe"], capture_output=True)

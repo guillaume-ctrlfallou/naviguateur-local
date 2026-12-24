@@ -4,6 +4,7 @@ mod clients;
 mod donnees;
 mod fenetre;
 mod filtre;
+mod greffe;
 mod instance;
 mod permissions;
 mod telechargements;
@@ -214,6 +215,10 @@ wrap_app! {
                 toutes = format!("{FONCTIONS_COUPEES_TOR},{toutes}");
             }
             ligne.append_switch_with_value(Some(&nom), Some(&toutes.trim_end_matches(',').into()));
+            // Sous Wayland, la fenêtre commune passe par XWayland : voir greffe.rs.
+            if cfg!(target_os = "linux") && greffe::possible() {
+                ligne.append_switch_with_value(Some(&"ozone-platform".into()), Some(&"x11".into()));
+            }
             #[cfg(feature = "essais")]
             if let Ok(journal) = std::env::var("NAVIGUATEUR_ESSAI_JOURNAL") {
                 ligne.append_switch_with_value(
@@ -257,6 +262,9 @@ wrap_browser_process_handler! {
                 fenetre::statut(&format!("Historique et favoris indisponibles : {erreur}"));
             }
             if instance().espace == Espace::Tor {
+                if instance().greffe {
+                    greffe::ecouter();
+                }
                 return instance::lancer_tor();
             }
             #[cfg(feature = "essais")]
