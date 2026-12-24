@@ -25,6 +25,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
+      # Chaque copie de libcef avec ses symboles pèse 1,4 Go : le disque de la machine ne suffit pas.
+      - name: Libérer de la place (SDK Android et .NET, inutiles ici)
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+          df -h /
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
