@@ -108,7 +108,8 @@ pub fn installer(
 /// Attend que toutes les fenêtres, de tous les profils, soient fermées, et qu'aucune recherche ne
 /// soit en cours. `donnees` : dossier `maj` des données. Le verrou rendu bloque toute recherche.
 // shortcut: un navigateur ouvert avec un autre `--donnees` n'est pas vu. Windows refuse alors
-// l'échange. Sous Linux il se fait quand même : à revoir si quelqu'un s'en sert ainsi.
+// l'échange. Sous Linux il se fait quand même, comme pour un navigateur
+// relancé juste après ce contrôle : garder les verrous des profils avant d'activer les mises à jour.
 pub fn attendre_fermeture(donnees: &Path, patience: Duration) -> io::Result<File> {
     let base = donnees.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let recherche = File::create(donnees.join("verrou"))?;

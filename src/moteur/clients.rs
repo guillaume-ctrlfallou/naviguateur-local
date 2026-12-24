@@ -291,13 +291,17 @@ wrap_request_handler! {
                 let envoi = CefString::from(&requete.method()).to_string() != "GET";
                 return !assistant::navigation(navigateur, &cible, envoi) as i32;
             }
-            if let Some(url) = danger::detour(&cible) {
-                if let Some(cadre) = navigateur.and_then(|n| n.main_frame()) {
-                    cadre.load_url(Some(&url.as_str().into()));
-                }
+            // L'espace d'abord : accepter un danger n'est pas accepter la connexion directe.
+            let mut navigateur = navigateur.cloned();
+            let clic = geste == 1 && redirection == 0;
+            if fenetre::aiguiller(navigateur.as_mut(), &cible, clic, false) {
                 return 1;
             }
-            fenetre::aiguiller(navigateur, &cible, geste == 1 && redirection == 0, false) as i32
+            let Some(url) = danger::detour(&cible) else { return 0 };
+            if let Some(cadre) = navigateur.and_then(|n| n.main_frame()) {
+                cadre.load_url(Some(&url.as_str().into()));
+            }
+            1
         }
 
         fn on_open_urlfrom_tab(

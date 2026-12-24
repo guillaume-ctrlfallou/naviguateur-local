@@ -642,9 +642,15 @@ pub fn nouvelle_de_tor(nouvelle: &Nouvelle) {
         }
         // Sans adresse, l'utilisateur a demandé un onglet Comptes : il est donc direct.
         Nouvelle::Comptes(None) => agir(Action::OngletComptes),
+        // Vérifié ici aussi : l'instance Tor ne doit pas pouvoir ouvrir n'importe quoi en direct.
+        Nouvelle::Comptes(Some(url)) if part_sous_tor(url, "") => {
+            ouvrir_espace(Espace::Tor, Some(url));
+        }
         Nouvelle::Comptes(url) => onglet_externe(url.clone()),
         Nouvelle::Agir(action) => {
-            if let Some(action) = TOUTES.get(*action as usize) {
+            if let Some(action) = TOUTES.get(*action as usize)
+                && de_la_fenetre(*action)
+            {
                 agir(*action);
             }
         }
@@ -1090,8 +1096,8 @@ fn agir(action: Action) {
         }
         Action::Retour => {
             if let Some(navigateur) = navigateur_actif() {
-                vouloir("");
                 if navigateur.can_go_back() == 1 {
+                    vouloir("");
                     navigateur.go_back();
                 } else {
                     page_d_avant_veille(&navigateur);
@@ -1099,7 +1105,10 @@ fn agir(action: Action) {
             }
         }
         Action::Avance => {
-            if let Some(navigateur) = navigateur_actif() {
+            // Sans page où aller, `voulue` resterait et laisserait le lien suivant en direct.
+            if let Some(navigateur) = navigateur_actif()
+                && navigateur.can_go_forward() == 1
+            {
                 vouloir("");
                 navigateur.go_forward();
             }
@@ -1429,6 +1438,8 @@ pub fn montrer_assistant(texte: Option<&str>, question: Option<Option<&str>>) {
     let Some(ui) = interface() else { return };
     if question.is_some() {
         quitter_plein_ecran(&ui);
+        // L'onglet Tor a sa propre barre : la nôtre dirait « Comptes » au-dessus de sa page.
+        ui.barre_outils.set_visible(onglet_tor().is_none() as i32);
     }
     if let Some(texte) = texte {
         let texte = nettoyer(texte, 220).as_str().into();

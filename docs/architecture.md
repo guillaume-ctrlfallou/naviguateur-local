@@ -25,7 +25,7 @@ La décision se prend avant l'envoi de la moindre requête.
 |---|---|
 | YouTube ouvert depuis le hub, un favori ou la barre d'adresse | Direct, sans question |
 | Clic sur un lien YouTube dans une page Tor | Question la première fois, puis réglage choisi : demander, compte ou Tor |
-| Page Tor qui redirige seule vers YouTube | Toujours une question, même en mode automatique |
+| Page Tor qui redirige seule vers YouTube | Toujours une question, même en mode automatique. Sauf si elle le fait juste après un clic : Chromium ne distingue pas les deux |
 | Sortie de YouTube vers un autre site | Nouvel onglet Tor, sans indiquer la page d'origine |
 | Vidéo YouTube intégrée dans une page Tor | Reste sous Tor, sans compte. En cas d'échec, un bouton propose de l'ouvrir dans Comptes |
 | « Se connecter avec Google » sur un autre site | Le site entier est rouvert dans Comptes, après accord |

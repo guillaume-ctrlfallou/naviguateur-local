@@ -18,10 +18,17 @@ const MOTS_LIEN: usize = 5;
 /// l'envoi d'un formulaire est retenu sans eux, par `Garde::navigation`.
 const MOTS_SENSIBLES: &[&str] = &[
     "abonner",
+    "accepter",
+    "achat",
     "acheter",
+    "achetez",
+    "achète",
+    "book",
     "buy",
     "checkout",
+    "commande",
     "commander",
+    "commandez",
     "confirm",
     "confirmer",
     "connecter",
@@ -33,9 +40,11 @@ const MOTS_SENSIBLES: &[&str] = &[
     "inscrire",
     "login",
     "order",
+    "paiement",
     "partager",
     "pay",
     "payer",
+    "payez",
     "post",
     "poster",
     "publier",
@@ -43,6 +52,8 @@ const MOTS_SENSIBLES: &[&str] = &[
     "purchase",
     "register",
     "remove",
+    "réservation",
+    "réserver",
     "send",
     "share",
     "sign",
@@ -862,6 +873,15 @@ pub(crate) mod tests {
         }
         for nom in ["Rechercher", "Adresse", "Taille", "Commentaire"] {
             assert_eq!(trouver(&page, nom).genre, Genre::Champ, "{nom}");
+        }
+    }
+
+    #[test]
+    fn boutons_d_achat_courants() {
+        for nom in ["Passer la commande", "Réserver", "Payez 12 €", "Book now"] {
+            let mots = nom.to_lowercase();
+            let mut mots = mots.split(' ');
+            assert!(mots.any(|m| MOTS_SENSIBLES.contains(&m)), "{nom}");
         }
     }
 
