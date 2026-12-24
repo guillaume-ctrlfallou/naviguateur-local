@@ -1,10 +1,13 @@
 //! Seul point de contact avec CEF.
 
 mod clients;
+mod danger;
 mod donnees;
 mod fenetre;
 mod filtre;
 mod instance;
+#[cfg(any(target_os = "windows", feature = "essais"))]
+mod passkey;
 mod permissions;
 mod telechargements;
 mod veille;
@@ -79,7 +82,7 @@ pub fn lancer(main_args: &MainArgs, sandbox_info: *mut u8) -> i32 {
         return 1;
     }
     if let Err(erreur) = instance::fixer(racine) {
-        eprintln!("Aucun port local libre pour Tor : {erreur}");
+        eprintln!("Démarrage impossible (dossier de données ou port local) : {erreur}");
         return 1;
     }
     let tor = instance().espace == Espace::Tor;
@@ -120,6 +123,7 @@ pub fn lancer(main_args: &MainArgs, sandbox_info: *mut u8) -> i32 {
         return get_exit_code();
     }
     run_message_loop();
+    danger::arreter();
     shutdown();
     // Historique propre à Chromium. Le nôtre fait foi, et « Effacer » ne toucherait pas celui-ci,
     // où les téléchargements s'écrivent malgré le réglage. Un arrêt brutal le laisse jusqu'au
@@ -243,6 +247,11 @@ wrap_app! {
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
             Some(ProcessusPrincipal::new())
         }
+
+        #[cfg(any(target_os = "windows", feature = "essais"))]
+        fn render_process_handler(&self) -> Option<RenderProcessHandler> {
+            Some(passkey::ProcessusPages::new())
+        }
     }
 }
 
@@ -252,6 +261,7 @@ wrap_browser_process_handler! {
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
             let erreur = donnees::ouvrir();
+            danger::programmer();
             fenetre::ouvrir(instance::adresse_demandee());
             if let Some(erreur) = erreur {
                 fenetre::statut(&format!("Historique et favoris indisponibles : {erreur}"));

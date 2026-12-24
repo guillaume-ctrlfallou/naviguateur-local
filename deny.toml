@@ -33,7 +33,7 @@ allow = [
     "Unlicense",
     "CC0-1.0",
 ]
-# Le projet n'a pas encore de licence (décision ouverte) et n'est pas publié sur crates.io.
+# Nos propres crates sont en GPL-3.0-or-later. Cette liste ne porte que sur les dépendances.
 private = { ignore = true }
 
 [sources]

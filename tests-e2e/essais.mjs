@@ -17,6 +17,14 @@ const serveur = http.createServer((req, res) => {
     res.writeHead(Number(req.url.slice(8)), { Location: "naviguateur://historique/" }).end();
     return;
   }
+  if (req.url === "/vers-piege") {
+    res.writeHead(302, { Location: `http://faux.piege.localhost:${serveur.address().port}/` }).end();
+    return;
+  }
+  if (req.url === "/liste") {
+    res.end("piege.localhost\n" + Array.from({ length: 100_000 }, (_, i) => `n${i}.invalid\n`).join(""));
+    return;
+  }
   if (req.url === "/pose") res.setHeader("Set-Cookie", "session=oui; Max-Age=3600; SameSite=Lax");
   if (req.url.startsWith("/fichier")) res.setHeader("Content-Disposition", `attachment; filename=${path.basename(req.url)}.bin`);
   res.setHeader("Content-Type", "text/html; charset=utf-8");
@@ -131,6 +139,38 @@ if (premier === "--refus") {
     await s.quitter();
   });
 
+  essai("un site signalé est arrêté, et s'ouvre seulement si l'utilisateur insiste", async () => {
+    // Chromium résout tout `*.localhost` vers cette machine.
+    const PIEGE = SITE.replace("127.0.0.1", "faux.piege.localhost");
+    const donnees = temporaire();
+    const env = { NAVIGUATEUR_ESSAI_DANGER: `${SITE}/liste` };
+    let demandes = 0;
+    const compter = (req) => (demandes += req.headers.host.includes("piege"));
+    serveur.on("request", compter);
+    const s = await Session.ouvrir(premier, donnees, `${SITE}/`, `${SITE}/ephemere`, env);
+    await jusqua("liste téléchargée", () => fs.existsSync(path.join(donnees, "danger.txt")));
+    await attendre(500);
+    for (const depart of [`${SITE}/ephemere`, `${SITE}/`]) {
+      const site = await s.page(depart);
+      await site.evaluer(`location.href = '${SITE}/vers-piege'; 0`, true);
+      const avis = await s.page("naviguateur://danger/");
+      assert.match(await avis.evaluer("document.body.innerText"), /faux\.piege\.localhost/);
+      assert.equal(await avis.evaluer("document.scripts.length"), 0);
+      assert.equal(demandes, 0, "aucune requête au site signalé");
+      if (depart.endsWith("ephemere")) await avis.envoyer("Page.navigate", { url: `${SITE}/fini` });
+      else await avis.evaluer("document.querySelector('details a').click()", true);
+    }
+    const ouvert = await s.page(PIEGE);
+    assert.match(await ouvert.evaluer("document.body.innerText"), /aucun cookie/);
+    serveur.off("request", compter);
+    await s.quitter();
+    // Le port 1 ne répond pas : la fenêtre Tor avertit avec la liste du disque, sans réseau.
+    const tor = await Session.ouvrirTor(premier, donnees, 1, PIEGE);
+    const avis = await tor.page("naviguateur://danger/");
+    assert.equal(await avis.evaluer("document.querySelector('a').href"), "naviguateur://tor/");
+    await tor.quitter();
+  });
+
   essai("un traqueur est bloqué dans Comptes et dans Éphémère", async () => {
     const s = await Session.ouvrir(premier, temporaire(), `${SITE}/comptes`, `${SITE}/ephemere`);
     for (const adresse of [`${SITE}/comptes`, `${SITE}/ephemere`]) {
@@ -229,6 +269,71 @@ if (premier === "--refus") {
       assert.equal(await page.evaluer(etat), attendu);
       await s.quitter();
     }
+  });
+
+  essai("deux profils ne partagent rien, et un profil ouvert ne s'efface pas", async () => {
+    const donnees = temporaire();
+    const principal = await Session.ouvrir(premier, donnees, `${SITE}/pose`);
+    await principal.page(SITE);
+    const profils = async () => {
+      await fetch(`http://127.0.0.1:${principal.port}/json/new?naviguateur://profils/`, { method: "PUT" });
+      return principal.page("naviguateur://profils/");
+    };
+    let page = await profils();
+    await page.evaluer("nom.value = 'Travail'; document.querySelector('[value=creer]').click()");
+    const dossier = path.join(donnees, "profils", "1");
+    await jusqua("création du profil", () => fs.existsSync(path.join(dossier, "nom.txt")));
+    // Après un formulaire, la page se réaffiche au lieu de rester blanche.
+    await jusqua("retour à la liste", () => page.evaluer("document.body.innerText.includes('Travail')"));
+
+    const travail = await Session.ouvrir(premier, dossier, `${SITE}/`);
+    const autre = await travail.page(SITE);
+    assert.match(await autre.evaluer("document.body.innerText"), /aucun cookie/);
+    const texte = (p) => p.evaluer("document.querySelector('main')?.innerText");
+    page.fermer();
+    page = await principal.page("naviguateur://profils/");
+    await page.envoyer("Network.enable");
+    await page.evaluer("location.reload()");
+    const recue = await jusqua("rechargement", () => page.evenements.find((e) => e.method === "Network.responseReceived"));
+    assert.equal(recue.params.response.headers["Content-Security-Policy"], "frame-ancestors 'none'");
+    await jusqua("profil vu ouvert", async () => /Ouvert dans une autre fenêtre/.test(await texte(page)));
+    assert.equal(await page.evaluer("document.querySelector('[value=supprimer]')"), null);
+    // Rouvrir un profil déjà ouvert lui ajoute un onglet, sans le relancer.
+    const avant = (await travail.pages()).length;
+    await page.evaluer("[...document.querySelectorAll('[value=ouvrir]')].at(-1).click()");
+    await jusqua("onglet ajouté au profil", async () => (await travail.pages()).length === avant + 1);
+    await travail.quitter();
+
+    await page.evaluer("location.reload()");
+    await jusqua("profil vu fermé", () => page.evaluer("document.querySelector('[value=supprimer]') !== null"));
+    await page.evaluer("document.querySelector('[value=supprimer]').click()");
+    await jusqua("profil effacé", () => fs.readdirSync(path.join(donnees, "profils")).length === 0);
+    await principal.quitter();
+  });
+
+  // Authentificateur simulé : ne dit rien de Windows Hello ni du téléphone, à essayer sur un vrai PC.
+  essai("une passkey se crée puis sert à se connecter", async () => {
+    const s = await Session.ouvrir(premier, temporaire(), `${SITE.replace("127.0.0.1", "localhost")}/`);
+    const page = await s.page("http://localhost");
+    await page.envoyer("WebAuthn.enable");
+    await page.envoyer("WebAuthn.addVirtualAuthenticator", {
+      options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, hasPrf: true, ctap2Version: "ctap2_1" },
+    });
+    const commun = "challenge: new Uint8Array(32)";
+    const creer = `navigator.credentials.create({ publicKey: { ${commun}, rp: { id: "localhost", name: "Essai" },
+      user: { id: new Uint8Array(8), name: "essai", displayName: "essai" }, pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+      authenticatorSelection: { residentKey: "required", userVerification: "required" }, extensions: { prf: {} } } }).then((c) => c.id)`;
+    // Chromium exige une page au premier plan : la fenêtre d'un autre essai peut la lui prendre.
+    const devant = (js) => jusqua("passkey", async () => (await page.envoyer("Page.bringToFront"), page.evaluer(js, true)));
+    const id = await devant(creer);
+    const utiliser = `navigator.credentials.get({ publicKey: { ${commun}, rpId: "localhost" } }).then((c) => c.id)`;
+    assert.equal(await devant(utiliser), id);
+    // Windows Hello échoue sur l'extension PRF d'une passkey suggérée : elle est retirée là, et là seulement.
+    const prf = (mediation) => devant(`navigator.credentials.get({ mediation: "${mediation}", publicKey: { ${commun}, rpId: "localhost",
+      extensions: { prf: { eval: { first: new Uint8Array(32) } } } } }).then((c) => c.id + " " + !!c.getClientExtensionResults().prf?.results)`);
+    assert.equal(await prf("conditional"), `${id} false`);
+    assert.equal(await prf("optional"), `${id} true`);
+    await s.quitter();
   });
 
   essai("un téléchargement est enregistré et listé, sauf depuis un onglet éphémère", async () => {
