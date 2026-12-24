@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Épingle le moteur CEF (moteur.json) et assemble le paquet distribué.
+"""Épingle le moteur CEF (moteur.json) et les listes de blocage (listes.json), assemble le paquet.
 
 La crate `cef` fixe l'API de compilation. L'API de CEF étant versionnée, on livre
 la libcef la plus récente de la même branche, celle épinglée dans moteur.json.
@@ -24,6 +24,20 @@ MOTEUR = RACINE / "moteur.json"
 CACHE = RACINE / ".cache" / "cef"
 VERROU = RACINE / "Cargo.lock"
 CDN = "https://cef-builds.spotifycdn.com"
+LISTES = RACINE / "listes.json"
+CACHE_LISTES = RACINE / ".cache" / "listes"
+DEPOT_LISTES = "https://github.com/easylist/easylist"
+# La branche gh-pages porte les listes assemblées et garde son historique : un commit reste lisible.
+BRUT_LISTES = "https://raw.githubusercontent.com/easylist/easylist"
+NOMS_LISTES = ("easylist.txt", "easyprivacy.txt")
+ATTRIBUTION = """EasyList et EasyPrivacy, par les auteurs d'EasyList (https://easylist.to/).
+Fichiers non modifiés, pris au commit {commit} de la branche gh-pages de
+{depot}
+
+Licence annoncée par les auteurs : https://easylist.to/pages/licence.html
+(GNU GPL version 3 ou ultérieure, texte dans GPL-3.0.txt ; Creative Commons
+Attribution-ShareAlike 3.0, https://creativecommons.org/licenses/by-sa/3.0/).
+"""
 CIBLES = ("linux64", "windows64")
 
 # Fichiers dont l'absence rend le paquet inutilisable.
@@ -65,16 +79,17 @@ def ouvrir_url(url):
     return urllib.request.urlopen(requete, timeout=60)
 
 
-def telecharger(nom, algo, attendu):
-    """Retourne l'archive du cache, téléchargée au besoin et toujours vérifiée."""
-    dest = CACHE / nom
+def telecharger(nom, algo, attendu, url=None, cache=CACHE):
+    """Retourne le fichier du cache, téléchargé au besoin et toujours vérifié."""
+    dest = cache / nom
     if dest.exists():
         verifier(dest, attendu, algo)
         return dest
-    CACHE.mkdir(parents=True, exist_ok=True)
-    partiel = CACHE / (nom + ".part")
+    cache.mkdir(parents=True, exist_ok=True)
+    partiel = cache / (nom + ".part")
     print(f"Téléchargement de {nom}")
-    with ouvrir_url(f"{CDN}/{urllib.parse.quote(nom)}") as reponse, open(partiel, "wb") as f:
+    url = url or f"{CDN}/{urllib.parse.quote(nom)}"
+    with ouvrir_url(url) as reponse, open(partiel, "wb") as f:
         shutil.copyfileobj(reponse, f)
     verifier(partiel, attendu, algo)
     partiel.replace(dest)
@@ -136,6 +151,44 @@ def epingler():
                   compilation={"cef": requise, "archives": telecharger_tout(a_compiler)})
     MOTEUR.write_text(json.dumps(moteur, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(f"moteur.json : CEF {version}")
+
+
+def commit_sur(commit):
+    """Sert d'URL et de chemin."""
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise Erreur(f"commit inattendu : {commit!r}")
+    return commit
+
+
+def epingler_listes():
+    sortie = subprocess.run(["git", "ls-remote", DEPOT_LISTES, "refs/heads/gh-pages"],
+                            check=True, capture_output=True, text=True).stdout
+    commit = commit_sur(sortie.split("\t")[0])
+    CACHE_LISTES.mkdir(parents=True, exist_ok=True)
+    fichiers = {}
+    for nom in NOMS_LISTES:
+        with ouvrir_url(f"{BRUT_LISTES}/{commit}/{nom}") as reponse:
+            contenu = reponse.read()
+        if not contenu.startswith(b"[Adblock"):
+            raise Erreur(f"{nom} ne ressemble pas à une liste de filtres")
+        (CACHE_LISTES / f"{commit}-{nom}").write_bytes(contenu)
+        fichiers[nom] = hashlib.sha256(contenu).hexdigest()
+    LISTES.write_text(json.dumps({"commit": commit, "fichiers": fichiers}, indent=2) + "\n",
+                      encoding="utf-8", newline="\n")
+    print(f"listes.json : {commit}")
+
+
+def copier_listes(epingle, dossier, cache=CACHE_LISTES):
+    """Met les listes épinglées, vérifiées, et leur licence dans `dossier`."""
+    commit = commit_sur(epingle["commit"])
+    dossier.mkdir(parents=True, exist_ok=True)
+    for nom in NOMS_LISTES:
+        source = telecharger(f"{commit}-{nom}", "sha256", epingle["fichiers"][nom],
+                             url=f"{BRUT_LISTES}/{commit}/{nom}", cache=cache)
+        shutil.copyfile(source, dossier / nom)
+    shutil.copyfile(RACINE / "outils" / "listes" / "GPL-3.0.txt", dossier / "GPL-3.0.txt")
+    (dossier / "ATTRIBUTION.txt").write_text(
+        ATTRIBUTION.format(commit=commit, depot=DEPOT_LISTES), encoding="utf-8", newline="\n")
 
 
 def exiger(chemin):
@@ -218,6 +271,7 @@ def paquet(cible, binaires, sortie):
         with tarfile.open(chemin) as tar:
             tar.extractall(tmp, filter="data")
         assembler(cible, Path(tmp) / chemin.name.rsplit(".tar.", 1)[0], binaires, dossier)
+    copier_listes(json.loads(LISTES.read_text(encoding="utf-8")), dossier / "listes")
 
     if cible == "linux64":
         # Les .so de CEF sont livrés avec leurs symboles : plus d'un Go pour libcef.
@@ -266,6 +320,28 @@ def autotest():
         pass
     else:
         raise AssertionError("un chemin a été accepté comme nom d'archive")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        cache, sortie, commit = Path(tmp) / "cache", Path(tmp) / "listes", "a" * 40
+        cache.mkdir()
+        for nom in NOMS_LISTES:
+            (cache / f"{commit}-{nom}").write_bytes(nom.encode())
+        epingle = {"commit": commit, "fichiers": {
+            nom: hashlib.sha256(nom.encode()).hexdigest() for nom in NOMS_LISTES}}
+        copier_listes(epingle, sortie, cache)
+        assert all((sortie / nom).read_bytes() == nom.encode() for nom in NOMS_LISTES)
+        assert commit in (sortie / "ATTRIBUTION.txt").read_text(encoding="utf-8")
+        assert (sortie / "GPL-3.0.txt").is_file()
+        for faux in ({**epingle, "fichiers": dict.fromkeys(NOMS_LISTES, "0" * 64)},
+                     {**epingle, "commit": "../" + commit}):
+            try:
+                copier_listes(faux, sortie, cache)
+            except Erreur:
+                pass
+            else:
+                raise AssertionError("un épinglage faux a été accepté")
+    epingle = json.loads(LISTES.read_text(encoding="utf-8"))
+    assert commit_sur(epingle["commit"]) and set(epingle["fichiers"]) == set(NOMS_LISTES)
     print("Autotest réussi")
 
 
@@ -276,6 +352,7 @@ def main():
     analyse.add_argument("--test", action="store_true", help="vérification interne")
     commandes = analyse.add_subparsers(dest="commande")
     commandes.add_parser("epingler", help="épingle le dernier moteur de la branche")
+    commandes.add_parser("listes", help="épingle les dernières listes de blocage")
     c = commandes.add_parser("compilation", help="prépare le CEF_PATH de cargo")
     c.add_argument("--cible", required=True, choices=CIBLES)
     c.add_argument("--dossier", required=True, type=Path)
@@ -289,12 +366,14 @@ def main():
             autotest()
         elif args.commande == "epingler":
             epingler()
+        elif args.commande == "listes":
+            epingler_listes()
         elif args.commande == "compilation":
             compilation(args.cible, args.dossier)
         elif args.commande == "paquet":
             paquet(args.cible, args.binaires, args.sortie)
         else:
-            analyse.error("préciser `epingler`, `compilation`, `paquet` ou `--test`")
+            analyse.error("préciser `epingler`, `listes`, `compilation`, `paquet` ou `--test`")
     except (Erreur, OSError, subprocess.CalledProcessError) as e:
         sys.exit(f"Erreur : {e}")
 
