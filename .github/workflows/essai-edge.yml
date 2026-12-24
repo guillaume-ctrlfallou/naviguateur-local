@@ -1,0 +1,18 @@
+# Provisoire : processus Edge seul, sans compiler le navigateur. À fondre dans ci.yml avec l'intégration.
+name: Essai Edge
+on:
+  push:
+    branches: [claude/project-thread-870y5r]
+permissions:
+  contents: read
+jobs:
+  essai:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo build --release --locked -p naviguateur-edge
+      - run: node tests-e2e/edge.mjs target/release/naviguateur-edge.exe
+        timeout-minutes: 3
