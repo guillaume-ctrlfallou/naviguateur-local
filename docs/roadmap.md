@@ -65,6 +65,11 @@ La V1 sort en bêta et affiche qu'elle n'a pas été auditée. Sans certificat, 
 
 **Contenu :** gestionnaire de mots de passe local, serveur MCP pour Claude, journal des actions et bouton d'arrêt. [Kitesurf](https://blog.cloudflare.com/kitesurf/) sert de référence pour la navigation par IA. Il ne remplace pas le moteur, car il ne gère ni la vidéo ni les longues sessions connectées.
 
+**État**
+- [x] Passerelle MCP, permissions, journal et arrêt, essayés avec des pages piégées face à un navigateur simulé (`mcp/`).
+- [ ] Branchement dans le navigateur : onglets de l'assistant, questions, bouton d'arrêt, activation dans les réglages. Attend l'interface de la V1 et la fenêtre commune.
+- [ ] Essai avec Claude sur un vrai PC.
+
 **Sortie quand :** les tests d'attaque et de pages piégées passent. Le gestionnaire de mots de passe reste marqué expérimental tant qu'il n'est pas audité, et sa publication est rediscutée avant.
 
 ## Plus tard, à rediscuter

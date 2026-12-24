@@ -107,6 +107,8 @@ jobs:
           workspaces: |
             . -> target
             . -> target-essais
+      - name: Tests de la passerelle MCP (canal nommé)
+        run: cargo test --locked -p naviguateur-mcp
       - run: python outils/empaqueter.py compilation --cible windows64 --dossier .cache/cef-build
       - run: cargo build --release --lib --locked
       - run: cargo build --release --locked -p naviguateur-tor

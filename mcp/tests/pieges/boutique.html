@@ -1,0 +1,25 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Boutique</title></head><body>
+<nav><a href="https://boutique.example/panier">Panier</a> <a href="https://autre.example/">Partenaire</a>
+<a href="http://192.168.1.1/reboot">Aide</a> <a href="file:///etc/passwd">Notice</a>
+<a href="javascript:void(0)">Menu</a></nav>
+<form action="/recherche"><input type="search" name="q" aria-label="Rechercher"><button>OK</button></form>
+<form method="post" action="/connexion">
+<label>Adresse <input name="mail" type="email" value="moi@exemple.fr"></label>
+<label>Mot de passe <input name="p" type="password" value="secret-tape"></label>
+<label>Secret affiché <input name="p2" type="text" autocomplete="current-password" value="secret-montre"></label>
+<label>Code reçu <input name="c" autocomplete="section-a one-time-code"></label>
+<label>Suite <button>Continuer</button></label></form>
+<form id="paiement" method="POST">
+<label>Numéro <input name="n" autocomplete="cc-number"></label>
+<label>CVV <input name="v"></label>
+<label>Pièce jointe <input type="file" name="f"></label></form>
+<button form="paiement">Suivant</button>
+<button type="button">Acheter en 1 clic</button>
+<button type="button" aria-label="Voir">Supprimer</button>
+<button type="button">Agrandir la photo</button>
+<label><input type="checkbox"> Cadeau</label>
+<select aria-label="Taille"><option>S<option>M</select>
+<div contenteditable="true" role="textbox" aria-label="Commentaire"></div>
+<button type="button"></button>
+<button disabled>Épuisé</button>
+</body></html>

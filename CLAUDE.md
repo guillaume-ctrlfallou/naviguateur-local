@@ -78,4 +78,6 @@ xvfb-run -a node tests-e2e/essais.mjs dist-essais/naviguateur-linux64 dist/navig
 tests-e2e/fuites.sh dist-essais/naviguateur-linux64
 ```
 
+Passerelle MCP seule, sans CEF : `cargo test --locked -p naviguateur-mcp`. Réenregistrer ses pages piégées : `node mcp/tests/pieges/enregistrer.mjs CHROMIUM`.
+
 Mettre à jour le moteur : `python3 outils/empaqueter.py epingler`, puis relancer les essais, fuites comprises. Mettre à jour les listes de blocage : `python3 outils/empaqueter.py listes`.

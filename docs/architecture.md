@@ -50,7 +50,7 @@ La règle est dans `src/bascule.rs`, sans dépendance au moteur. L'adresse passe
 | Coffre (V3) | Chiffrement, déverrouillage | Réseau |
 | Passerelle MCP (V3) | Traduit MCP en actions autorisées | Cookies, coffre, protocole de débogage |
 
-Le service Tor est un enfant de l'instance Tor : il dit son état sur sa sortie standard et s'arrête quand son entrée se ferme, donc aussi si le navigateur plante. Les futurs processus (coffre, MCP) communiqueront par canal local (named pipe sous Windows, socket Unix sous Linux), avec messages typés, vérification de l'appelant et taille limitée.
+Le service Tor est un enfant de l'instance Tor : il dit son état sur sa sortie standard et s'arrête quand son entrée se ferme, donc aussi si le navigateur plante. La passerelle MCP, et plus tard le coffre, communiquent par canal local (named pipe sous Windows, socket Unix sous Linux), avec messages typés, vérification de l'appelant et taille limitée.
 
 ## Modules
 
@@ -79,7 +79,7 @@ Le service Tor est un enfant de l'instance Tor : il dit son état sur sa sortie 
 | Mises à jour | Métadonnées signées de type TUF | À concevoir |
 | Dépendances | cargo-deny, cargo-audit | Dès le premier code |
 | Coffre | Format KeePass (KDBX 4) plutôt que maison | À étudier en V3 |
-| IA | SDK MCP officiel en Rust, transport stdio | V3 |
+| IA | [SDK MCP officiel en Rust](https://github.com/modelcontextprotocol/rust-sdk) (`rmcp`), transport stdio, dans `mcp/` | Passerelle écrite, pas encore branchée au navigateur |
 
 ## Contraintes vérifiées
 
@@ -119,6 +119,32 @@ Le service Tor est un enfant de l'instance Tor : il dit son état sur sa sortie 
 **IA**
 - Un client du protocole de débogage peut [lire les cookies](https://specterops.io/blog/2026/08/13/chrome-devtools-protocol-cookie-theft/). Playwright sert donc aux tests sur des builds de développement, jamais au pilotage du profil réel.
 
+- La [spécification MCP du 28 juillet 2026](https://modelcontextprotocol.io/specification/2026-07-28/changelog) supprime la poignée de main `initialize`. Le SDK parle l'ancienne et la nouvelle version, et les deux sont essayées.
+- Aucun modèle ne résiste à coup sûr aux consignes cachées dans une page : Anthropic mesure encore [environ 1 % d'attaques réussies](https://anthropic.com/research/prompt-injection-defenses) avec ses protections. Nos règles supposent donc que l'assistant peut obéir à la page. Chrome suit [la même idée](https://blog.google/security/architecting-security-for-agentic/) : sites permis un par un et accord avant les actions qui engagent.
+- [Kitesurf](https://blog.cloudflare.com/kitesurf/) se pilote par le protocole de débogage, que nous excluons. On en garde les principes : toute page est une entrée non fiable, et chaque session part de zéro.
+
+## Pilotage par un assistant (V3)
+
+L'assistant lance `naviguateur-mcp --donnees=DOSSIER`, qui ne fait que traduire. Les règles sont dans la bibliothèque du même crate et s'exécutent dans le navigateur : un programme qui se ferait passer pour la passerelle n'obtiendrait rien de plus.
+
+| L'assistant veut | Règle |
+|---|---|
+| Ouvrir une session | Accord. Les onglets sont sans compte, et il ne voit que ceux qu'il a ouverts |
+| Aller sur un nouveau site, même par un lien ou une redirection | Accord, avec l'adresse entière. Il vaut pour le site pendant la session |
+| Ouvrir sur un site permis une adresse qu'il a écrite lui-même | Accord à chaque fois, car l'adresse peut contenir la conversation. Courte, elle passe si la saisie est permise sur ce site |
+| Écrire dans un champ | Accord avec le texte affiché, puis libre sur ce site jusqu'à 200 caractères |
+| Envoyer un formulaire POST, ou cliquer sur acheter, publier, supprimer, etc. | Accord à chaque fois |
+| Mot de passe, code reçu, carte bancaire, fichier | Interdit : l'utilisateur s'en charge |
+| Réseau local, adresse IP, `file:`, pages internes | Interdit |
+
+- **Outils :** `ouvrir`, `lire`, `cliquer`, `remplir`, `retour`, `onglets`, `fermer`. Il n'existe ni script, ni cookie, ni capture d'écran.
+- **Arrêt :** le bouton d'arrêt, un refus de la session ou trois refus de suite ferment l'accès. Seul l'utilisateur le rouvre, depuis le navigateur.
+- **Accords affichés par le navigateur,** jamais par MCP : l'assistant pourrait y répondre lui-même.
+- **Lecture :** arbre d'accessibilité du moteur et attributs HTML, sans script dans la page. Le texte masqué est écarté (caché, transparent, hors de l'écran, caractères invisibles), pas le texte de la couleur du fond. Les cadres intégrés ne sont pas lus. Un clic est refusé si l'élément a changé depuis la lecture.
+- **Journal :** `ia/journal.jsonl`, en local, 2 Mo au plus. Il garde l'heure, l'action, le site et le résultat, ni l'adresse entière ni le texte. C'est une trace sur le disque des sites visités par l'assistant, alors que ses onglets n'en laissent pas. Si le journal ne peut pas s'écrire, l'action est annulée.
+- **Limites :** la liste de mots sensibles est contournable par un site, seul l'envoi d'un formulaire POST est reconnu à coup sûr. Un nom de domaine public qui pointe vers le réseau local n'est pas détecté. Un élément cliquable sans rôle ni accès au clavier n'est pas proposé.
+- **Reste à faire dans le navigateur :** le contrat est écrit sur le trait `Navigateur` (`mcp/src/session.rs`). Piste pour la lecture : les méthodes DevTools appelées à l'intérieur du processus, sans port ouvert et sur une liste fixe. Pas encore essayé avec CEF.
+
 ## Moteur livré
 
 - L'application est compilée avec le crate `cef`, puis livrée avec la libcef épinglée dans `moteur.json`, plus récente et de la même branche. L'API de CEF est versionnée, et le démarrage échoue si elle ne correspond pas.
@@ -157,6 +183,7 @@ Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mise
 
 ## Tests
 
+- `mcp/tests/passerelle.rs` lance la vraie passerelle face à un navigateur simulé. Les pages piégées de `mcp/tests/pieges` sont enregistrées avec un vrai Chromium par `enregistrer.mjs`, à relancer quand le moteur change de branche.
 - Isolation, sandbox et fuites Tor : rejouées à chaque mise à jour du moteur.
 - `tests-e2e/fuites.sh` (Linux, compteurs du noyau) et `tests-e2e/fuites.ps1` (journaux de Windows) prouvent que rien ne sort hors du proxy. La même page ouverte en direct sert de témoin : si la mesure ne voit pas ses fuites, l'essai échoue.
 - Capture réseau au démarrage, au repos et en navigation. Une connexion inconnue bloque la version.
@@ -176,5 +203,6 @@ Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mise
 | Protection contre l'hameçonnage et les fichiers malveillants (Safe Browsing est coupé) | Avant la V1 |
 | Licence open source du projet | Avant de rendre le dépôt public |
 | Obligations européennes (CRA), à faire confirmer par un juriste | Avant toute distribution |
+| Réseau des onglets de l'assistant : direct sans compte (proposé), ou Tor | Au branchement de la passerelle |
 | Format du coffre | V3 |
 | Extensions tierces | Après la V3 |
