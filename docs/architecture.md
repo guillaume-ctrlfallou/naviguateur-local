@@ -76,7 +76,7 @@ Le service Tor est un enfant de l'instance Tor : il dit son état sur sa sortie 
 | Stockage | SQLite via rusqlite, pour l'espace Comptes seul | Utilisé en V1. Sa version suit celle d'Arti : les deux lient la même bibliothèque SQLite |
 | Blocage | [adblock-rust](https://github.com/brave/adblock-rust) (MPL-2.0), listes EasyList et EasyPrivacy épinglées dans `listes.json` | Utilisé au proto 2, licence des listes à confirmer avant de distribuer |
 | Client Tor | [Arti](https://arti.torproject.org/FAQs) dans un programme à part, `tor/` | Utilisé au proto 2 |
-| Mises à jour | Métadonnées signées de type TUF | À concevoir |
+| Mises à jour | [tough](https://github.com/awslabs/tough) 0.24, client TUF (MIT ou Apache-2.0) | Vérification écrite et testée (`maj/`), pas encore branchée |
 | Dépendances | cargo-deny, cargo-audit | Dès le premier code |
 | Coffre | Format KeePass (KDBX 4) plutôt que maison | À étudier en V3 |
 | IA | SDK MCP officiel en Rust, transport stdio | V3 |
@@ -156,6 +156,13 @@ Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mise
 - **Veille des onglets :** après 30 minutes par défaut, la page est détruite et l'onglet reste. Au retour, elle se recharge dans le même contexte. Le style Alloy n'offre pas la mise en veille de Chrome, qui garde l'état : le défilement, « Suivant » et le `sessionStorage` sont perdus. Restent éveillés : l'onglet affiché, ceux qui jouent un média, utilisent la caméra ou le micro, contiennent une saisie ou un téléchargement, préviennent avant leur fermeture (`beforeunload`), et ceux reliés à une pop-up.
 - **Téléchargements :** l'emplacement est toujours demandé. Un téléchargement s'arrête quand son onglet se ferme, donc cette fermeture se confirme en fermant deux fois.
 
+## Mises à jour signées
+
+- **Fait :** le crate `maj` cherche une version plus récente et la télécharge. Ses essais prouvent qu'il refuse un paquet ou des métadonnées modifiés, une autre clé, une publication périmée et un retour à une ancienne version. Il n'est pas livré et rien ne l'appelle.
+- **Une date limite signée** empêche de cacher une mise à jour en resservant l'ancienne publication. En échange, il faut signer de nouveau avant chaque échéance, même sans nouvelle version.
+- **À faire :** l'installation (remplacer les fichiers alors que le navigateur est ouvert, et revenir en arrière si la nouvelle version ne démarre pas), puis le bouton dans l'interface. Pour publier, l'outil `tuftool` du même projet crée les clés et signe : nous n'écrivons pas cette partie.
+- **Il faut Guillaume pour :** garder la clé de signature hors ligne, et choisir une adresse publique, car le dépôt est privé.
+
 ## Modèle de menace
 
 **Couvert :** site malveillant, traqueur, hameçonnage, extension abusive, page qui manipule l'assistant IA, vol du fichier de coffre, mise à jour falsifiée.
@@ -181,6 +188,7 @@ Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mise
 | Moteur de recherche par défaut (DuckDuckGo proposé) | Avant la V1 |
 | Passkey Google refusée sur le PC d'essai : lire `chrome://device-log`. Une fenêtre à part de style Chrome n'est plus la piste | Avant la V1 |
 | Protection contre l'hameçonnage et les fichiers malveillants (Safe Browsing est coupé) | Avant la V1 |
+| Adresse publique des mises à jour et garde de la clé de signature | Avant la première version publiée |
 | Licence open source du projet | Avant de rendre le dépôt public |
 | Obligations européennes (CRA), à faire confirmer par un juriste | Avant toute distribution |
 | Format du coffre | V3 |
