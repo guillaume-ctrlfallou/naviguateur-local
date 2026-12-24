@@ -13,7 +13,7 @@ Synthèse du plan technique du 24 décembre 2026. Les protos 1 et 2 sont codés 
 - Le hub est la page de nouvel onglet. « Connecter Google » y ouvre la vraie page de Google dans l'espace Comptes. Le navigateur garde la session, jamais le mot de passe.
 - Tor et le direct tournent dans deux instances séparées du moteur, avec des dossiers de données distincts.
 - L'interface affiche « Routé par Tor », pas « anonyme ».
-- Chaque instance a sa fenêtre : « Comptes » (avec ses onglets éphémères) et « Tor ». Jusqu'à la V1, le navigateur s'ouvre sur Comptes, et une adresse tapée reste dans l'espace de sa fenêtre, sauf un service Google tapé sous Tor.
+- Une seule fenêtre réunit les onglets Comptes, éphémères et Tor (voir « Une fenêtre, deux moteurs »). Jusqu'à la V1, le navigateur s'ouvre sur Comptes, et une adresse tapée reste dans l'espace de son onglet, sauf un service Google tapé sous Tor.
 
 ## Passer de Tor à Comptes
 
@@ -29,7 +29,7 @@ La décision se prend avant l'envoi de la moindre requête.
 | « Se connecter avec Google » sur un autre site | Le site entier est rouvert dans Comptes, après accord |
 | Recherche Google | Reste sous Tor et sans compte |
 
-La règle est dans `src/bascule.rs`, sans dépendance au moteur. L'adresse passe d'une instance à l'autre en relançant le programme avec l'autre espace : CEF la transmet à la fenêtre déjà ouverte. Rien d'autre ne passe, et l'adresse s'ouvre comme un lien venu d'un autre site, donc sans les cookies `SameSite=Strict`.
+La règle est dans `src/bascule.rs`, sans dépendance au moteur. L'adresse passe d'une instance à l'autre par le canal décrit ci-dessous. Aucun cookie ni page d'origine ne passe, et l'adresse s'ouvre comme un lien venu d'un autre site, donc sans les cookies `SameSite=Strict`.
 
 - **Services pris sous Tor :** YouTube et les sous-domaines Google à compte (Gmail, Drive, Docs, Agenda, etc.). La recherche Google n'en fait pas partie.
 - **Rebond :** un service qui redirige aussitôt vers un site quelconque l'ouvre sous Tor, jamais en direct.
@@ -51,6 +51,16 @@ La règle est dans `src/bascule.rs`, sans dépendance au moteur. L'adresse passe
 | Passerelle MCP (V3) | Traduit MCP en actions autorisées | Cookies, coffre, protocole de débogage |
 
 Le service Tor est un enfant de l'instance Tor : il dit son état sur sa sortie standard et s'arrête quand son entrée se ferme, donc aussi si le navigateur plante. Les futurs processus (coffre, MCP) communiqueront par canal local (named pipe sous Windows, socket Unix sous Linux), avec messages typés, vérification de l'appelant et taille limitée.
+
+## Une fenêtre, deux moteurs
+
+L'instance Comptes tient la fenêtre et la barre d'onglets. Elle lance l'instance Tor au premier onglet Tor, et affiche sa fenêtre, sans bordure, sous la barre d'onglets commune (`src/moteur/greffe.rs`).
+
+- **Rien ne change pour le réseau :** ce sont toujours deux processus, deux dossiers et deux réseaux. Réunir les deux dans un seul moteur, avec un proxy par contexte, a été écarté : le DNS et le trafic de fond de Chromium sont communs à tout le processus, donc une erreur suffirait à les faire sortir en direct.
+- **Canal :** l'entrée et la sortie standard de l'instance Tor, sans port ouvert. Y passent des ordres d'affichage, les titres des onglets Tor et les adresses à ouvrir de l'autre côté, vérifiées à l'arrivée. Les titres restent en mémoire. L'instance Tor s'arrête quand son entrée se ferme.
+- **Windows :** la fenêtre Tor est posée sur la fenêtre commune, qui la possède. En faire une fenêtre enfant a été essayé : la barre d'adresse et le menu n'y répondaient plus aux clics.
+- **Linux :** la fenêtre Tor devient une fenêtre enfant X11. Le clavier passe par un relais, car le gestionnaire de fenêtres le redonne à la fenêtre commune à chaque clic, ce qui refermait les menus de la page Tor. Essayé avec Mutter (X11 et Wayland), KWin, Xfwm, Metacity et Openbox.
+- **Wayland :** il ne permet pas d'afficher la fenêtre d'un autre processus. Le navigateur passe donc par XWayland, présent par défaut sur GNOME et KDE. Contrepartie : le système n'isole pas les frappes entre les applications X11, comme sous X11. Sans XWayland, Tor s'ouvre dans sa propre fenêtre.
 
 ## Modules
 
@@ -111,7 +121,7 @@ Le service Tor est un enfant de l'instance Tor : il dit son état sur sa sortie 
 
 - Avec un proxy SOCKS5, Chromium envoie même les adresses IP sous forme de noms. Le service Tor doit donc reconnaître et refuser `127.0.0.1` ou `10.0.0.1` écrits en texte.
 - Le contexte global de CEF écrit sur le disque même sans dossier de cache : l'espace Tor utilise un contexte à part, gardé en mémoire.
-- Un seul circuit logique pour toute la fenêtre Tor : deux sites visités ensemble peuvent sortir par le même relais. Les séparer demande un port par onglet, à étudier avant la V1.
+- Un seul circuit logique pour tous les onglets Tor : deux sites visités ensemble peuvent sortir par le même relais. Les séparer demande un port par onglet, à étudier avant la V1.
 
 **Blocage**
 - CEF ne montre pas les WebSockets au filtre (mesuré sur la 156) : un traqueur qui n'utilise que cette voie n'est pas bloqué. Sous Tor, elles restent dans le proxy.

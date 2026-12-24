@@ -5,6 +5,7 @@
 //! emprunté. On copie d'abord les poignées (ce sont des références comptées), puis on agit.
 
 use super::filtre::{self, Filtre};
+use super::greffe::{self, Cadre, Nouvelle, Ordre};
 use super::instance::{Espace, EtatTor, instance, ouvrir_espace};
 use super::permissions::{self, Reponse};
 use super::{
@@ -19,7 +20,9 @@ use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
 struct Onglet {
-    /// `None` : en veille, la page est détruite.
+    /// Désigne l'onglet dans les échanges avec l'instance Tor.
+    numero: i32,
+    /// `None` : en veille, la page est détruite. Ou bien elle est dans l'instance Tor.
     vue: Option<BrowserView>,
     /// Bouton de l'onglet et sa croix, dans la barre.
     cadre: Panel,
@@ -45,6 +48,11 @@ struct Onglet {
 impl Onglet {
     fn navigateur(&self) -> Option<Browser> {
         self.vue.as_ref()?.browser()
+    }
+
+    /// Onglet de l'instance Tor : ici, il n'y a que son bouton.
+    fn distant(&self) -> bool {
+        self.contexte == Contexte::Tor && instance().espace == Espace::Comptes
     }
 }
 
@@ -78,6 +86,8 @@ struct Interface {
     reglage: LabelButton,
     question: Panel,
     texte_question: LabelButton,
+    /// Avec le compte, sous Tor.
+    reponses: [LabelButton; 2],
     toujours: [LabelButton; 2],
     zone: Panel,
     pied: Panel,
@@ -94,6 +104,8 @@ struct Etat {
     /// Contexte gardé en mémoire : celui des onglets éphémères, ou de toute la fenêtre Tor.
     memoire: Option<RequestContext>,
     navigateurs: usize,
+    /// Nombre d'onglets déjà numérotés.
+    numerotes: i32,
     /// Dernière adresse écrite par nous dans la barre : si le texte diffère, l'utilisateur tape.
     affichee: String,
     /// Début de l'avis de plein écran, tant qu'il est visible.
@@ -104,6 +116,8 @@ struct Etat {
     attendue: Option<String>,
     /// La fenêtre se ferme : ne réveiller aucun onglet.
     fermeture: bool,
+    /// La fenêtre commune a demandé à l'instance Tor de s'arrêter.
+    quitter: bool,
     /// Quand l'utilisateur a été prévenu que fermer interrompt un téléchargement.
     prevenu: Option<Instant>,
 }
@@ -125,6 +139,7 @@ enum Action {
     Suivant,
     Precedent,
     AutreEspace,
+    OngletComptes,
     ReglerBascule,
     OuvrirCompte,
     ResterTor,
@@ -148,7 +163,7 @@ enum Action {
     AnnulerTelechargement,
 }
 
-const TOUTES: [Action; 31] = [
+const TOUTES: [Action; 32] = [
     Action::NouvelOnglet,
     Action::NouvelEphemere,
     Action::FermerOnglet,
@@ -159,6 +174,7 @@ const TOUTES: [Action; 31] = [
     Action::Suivant,
     Action::Precedent,
     Action::AutreEspace,
+    Action::OngletComptes,
     Action::ReglerBascule,
     Action::OuvrirCompte,
     Action::ResterTor,
@@ -242,7 +258,9 @@ pub fn onglet_externe(url: Option<String>) {
         Espace::Tor => String::new(),
     };
     nouvel_onglet(Contexte::principal(), lien, origine);
-    if let Some(ui) = interface() {
+    if let Some(ui) = interface()
+        && !instance().greffe
+    {
         ui.fenetre.activate();
     }
 }
@@ -356,7 +374,24 @@ fn interface() -> Option<Interface> {
 }
 
 fn ajouter(vue: BrowserView, contexte: Contexte, origine: String) {
-    let Some(ui) = interface() else { return };
+    let numero = ETAT.with_borrow_mut(|e| {
+        e.numerotes += 1;
+        e.numerotes
+    });
+    if let Some(indice) = inserer(numero, Some(vue), contexte, origine) {
+        greffe::dire(Nouvelle::Onglet(numero, "Chargement…".into()));
+        greffe::dire(Nouvelle::Actif(numero));
+        activer(indice);
+    }
+}
+
+fn inserer(
+    numero: i32,
+    vue: Option<BrowserView>,
+    contexte: Contexte,
+    origine: String,
+) -> Option<usize> {
+    let ui = interface()?;
     let construit = (|| {
         let cadre = panel_create(Some(&mut CadreOnglet::new()))?;
         let disposition = cadre.set_to_box_layout(Some(&BoxLayoutSettings {
@@ -374,16 +409,17 @@ fn ajouter(vue: BrowserView, contexte: Contexte, origine: String) {
         disposition.set_flex_for_view(Some(&mut vue_bouton), 1);
         Some((cadre, bouton, fermer))
     })();
-    let Some((cadre, bouton, fermer)) = construit else {
-        return;
-    };
+    let (cadre, bouton, fermer) = construit?;
     let place = ETAT.with_borrow(|e| e.onglets.len()) as i32;
     ui.barre_onglets
         .add_child_view_at(Some(&mut View::from(&cadre)), place);
-    ui.zone.add_child_view(Some(&mut View::from(&vue)));
+    if let Some(vue) = &vue {
+        ui.zone.add_child_view(Some(&mut View::from(vue)));
+    }
     let indice = ETAT.with_borrow_mut(|e| {
         e.onglets.push(Onglet {
-            vue: Some(vue),
+            numero,
+            vue,
             cadre,
             bouton,
             fermer,
@@ -400,18 +436,25 @@ fn ajouter(vue: BrowserView, contexte: Contexte, origine: String) {
         e.onglets.len() - 1
     });
     ajuster_onglets(&ui);
-    activer(indice);
+    colorer_onglets();
+    Some(indice)
 }
 
 /// Au-delà de quelques onglets, les boutons se partagent la largeur au lieu de déborder.
 /// Entre deux éléments d'une barre.
 const ESPACE: i32 = 4;
 
-/// Largeur des onglets : 200, ou moins pour que tous tiennent à côté du bouton « + ».
+/// Largeur des onglets : 200, ou moins pour que tous tiennent à côté des boutons « + ».
 fn largeur_onglet() -> i32 {
     let (nombre, ui) = ETAT.with_borrow(|e| (e.onglets.len() as i32, e.interface.clone()));
     let largeur = ui.map_or(0, |ui| ui.fenetre.bounds().width);
-    ((largeur - 60) / nombre.max(1) - ESPACE).clamp(44, 200)
+    ((largeur - 160) / nombre.max(1) - ESPACE).clamp(44, 200)
+}
+
+/// Remet tout en place, page Tor comprise.
+fn disposer(ui: &Interface) {
+    ui.fenetre.layout();
+    greffe::placer();
 }
 
 fn ajuster_onglets(ui: &Interface) {
@@ -419,7 +462,7 @@ fn ajuster_onglets(ui: &Interface) {
     for cadre in &cadres {
         cadre.invalidate_layout();
     }
-    ui.fenetre.layout();
+    disposer(ui);
 }
 
 fn activer(indice: usize) {
@@ -436,16 +479,7 @@ fn activer(indice: usize) {
         e.onglets.iter().map(|o| o.vue.clone()).collect()
     });
     // Le plein écran d'un onglet ne doit jamais masquer l'adresse d'un autre.
-    if ui.barre_outils.is_visible() == 0 {
-        for vue in vues.iter().flatten() {
-            if let Some(hote) = vue.browser().and_then(|n| n.host())
-                && hote.is_fullscreen() == 1
-            {
-                hote.exit_fullscreen(1);
-            }
-        }
-        plein_ecran(None, false);
-    }
+    quitter_plein_ecran(&ui);
     for (i, vue) in vues.iter().enumerate() {
         if let Some(vue) = vue {
             vue.set_visible((i == indice) as i32);
@@ -457,13 +491,174 @@ fn activer(indice: usize) {
     ui.adresse.set_text(Some(&"".into()));
     rafraichir();
     permissions::montrer();
+    let distant = onglet_tor();
+    // L'onglet Tor a sa propre barre d'outils, dessinée par son instance.
+    ui.barre_outils.set_visible(distant.is_none() as i32);
+    disposer(&ui);
+    if let Some(numero) = distant {
+        greffe::ordonner(Ordre::Activer(numero));
+    }
+    montrer_tor();
+}
+
+// --- Onglets de l'instance Tor, vus de la fenêtre commune ---
+
+/// Numéro de l'onglet actif, s'il appartient à l'instance Tor.
+fn onglet_tor() -> Option<i32> {
+    ETAT.with_borrow(|e| {
+        let onglet = e.onglets.get(e.actif)?;
+        onglet.distant().then_some(onglet.numero)
+    })
+}
+
+pub fn montrer_tor() {
+    greffe::montrer(onglet_tor().is_some());
+}
+
+/// Où afficher la fenêtre Tor : la nôtre, et la place de la page dedans.
+pub fn place_tor() -> Option<(u64, Cadre)> {
+    let ui = interface()?;
+    let zone = ui.zone.bounds();
+    let echelle = ui.fenetre.display()?.device_scale_factor();
+    let pixels = |v: i32| (v as f32 * echelle).round() as i32;
+    let cadre = Cadre {
+        x: pixels(zone.x),
+        y: pixels(zone.y),
+        largeur: pixels(zone.width).max(1) as u32,
+        hauteur: pixels(zone.height).max(1) as u32,
+    };
+    Some((greffe::numero(&ui.fenetre), cadre))
+}
+
+fn indice_tor(numero: i32) -> Option<usize> {
+    ETAT.with_borrow(|e| {
+        e.onglets
+            .iter()
+            .position(|o| o.distant() && o.numero == numero)
+    })
+}
+
+/// `attendu` : l'utilisateur vient de demander cet onglet. Sinon, un onglet ouvert en arrière-plan
+/// ne prend pas la place de la page affichée.
+pub fn onglet_tor_actif(numero: i32, attendu: bool) {
+    if let Some(indice) = indice_tor(numero)
+        && (attendu || onglet_tor().is_some())
+    {
+        statut("");
+        activer(indice);
+    }
+}
+
+pub fn nouvelle_de_tor(nouvelle: &Nouvelle) {
+    match nouvelle {
+        Nouvelle::Onglet(numero, titre) => {
+            let indice = indice_tor(*numero)
+                .or_else(|| inserer(*numero, None, Contexte::Tor, String::new()));
+            if let Some(indice) = indice {
+                ETAT.with_borrow_mut(|e| e.onglets[indice].titre.clone_from(titre));
+                etiqueter(indice);
+            }
+        }
+        Nouvelle::Ferme(numero) => {
+            if let Some(indice) = indice_tor(*numero) {
+                retirer(indice);
+            }
+        }
+        Nouvelle::Comptes(url) => onglet_externe(url.clone()),
+        Nouvelle::Agir(action) => {
+            if let Some(action) = TOUTES.get(*action as usize) {
+                agir(*action);
+            }
+        }
+        Nouvelle::PleinEcran(actif) => {
+            if let Some(ui) = interface()
+                && onglet_tor().is_some()
+            {
+                ui.barre_onglets.set_visible(!actif as i32);
+                ui.fenetre.set_fullscreen(*actif as i32);
+                disposer(&ui);
+            }
+        }
+        Nouvelle::Quitter => {
+            if let Some(ui) = interface() {
+                ui.fenetre.close();
+            }
+        }
+        Nouvelle::Fenetre(_) | Nouvelle::Actif(_) => {}
+    }
+}
+
+/// L'instance Tor s'est arrêtée, normalement ou non : ses onglets partent avec elle.
+pub fn tor_ferme() {
+    while let Some(indice) = ETAT.with_borrow(|e| e.onglets.iter().position(Onglet::distant)) {
+        retirer(indice);
+        statut("Tor s'est arrêté.");
+    }
+}
+
+// --- La même chose, vue de l'instance Tor ---
+
+pub fn ordre_recu(ordre: &Ordre) {
+    let Some(ui) = interface() else { return };
+    let indice =
+        |numero: i32| ETAT.with_borrow(|e| e.onglets.iter().position(|o| o.numero == numero));
+    match ordre {
+        Ordre::Ouvrir(url) => onglet_externe(url.clone()),
+        Ordre::Activer(numero) => {
+            if let Some(indice) = indice(*numero)
+                && ETAT.with_borrow(|e| e.actif) != indice
+            {
+                activer(indice);
+            }
+        }
+        Ordre::Fermer(numero) => {
+            if let Some(indice) = indice(*numero) {
+                match ETAT.with_borrow(|e| e.onglets[indice].navigateur()) {
+                    Some(navigateur) => fermer_page(&navigateur),
+                    None => retirer(indice),
+                }
+            }
+        }
+        Ordre::Agir(action) => {
+            if let Some(action) = TOUTES.get(*action as usize) {
+                agir(*action);
+            }
+        }
+        Ordre::Montrer => {
+            ui.fenetre.show();
+            greffe::prendre_clavier(&ui.fenetre);
+        }
+        Ordre::Cacher => {
+            quitter_plein_ecran(&ui);
+            ui.fenetre.hide();
+        }
+        Ordre::Clavier => greffe::prendre_clavier(&ui.fenetre),
+        Ordre::Quitter => {
+            ETAT.with_borrow_mut(|e| e.quitter = true);
+            ui.fenetre.close();
+        }
+    }
+}
+
+fn quitter_plein_ecran(ui: &Interface) {
+    if ui.barre_outils.is_visible() == 1 {
+        return;
+    }
+    let navigateurs: Vec<_> =
+        ETAT.with_borrow(|e| e.onglets.iter().filter_map(Onglet::navigateur).collect());
+    for hote in navigateurs.iter().filter_map(ImplBrowser::host) {
+        if hote.is_fullscreen() == 1 {
+            hote.exit_fullscreen(1);
+        }
+    }
+    plein_ecran(None, false);
 }
 
 /// Recrée la page d'un onglet en veille, dans le même contexte.
 fn reveiller(ui: &Interface, indice: usize) {
     let endormi = ETAT.with_borrow(|e| {
         let o = e.onglets.get(indice)?;
-        o.vue.is_none().then(|| (o.contexte, o.veille.clone()))
+        (o.vue.is_none() && !o.distant()).then(|| (o.contexte, o.veille.clone()))
     });
     let Some((contexte, url)) = endormi else {
         return;
@@ -537,6 +732,8 @@ pub fn fermee() -> bool {
 fn focus_page() {
     if let Some((vue, _)) = vue_active() {
         vue.request_focus();
+    } else if onglet_tor().is_some() {
+        greffe::rendre_clavier();
     }
 }
 
@@ -568,7 +765,7 @@ pub fn montrer_demande(demande: Option<&str>) {
         ui.texte_demande.set_accessible_name(Some(&texte));
     }
     ui.demande.set_visible(demande.is_some() as i32);
-    ui.fenetre.layout();
+    disposer(&ui);
 }
 
 fn url_affichee(navigateur: Option<&Browser>) -> String {
@@ -713,13 +910,59 @@ fn adresse_affichee(url: &str) -> String {
     }
 }
 
+/// Actions de la page affichée : elles vont à l'instance qui la possède.
+fn de_la_page(action: Action) -> bool {
+    use Action::*;
+    matches!(
+        action,
+        NouvelOnglet
+            | FermerOnglet
+            | Adresse
+            | Recharger
+            | Retour
+            | Avance
+            | Chercher
+            | ChercherSuivant
+            | ChercherPrecedent
+            | FinRecherche
+            | Agrandir
+            | Reduire
+            | TailleNormale
+            | Imprimer
+    )
+}
+
+/// Actions qui concernent toute la fenêtre, ou Comptes seul.
+fn de_la_fenetre(action: Action) -> bool {
+    use Action::*;
+    matches!(
+        action,
+        Suivant
+            | Precedent
+            | Profils
+            | NouvelEphemere
+            | Favoris
+            | Historique
+            | Telechargements
+            | Reglages
+    )
+}
+
 fn agir(action: Action) {
+    if instance().greffe && de_la_fenetre(action) {
+        return greffe::dire(Nouvelle::Agir(action as i32));
+    }
+    if onglet_tor().is_some() && de_la_page(action) {
+        greffe::ordonner(Ordre::Agir(action as i32));
+        return greffe::rendre_clavier();
+    }
     match action {
         Action::NouvelOnglet => nouvel_onglet(Contexte::principal(), None, String::new()),
         Action::NouvelEphemere => match instance().espace {
             Espace::Comptes => nouvel_onglet(Contexte::Ephemere, None, String::new()),
             Espace::Tor => nouvel_onglet(Contexte::Tor, None, String::new()),
         },
+        Action::OngletComptes => nouvel_onglet(Contexte::Comptes, None, String::new()),
         Action::AutreEspace => ouvrir_espace(autre_espace(), None),
         Action::ReglerBascule => {
             let mut reglages = reglages::lire(&instance().racine);
@@ -794,7 +1037,7 @@ fn agir(action: Action) {
         Action::Chercher => {
             if let Some(ui) = interface() {
                 ui.recherche.set_visible(1);
-                ui.fenetre.layout();
+                disposer(&ui);
                 ui.texte_recherche.request_focus();
                 ui.texte_recherche.select_all(0);
             }
@@ -899,7 +1142,7 @@ fn fermer_recherche() {
     }
     ui.recherche.set_visible(0);
     ui.resultat.set_text(Some(&"".into()));
-    ui.fenetre.layout();
+    disposer(&ui);
 }
 
 // --- Menu principal ---
@@ -919,15 +1162,21 @@ fn ouvrir_menu() {
         }
     };
     ajouter("Nouvel onglet", Action::NouvelOnglet);
-    if instance().espace == Espace::Comptes {
+    let autre = match (instance().espace, greffe::possible()) {
+        (Espace::Comptes, true) => "Nouvel onglet Tor",
+        (Espace::Comptes, false) => "Fenêtre Tor",
+        (Espace::Tor, _) if instance().greffe => "Nouvel onglet Comptes",
+        (Espace::Tor, _) => "Fenêtre Comptes",
+    };
+    ajouter(autre, Action::AutreEspace);
+    // Dans la fenêtre commune, le menu est le même quel que soit l'onglet affiché.
+    let complet = instance().espace == Espace::Comptes || instance().greffe;
+    if complet {
         ajouter("Nouvel onglet éphémère", Action::NouvelEphemere);
-        ajouter("Fenêtre Tor", Action::AutreEspace);
         menu.add_separator();
         ajouter("Favoris", Action::Favoris);
         ajouter("Historique", Action::Historique);
         ajouter("Téléchargements", Action::Telechargements);
-    } else {
-        ajouter("Fenêtre Comptes", Action::AutreEspace);
     }
     menu.add_separator();
     ajouter("Rechercher dans la page", Action::Chercher);
@@ -935,7 +1184,7 @@ fn ouvrir_menu() {
     ajouter("Réduire", Action::Reduire);
     ajouter("Taille normale", Action::TailleNormale);
     ajouter("Imprimer", Action::Imprimer);
-    if instance().espace == Espace::Comptes {
+    if complet {
         menu.add_separator();
         ajouter("Profils", Action::Profils);
         ajouter("Réglages", Action::Reglages);
@@ -1042,14 +1291,19 @@ fn etiqueter(indice: usize) {
     let trouve = ETAT.with_borrow(|e| {
         let o = e.onglets.get(indice)?;
         let boutons = (o.bouton.clone(), o.fermer.clone());
-        Some((boutons, o.titre.clone(), o.contexte, o.vue.is_none()))
+        let veille = o.vue.is_none() && !o.distant();
+        Some((boutons, o.titre.clone(), o.contexte, veille, o.numero))
     });
-    let Some(((bouton, fermer), titre, contexte, veille)) = trouve else {
+    let Some(((bouton, fermer), titre, contexte, veille, numero)) = trouve else {
         return;
     };
+    greffe::dire(Nouvelle::Onglet(numero, titre.clone()));
     let mut prefixe = String::new();
-    if contexte == Contexte::Ephemere {
-        prefixe.push_str("[Éph.] ");
+    match contexte {
+        Contexte::Ephemere => prefixe.push_str("[Éph.] "),
+        // Dans la fenêtre commune, la couleur seule ne suffirait pas.
+        Contexte::Tor if instance().espace == Espace::Comptes => prefixe.push_str("[Tor] "),
+        _ => {}
     }
     if veille {
         prefixe.push_str("[Veille] ");
@@ -1078,7 +1332,12 @@ pub fn plein_ecran(navigateur: Option<&mut Browser>, actif: bool) {
     }
     ui.barre_onglets.set_visible(!actif as i32);
     ui.barre_outils.set_visible(!actif as i32);
-    ui.fenetre.set_fullscreen(actif as i32);
+    if instance().greffe {
+        ui.barre_onglets.set_visible(0);
+        greffe::dire(Nouvelle::PleinEcran(actif));
+    } else {
+        ui.fenetre.set_fullscreen(actif as i32);
+    }
     // Visible assez longtemps pour qu'une page ne puisse pas imiter le bureau en silence.
     ETAT.with_borrow_mut(|e| e.avis = None);
     statut(if actif {
@@ -1158,7 +1417,7 @@ pub fn statut(message: &str) {
         .set_text(Some(&nettoyer(message, 160).as_str().into()));
     ui.annuler.set_visible(telechargements::en_cours() as i32);
     ui.pied.set_visible(!message.is_empty() as i32);
-    ui.fenetre.layout();
+    disposer(&ui);
 }
 
 /// Décide où va une navigation avant son départ. Rend vrai si elle ne doit pas se faire ici.
@@ -1230,18 +1489,42 @@ fn poser(question: Question, toujours: bool) {
             .unwrap_or_default()
     };
     let texte = match &question.site {
-        Some(site) => format!("Connexion Google : rouvrir {site} dans Comptes, sans Tor ?"),
-        None => format!("Ouvrir {} dans Comptes, sans Tor ?", hote(&question.cible)),
+        Some(site) => format!("Connexion Google : rouvrir {site} avec votre compte, sans Tor ?"),
+        None => format!(
+            "Ouvrir {} avec votre compte, sans Tor ?",
+            hote(&question.cible)
+        ),
     };
     // Le nom vient d'un site : la page ne doit pas pouvoir pousser les boutons hors de la fenêtre.
     let texte: CefString = nettoyer(&texte, 100).as_str().into();
     ui.texte_question.set_text(Some(&texte));
     ui.texte_question.set_accessible_name(Some(&texte));
+    // Des couleurs qu'aucune barre n'a, et celles des onglets pour les réponses. Remises à chaque
+    // fois : Chromium reprend celles du thème quand la fenêtre s'affiche.
+    let [compte, tor] = &ui.reponses;
+    for fond in [
+        Some(View::from(&ui.question)),
+        Some(View::from(&ui.texte_question)),
+        compte.parent_view(),
+    ] {
+        fond.inspect(|vue| vue.set_background_color(0xFFFFD866));
+    }
+    ui.texte_question.set_enabled_text_colors(0xFF241F31);
+    let [toujours_compte, toujours_tor] = &ui.toujours;
+    for (bouton, fond, encre) in [
+        (compte, 0xFF1A5FB4, 0xFFFFFFFF),
+        (tor, 0xFF1B6B3A, 0xFFFFFFFF),
+        (toujours_compte, 0xFFFFFFFF, 0xFF1A5FB4),
+        (toujours_tor, 0xFFFFFFFF, 0xFF1B6B3A),
+    ] {
+        bouton.set_background_color(fond);
+        bouton.set_enabled_text_colors(encre);
+    }
     for bouton in &ui.toujours {
         bouton.set_visible(toujours as i32);
     }
     ui.question.set_visible(1);
-    ui.fenetre.layout();
+    disposer(&ui);
     ETAT.with_borrow_mut(|e| e.question = Some(question));
 }
 
@@ -1250,7 +1533,7 @@ fn fermer_question() {
         && let Some(ui) = interface()
     {
         ui.question.set_visible(0);
-        ui.fenetre.layout();
+        disposer(&ui);
     }
 }
 
@@ -1265,7 +1548,7 @@ fn repondre(compte: bool, toujours: Option<Bascule>) {
     let question = ETAT.with_borrow_mut(|e| e.question.take());
     if let Some(ui) = interface() {
         ui.question.set_visible(0);
-        ui.fenetre.layout();
+        disposer(&ui);
     }
     let Some(question) = question else { return };
     if let Some(service) = bascule::maison(&question.cible).filter(|_| toujours.is_some()) {
@@ -1346,9 +1629,7 @@ fn nommer_reglage(bouton: &LabelButton) {
     let texte = format!("Liens vers vos comptes : {texte}");
     bouton.set_text(Some(&texte.as_str().into()));
     bouton.set_accessible_name(Some(&texte.as_str().into()));
-    let detail = format!(
-        "{detail} Un service peut avoir son propre choix : fenêtre Comptes, page Réglages."
-    );
+    let detail = format!("{detail} Un service peut avoir son propre choix : page Réglages.");
     bouton.set_tooltip_text(Some(&detail.as_str().into()));
 }
 
@@ -1356,7 +1637,7 @@ pub fn etat_tor(etat: EtatTor) {
     let ecoute = etat != EtatTor::Arrete;
     if !ecoute {
         statut(
-            "Tor s'est arrêté : plus aucune page ne se charge. Fermez cette fenêtre et rouvrez-la.",
+            "Tor s'est arrêté : plus aucune page ne se charge. Fermez les pages Tor et rouvrez-en une.",
         );
     }
     let premier = ETAT.with_borrow_mut(|e| {
@@ -1441,13 +1722,20 @@ fn retirer(indice: usize) {
         let mut vide = e.onglets.is_empty();
         // Pendant la fermeture de la fenêtre, un onglet en veille n'a rien à confirmer.
         if e.fermeture {
-            match e.onglets.iter().position(|o| o.vue.is_some()) {
+            match e
+                .onglets
+                .iter()
+                .position(|o| o.vue.is_some() || o.distant())
+            {
                 Some(eveille) => actif = eveille,
                 None => vide = true,
             }
         }
         e.actif = actif;
-        let garder = e.onglets.iter().any(|o| o.contexte != Contexte::Comptes);
+        let garder = e
+            .onglets
+            .iter()
+            .any(|o| o.contexte != Contexte::Comptes && !o.distant());
         let contexte = if garder { None } else { e.memoire.take() };
         (onglet, actif, vide, contexte)
     });
@@ -1456,6 +1744,7 @@ fn retirer(indice: usize) {
     if let Some(vue) = &onglet.vue {
         ui.zone.remove_child_view(Some(&mut View::from(vue)));
     }
+    greffe::dire(Nouvelle::Ferme(onglet.numero));
     // Libérer la dernière référence à la vue détruit la page, puis ses données en mémoire.
     drop(onglet);
     drop(contexte);
@@ -1522,6 +1811,13 @@ fn construire(fenetre: &Window) -> Option<Interface> {
         Action::NouvelOnglet,
     )?;
     barre_onglets.add_child_view(Some(&mut View::from(&nouveau)));
+    let commune = greffe::possible();
+    if commune && !tor {
+        nouveau.set_id(Action::OngletComptes as i32 + 1);
+        let nouveau_tor = bouton_action("+ Tor", "Nouvel onglet Tor", Action::AutreEspace)?;
+        nouveau_tor.set_enabled_text_colors(0xFF1B6B3A);
+        barre_onglets.add_child_view(Some(&mut View::from(&nouveau_tor)));
+    }
 
     let barre_outils = panel_create(None)?;
     let disposition_outils = rangee(&barre_outils)?;
@@ -1554,6 +1850,7 @@ fn construire(fenetre: &Window) -> Option<Interface> {
         },
         Action::AutreEspace,
     )?;
+    autre.set_visible(!commune as i32);
     barre_outils.add_child_view(Some(&mut View::from(&autre)));
     let menu = bouton_action("☰", "Menu", Action::Menu)?;
     barre_outils.add_child_view(Some(&mut View::from(&menu)));
@@ -1584,39 +1881,60 @@ fn construire(fenetre: &Window) -> Option<Interface> {
     }
     recherche.set_visible(0);
 
+    // Le texte a sa propre ligne : même long, il ne pousse pas les réponses hors de la fenêtre.
     let question = panel_create(None)?;
-    rangee(&question)?;
+    question.set_to_box_layout(Some(&BoxLayoutSettings {
+        inside_border_insets: Insets {
+            top: 10,
+            left: 12,
+            bottom: 10,
+            right: 12,
+        },
+        between_child_spacing: 6,
+        cross_axis_alignment: AxisAlignment::START,
+        ..Default::default()
+    }))?;
+    let gras = CefString::from("sans-serif, Bold 17px");
     let texte_question = label_button_create(Some(&mut DelegueBouton::new()), None)?;
+    texte_question.set_font_list(Some(&gras));
     question.add_child_view(Some(&mut View::from(&texte_question)));
-    let toujours = [
+    let reponses = [
         bouton_action(
-            "Toujours Comptes",
-            "Ne plus demander : ouvrir ces liens dans Comptes",
-            Action::ToujoursCompte,
+            "Avec mon compte, sans Tor",
+            "Ouvrir dans un onglet Comptes, en connexion directe",
+            Action::OuvrirCompte,
         )?,
         bouton_action(
-            "Toujours Tor",
-            "Ne plus demander : garder ces liens sous Tor",
-            Action::ToujoursTor,
-        )?,
-    ];
-    let [toujours_compte, toujours_tor] = &toujours;
-    for bouton in [
-        &bouton_action(
             "Rester sous Tor",
             "Continuer sous Tor, sans compte",
             Action::ResterTor,
         )?,
-        &bouton_action(
-            "Ouvrir dans Comptes",
-            "Ouvrir dans la fenêtre Comptes, en connexion directe",
-            Action::OuvrirCompte,
+    ];
+    let toujours = [
+        bouton_action(
+            "Toujours avec mon compte",
+            "Ne plus demander pour ce service : ouvrir dans un onglet Comptes",
+            Action::ToujoursCompte,
         )?,
-        toujours_tor,
-        toujours_compte,
-    ] {
-        question.add_child_view(Some(&mut View::from(bouton)));
+        bouton_action(
+            "Toujours sous Tor",
+            "Ne plus demander pour ce service : rester sous Tor",
+            Action::ToujoursTor,
+        )?,
+    ];
+    let choix = panel_create(None)?;
+    rangee(&choix)?;
+    for bouton in &reponses {
+        bouton.set_font_list(Some(&gras));
     }
+    for bouton in reponses.iter().chain(&toujours) {
+        bouton.set_minimum_size(Some(&Size {
+            width: 0,
+            height: 38,
+        }));
+        choix.add_child_view(Some(&mut View::from(bouton)));
+    }
+    question.add_child_view(Some(&mut View::from(&choix)));
     question.set_visible(0);
 
     let demande = panel_create(None)?;
@@ -1684,6 +2002,7 @@ fn construire(fenetre: &Window) -> Option<Interface> {
         reglage,
         question,
         texte_question,
+        reponses,
         toujours,
         zone,
         pied,
@@ -1733,7 +2052,13 @@ wrap_window_delegate! {
                 None => titre.into(),
             };
             fenetre.set_title(Some(&titre.as_str().into()));
+            let barre_onglets = ui.barre_onglets.clone();
             ETAT.with_borrow_mut(|e| e.interface = Some(ui));
+            if instance().greffe {
+                // Cachée jusqu'à ce que la fenêtre commune l'ait prise chez elle.
+                barre_onglets.set_visible(0);
+                return greffe::dire(Nouvelle::Fenetre(greffe::numero(fenetre)));
+            }
             fenetre.center_window(Some(&Size { width: 1200, height: 800 }));
             fenetre.show();
         }
@@ -1749,6 +2074,7 @@ wrap_window_delegate! {
             permissions::arreter();
             telechargements::arreter();
             veille::arreter();
+            greffe::arreter();
             if vide {
                 quit_message_loop();
             }
@@ -1768,6 +2094,10 @@ wrap_window_delegate! {
         }
 
         fn can_close(&self, _fenetre: Option<&mut Window>) -> i32 {
+            if instance().greffe && ETAT.with_borrow(|e| !e.quitter && !e.onglets.is_empty()) {
+                greffe::dire(Nouvelle::Quitter);
+                return 0;
+            }
             if telechargements::en_cours() && !confirmer_fermeture() {
                 return 0;
             }
@@ -1779,7 +2109,28 @@ wrap_window_delegate! {
             for hote in &hotes {
                 hote.close_browser(0);
             }
-            hotes.is_empty() as i32
+            let tor = ETAT.with_borrow(|e| e.onglets.iter().any(Onglet::distant));
+            if tor {
+                greffe::ordonner(Ordre::Quitter);
+            }
+            (hotes.is_empty() && !tor) as i32
+        }
+
+        fn is_frameless(&self, _fenetre: Option<&mut Window>) -> i32 {
+            instance().greffe as i32
+        }
+
+        fn on_window_activation_changed(&self, fenetre: Option<&mut Window>, active: i32) {
+            if instance().greffe {
+                if let Some(fenetre) = fenetre {
+                    greffe::activite(greffe::numero(fenetre), active == 1);
+                }
+                return;
+            }
+            // Revenir à la fenêtre redonne le clavier à la page Tor.
+            if active == 1 && onglet_tor().is_some() {
+                greffe::rendre_clavier();
+            }
         }
 
         fn on_accelerator(&self, _fenetre: Option<&mut Window>, id: i32) -> i32 {
@@ -1898,6 +2249,11 @@ wrap_button_delegate! {
             });
             match trouve {
                 Some((_, Some(navigateur))) => fermer_page(&navigateur),
+                Some((indice, None)) if ETAT.with_borrow(|e| e.onglets[indice].distant()) => {
+                    ETAT.with_borrow_mut(|e| e.fermeture = false);
+                    let numero = ETAT.with_borrow(|e| e.onglets[indice].numero);
+                    greffe::ordonner(Ordre::Fermer(numero));
+                }
                 // En veille, il n'y a pas de page à prévenir. Pas tout de suite : ce bouton va
                 // disparaître.
                 Some((_, None)) => {
@@ -1920,7 +2276,7 @@ wrap_task! {
             let endormi = ETAT.with_borrow(|e| {
                 e.onglets
                     .iter()
-                    .position(|o| o.vue.is_none() && o.fermer.is_same(Some(&mut fermer)) == 1)
+                    .position(|o| o.vue.is_none() && !o.distant() && o.fermer.is_same(Some(&mut fermer)) == 1)
             });
             if let Some(indice) = endormi {
                 retirer(indice);

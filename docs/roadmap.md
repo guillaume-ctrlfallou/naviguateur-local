@@ -33,6 +33,7 @@ L'ordre et le contenu général des étapes viennent de Guillaume. Les critères
 - [x] Quand Tor est coupé en pleine navigation, la page affiche une erreur et rien ne part en direct.
 - [ ] YouTube s'ouvre connecté depuis le hub (à essayer avec un vrai compte). Une redirection venue d'une page Tor demande toujours l'accord (fait).
 - [x] Aucun cookie ne passe d'un espace à l'autre.
+- [x] Les onglets Tor et Comptes sont dans la même fenêtre, sans réunir les deux moteurs.
 - [ ] Le blocage couvre toutes les requêtes, y compris celles des service workers, et ne fait aucune requête DNS lui-même. *Fait, sauf les WebSockets : CEF ne les montre pas au filtre.*
 - [x] La mémoire des deux instances est mesurée. L'objectif de performance de la V1 est fixé à partir de là.
 
