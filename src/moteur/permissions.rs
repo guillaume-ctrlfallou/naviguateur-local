@@ -94,6 +94,22 @@ thread_local! {
 /// Un site peut faire surgir la demande sous un clic déjà parti : on ignore les premiers instants.
 const DELAI_ANTI_PIEGE: Duration = Duration::from_millis(500);
 
+// Ces énumérations sont signées sous Windows et non signées sous Linux.
+#[allow(clippy::unnecessary_cast)]
+fn bits_media() -> (u32, u32) {
+    (
+        MediaAccessPermissionTypes::DEVICE_AUDIO_CAPTURE.get_raw() as u32,
+        MediaAccessPermissionTypes::DEVICE_VIDEO_CAPTURE.get_raw() as u32,
+    )
+}
+
+impl Autorisation {
+    #[allow(clippy::unnecessary_cast)]
+    fn bit(&self) -> u32 {
+        self.invite.get_raw() as u32
+    }
+}
+
 fn origine(url: &str) -> Option<String> {
     let url = Url::parse(url).ok()?;
     matches!(url.scheme(), "http" | "https").then(|| url.origin().ascii_serialization())
@@ -243,8 +259,7 @@ wrap_permission_handler! {
             bits: u32,
             suite: Option<&mut MediaAccessCallback>,
         ) -> i32 {
-            let micro = MediaAccessPermissionTypes::DEVICE_AUDIO_CAPTURE.get_raw();
-            let camera = MediaAccessPermissionTypes::DEVICE_VIDEO_CAPTURE.get_raw();
+            let (micro, camera) = bits_media();
             let (Some(navigateur), Some(suite)) = (navigateur, suite) else { return 0 };
             let contexte = navigateur.host().and_then(|h| h.request_context());
             let demandeur = demandeur.and_then(|d| origine(&d.to_string()));
@@ -298,10 +313,10 @@ wrap_permission_handler! {
             let (Some(demandeur), Some(page)) = (demandeur, page_de(navigateur)) else { return 0 };
             let voulues: Vec<_> = AUTORISATIONS
                 .into_iter()
-                .filter(|a| bits & a.invite.get_raw() != 0)
+                .filter(|a| bits & a.bit() != 0)
                 .collect();
             // Une demande groupée avec un droit que nous ne savons pas nommer est refusée en bloc.
-            if bits == 0 || voulues.iter().fold(0, |b, a| b | a.invite.get_raw()) != bits {
+            if bits == 0 || voulues.iter().fold(0, |b, a| b | a.bit()) != bits {
                 return 0;
             }
             ajouter(Demande {

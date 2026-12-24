@@ -1979,6 +1979,10 @@ wrap_textfield_delegate! {
     }
 }
 
+/// Signé sous Windows, non signé sous Linux.
+#[allow(clippy::unnecessary_cast)]
+const MAJ: u32 = sys::cef_event_flags_t::EVENTFLAG_SHIFT_DOWN.0 as u32;
+
 wrap_textfield_delegate! {
     struct DelegueRecherche {}
 
@@ -1996,7 +2000,7 @@ wrap_textfield_delegate! {
             }
             match touche.windows_key_code {
                 ENTREE => {
-                    let maj = touche.modifiers & sys::cef_event_flags_t::EVENTFLAG_SHIFT_DOWN.0 != 0;
+                    let maj = touche.modifiers & MAJ != 0;
                     chercher(!maj, true);
                 }
                 ECHAP => agir(Action::FinRecherche),
