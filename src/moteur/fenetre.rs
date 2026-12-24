@@ -4,6 +4,7 @@
 //! Règle : ne jamais appeler une méthode CEF qui peut rappeler ce module pendant que `ETAT` est
 //! emprunté. On copie d'abord les poignées (ce sont des références comptées), puis on agit.
 
+use super::edge::{self, Edge};
 use super::filtre::{self, Filtre};
 use super::greffe::{self, Cadre, Nouvelle, Ordre};
 use super::instance::{Espace, EtatTor, instance, ouvrir_espace};
@@ -43,6 +44,8 @@ struct Onglet {
     /// Adresse à recharger au réveil, puis pages d'avant, que « Retour » doit encore atteindre.
     veille: String,
     avant: Vec<String>,
+    /// Netflix, affiché par le moteur d'Edge au-dessus de `vue`, qui garde les pages d'avant.
+    edge: Option<Edge>,
 }
 
 impl Onglet {
@@ -432,6 +435,7 @@ fn inserer(
             capture: false,
             veille: String::new(),
             avant: Vec::new(),
+            edge: None,
         });
         e.onglets.len() - 1
     });
@@ -455,6 +459,12 @@ fn largeur_onglet() -> i32 {
 fn disposer(ui: &Interface) {
     ui.fenetre.layout();
     greffe::placer();
+    ETAT.with_borrow(|e| {
+        e.onglets
+            .iter()
+            .filter_map(|o| o.edge.as_ref())
+            .for_each(Edge::placer)
+    });
 }
 
 fn ajuster_onglets(ui: &Interface) {
@@ -499,6 +509,183 @@ fn activer(indice: usize) {
         greffe::ordonner(Ordre::Activer(numero));
     }
     montrer_tor();
+    montrer_edge();
+}
+
+// --- Netflix, dans le moteur d'Edge ---
+
+fn montrer_edge() {
+    ETAT.with_borrow(|e| {
+        for (i, onglet) in e.onglets.iter().enumerate() {
+            if let Some(edge) = &onglet.edge {
+                edge.montrer(i == e.actif);
+            }
+        }
+    });
+}
+
+/// Agit sur le moteur d'Edge de l'onglet affiché. `None` s'il n'en a pas.
+fn avec_edge<T>(f: impl FnOnce(&mut Edge) -> T) -> Option<T> {
+    ETAT.with_borrow_mut(|e| {
+        let actif = e.actif;
+        Some(f(e.onglets.get_mut(actif)?.edge.as_mut()?))
+    })
+}
+
+/// Retire le moteur d'Edge de l'onglet : la page d'avant, restée dessous, réapparaît.
+fn quitter_edge(indice: usize) {
+    let edge = ETAT.with_borrow_mut(|e| e.onglets.get_mut(indice)?.edge.take());
+    let Some(edge) = edge else { return };
+    if let Some(ui) = interface()
+        && ETAT.with_borrow(|e| e.actif) == indice
+    {
+        quitter_plein_ecran(&ui);
+    }
+    drop(edge);
+    let navigateur = ETAT.with_borrow(|e| e.onglets.get(indice)?.navigateur());
+    // Un onglet ouvert directement sur Netflix n'a pas de page d'avant.
+    if let Some(navigateur) = navigateur
+        && ["", "about:blank"].contains(&url_affichee(Some(&navigateur)).as_str())
+        && let Some(cadre) = navigateur.main_frame()
+    {
+        cadre.load_url(Some(&HUB.into()));
+    }
+    rafraichir();
+}
+
+wrap_task! {
+    // Pas pendant la décision de navigation : l'onglet peut ne pas encore exister.
+    struct OuvrirEdge {
+        id: i32,
+        url: String,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            let mut navigateur = browser_host_get_browser_by_identifier(self.id);
+            let Some(indice) = indice_de(navigateur.as_mut()) else { return };
+            let ouvert = ETAT.with_borrow_mut(|e| {
+                let onglet = &mut e.onglets[indice];
+                onglet.voulue = None;
+                onglet.edge.as_mut().map(|edge| edge.ouvrir(&self.url)).is_some()
+            });
+            if ouvert {
+                return;
+            }
+            match edge::lancer(&self.url) {
+                Ok(edge) => {
+                    ETAT.with_borrow_mut(|e| e.onglets[indice].edge = Some(edge));
+                    statut("Ouverture de Netflix…");
+                    rafraichir();
+                }
+                Err(erreur) => statut(&format!("Impossible d'ouvrir Netflix : {erreur}")),
+            }
+        }
+    }
+}
+
+/// `None` : le processus s'est arrêté.
+pub fn nouvelle_d_edge(serie: u32, nouvelle: Option<&edge::Nouvelle>) {
+    use edge::Nouvelle::*;
+    let place = ETAT.with_borrow(|e| {
+        let indice = e
+            .onglets
+            .iter()
+            .position(|o| o.edge.as_ref().is_some_and(|x| x.serie == serie))?;
+        Some((indice, indice == e.actif))
+    });
+    let Some((indice, actif)) = place else { return };
+    let changer = |f: &dyn Fn(&mut Edge)| {
+        ETAT.with_borrow_mut(|e| {
+            if let Some(edge) = &mut e.onglets[indice].edge {
+                f(edge);
+            }
+        });
+    };
+    match nouvelle {
+        None => {
+            quitter_edge(indice);
+            statut(
+                "Netflix s'est arrêté. Rouvrez-le, ou installez WebView2 de Microsoft s'il manque.",
+            );
+        }
+        Some(Echec(message)) => {
+            eprintln!("Moteur d'Edge : {message}");
+            quitter_edge(indice);
+            statut(&format!("Netflix n'a pas pu s'ouvrir : {message}"));
+        }
+        Some(Fenetre(numero)) => {
+            // `place_page` lit l'état : l'emprunter en écriture ici ferait échouer l'appel.
+            let edge = ETAT.with_borrow_mut(|e| e.onglets[indice].edge.take());
+            if let Some(mut edge) = edge {
+                edge.adopter(*numero);
+                ETAT.with_borrow_mut(|e| e.onglets[indice].edge = Some(edge));
+            }
+            montrer_edge();
+            if actif {
+                statut("");
+                focus_page();
+            }
+        }
+        Some(Adresse(url)) => {
+            changer(&|edge| edge.url.clone_from(url));
+            donnees::avec(|s| s.visiter(url, ""));
+            if actif {
+                rafraichir();
+            }
+        }
+        Some(Titre(titre)) => {
+            let url = ETAT.with_borrow_mut(|e| {
+                let onglet = &mut e.onglets[indice];
+                onglet.titre.clone_from(titre);
+                onglet.edge.as_ref().map(|x| x.url.clone())
+            });
+            if let Some(url) = url {
+                donnees::avec(|s| s.titrer(&url, titre));
+            }
+            etiqueter(indice);
+        }
+        Some(Historique { retour, avance }) => {
+            changer(&|edge| (edge.retour, edge.avance) = (*retour, *avance));
+            if actif {
+                rafraichir();
+            }
+        }
+        Some(PleinEcran(plein)) => {
+            let mut navigateur = ETAT.with_borrow(|e| e.onglets[indice].navigateur());
+            if actif {
+                plein_ecran(navigateur.as_mut(), *plein);
+            }
+        }
+        Some(Comptes(url)) => {
+            let origine = ETAT.with_borrow(|e| Some(e.onglets[indice].edge.as_ref()?.url.clone()));
+            nouvel_onglet(
+                Contexte::Comptes,
+                Some(url.clone()),
+                origine.unwrap_or_default(),
+            );
+        }
+        Some(Touche {
+            touche,
+            maj,
+            ctrl,
+            alt,
+        }) => {
+            let voulu = (*touche, *maj, *ctrl, *alt);
+            if actif
+                && let Some((action, ..)) =
+                    RACCOURCIS.iter().find(|r| (r.1, r.2, r.3, r.4) == voulu)
+            {
+                agir(*action);
+                if matches!(
+                    action,
+                    Action::Recharger | Action::Retour | Action::Avance | Action::Favori
+                ) {
+                    focus_page();
+                }
+            }
+        }
+    }
 }
 
 // --- Onglets de l'instance Tor, vus de la fenêtre commune ---
@@ -515,8 +702,8 @@ pub fn montrer_tor() {
     greffe::montrer(onglet_tor().is_some());
 }
 
-/// Où afficher la fenêtre Tor : la nôtre, et la place de la page dedans.
-pub fn place_tor() -> Option<(u64, Cadre)> {
+/// Où afficher la page d'un autre processus : notre fenêtre, et la place de la page dedans.
+pub fn place_page() -> Option<(u64, Cadre)> {
     let ui = interface()?;
     let zone = ui.zone.bounds();
     let echelle = ui.fenetre.display()?.device_scale_factor();
@@ -651,6 +838,7 @@ fn quitter_plein_ecran(ui: &Interface) {
             hote.exit_fullscreen(1);
         }
     }
+    avec_edge(|edge| edge.ordonner("reduire"));
     plein_ecran(None, false);
 }
 
@@ -679,7 +867,9 @@ pub fn inactifs(delai: Duration) -> Vec<Browser> {
         e.onglets
             .iter()
             .enumerate()
-            .filter(|(i, o)| *i != e.actif && o.vu.elapsed() >= delai && !o.lie && !o.capture)
+            .filter(|(i, o)| {
+                *i != e.actif && o.vu.elapsed() >= delai && !o.lie && !o.capture && o.edge.is_none()
+            })
             .filter_map(|(_, o)| o.navigateur())
             .collect()
     });
@@ -730,6 +920,9 @@ pub fn fermee() -> bool {
 /// CEF donne le focus à la page plus tard, après les appels en cours : ne pas demander ensuite
 /// le focus pour la barre d'adresse, il serait repris.
 fn focus_page() {
+    if avec_edge(Edge::rendre_clavier).is_some() {
+        return;
+    }
     if let Some((vue, _)) = vue_active() {
         vue.request_focus();
     } else if onglet_tor().is_some() {
@@ -773,6 +966,11 @@ fn url_affichee(navigateur: Option<&Browser>) -> String {
         .and_then(|n| n.main_frame())
         .map(|cadre| CefString::from(&cadre.url()).to_string())
         .unwrap_or_default()
+}
+
+/// Adresse de l'onglet affiché, quel que soit son moteur.
+fn url_active() -> String {
+    avec_edge(|edge| edge.url.clone()).unwrap_or_else(|| url_affichee(navigateur_actif().as_ref()))
 }
 
 /// Indice de l'onglet qui affiche ce navigateur.
@@ -851,15 +1049,20 @@ fn rafraichir() {
         nommer_reglage(&ui.reglage);
     }
     let navigateur = vue.browser();
-    let url = url_affichee(navigateur.as_ref());
+    let edge = avec_edge(|edge| edge.avance);
+    let url = url_active();
     let avant = ETAT.with_borrow(|e| e.onglets.get(e.actif).is_some_and(|o| !o.avant.is_empty()));
     let etat = |possible: Option<i32>| (possible == Some(1)) as i32;
-    ui.retour
-        .set_enabled(etat(navigateur.as_ref().map(|n| n.can_go_back())) | avant as i32);
-    ui.avance
-        .set_enabled(etat(navigateur.as_ref().map(|n| n.can_go_forward())));
+    ui.retour.set_enabled(
+        etat(navigateur.as_ref().map(|n| n.can_go_back())) | (avant || edge.is_some()) as i32,
+    );
+    ui.avance.set_enabled(match edge {
+        Some(avance) => avance as i32,
+        None => etat(navigateur.as_ref().map(|n| n.can_go_forward())),
+    });
 
     let espace = match contexte {
+        Contexte::Comptes if edge.is_some() => "Netflix, par le moteur d'Edge".into(),
         Contexte::Comptes => match &instance().profil {
             Some(profil) => format!("Comptes ({profil})"),
             None => "Comptes".into(),
@@ -948,6 +1151,34 @@ fn de_la_fenetre(action: Action) -> bool {
     )
 }
 
+/// Rend vrai si l'action concernait la page d'Edge affichée.
+fn agir_dans_edge(action: Action) -> bool {
+    let Some(retour) = avec_edge(|edge| edge.retour) else {
+        return false;
+    };
+    match action {
+        Action::Retour if retour => avec_edge(|edge| edge.ordonner("retour")),
+        Action::Retour => {
+            quitter_edge(ETAT.with_borrow(|e| e.actif));
+            Some(())
+        }
+        Action::Avance => avec_edge(|edge| edge.ordonner("avance")),
+        Action::Recharger => avec_edge(|edge| edge.ordonner("recharger")),
+        Action::Chercher
+        | Action::ChercherSuivant
+        | Action::ChercherPrecedent
+        | Action::Agrandir
+        | Action::Reduire
+        | Action::TailleNormale
+        | Action::Imprimer => {
+            statut("Cette commande n'existe pas encore pour Netflix.");
+            Some(())
+        }
+        _ => None,
+    }
+    .is_some()
+}
+
 fn agir(action: Action) {
     if instance().greffe && de_la_fenetre(action) {
         return greffe::dire(Nouvelle::Agir(action as i32));
@@ -955,6 +1186,9 @@ fn agir(action: Action) {
     if onglet_tor().is_some() && de_la_page(action) {
         greffe::ordonner(Ordre::Agir(action as i32));
         return greffe::rendre_clavier();
+    }
+    if agir_dans_edge(action) {
+        return;
     }
     match action {
         Action::NouvelOnglet => nouvel_onglet(Contexte::principal(), None, String::new()),
@@ -1018,7 +1252,7 @@ fn agir(action: Action) {
                 let onglet = e.onglets.get(e.actif)?;
                 (onglet.contexte == Contexte::Comptes).then(|| onglet.titre.clone())
             });
-            let url = url_affichee(navigateur_actif().as_ref());
+            let url = url_active();
             if let (Some(titre), Some(url)) = (trouve, adresse::externe(&url)) {
                 match donnees::avec(|s| s.basculer_favori(&url, &titre)) {
                     Some(true) => statut("Ajouté aux favoris. Ils sont aussi sur le hub."),
@@ -1232,6 +1466,9 @@ fn valider_adresse() {
         ouvrir_espace(Espace::Comptes, Some(&url));
         return rafraichir();
     }
+    if !edge::concerne(&url) {
+        quitter_edge(ETAT.with_borrow(|e| e.actif));
+    }
     vouloir(&url);
     if let Some((vue, _)) = vue_active() {
         if let Some(cadre) = vue.browser().and_then(|n| n.main_frame()) {
@@ -1429,6 +1666,7 @@ pub fn aiguiller(
     nouvel_onglet: bool,
 ) -> bool {
     let affichee = url_affichee(navigateur.as_deref());
+    let id = navigateur.as_ref().map(|n| n.identifier());
     let indice = indice_de(navigateur);
     let (contexte, origine, voulue) = ETAT.with_borrow(|e| match indice {
         Some(i) => {
@@ -1437,6 +1675,15 @@ pub fn aiguiller(
         }
         None => (Contexte::principal(), String::new(), None),
     });
+    // Un onglet tout neuf n'est pas encore dans la liste : `OuvrirEdge` revérifie.
+    if contexte == Contexte::Comptes
+        && !nouvel_onglet
+        && edge::concerne(cible)
+        && let Some(id) = id
+    {
+        post_task(ThreadId::UI, Some(&mut OuvrirEdge::new(id, cible.into())));
+        return true;
+    }
     // Un favori ou une ligne de l'historique est un choix de l'utilisateur, comme une adresse tapée.
     if contexte == Contexte::Comptes && affichee.starts_with("naviguateur://") {
         return false;

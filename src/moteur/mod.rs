@@ -3,6 +3,7 @@
 mod clients;
 mod danger;
 mod donnees;
+mod edge;
 mod fenetre;
 mod filtre;
 mod greffe;
@@ -20,6 +21,7 @@ use cef::*;
 use instance::{Espace, instance};
 use std::path::PathBuf;
 
+const WINDOWS: bool = cfg!(target_os = "windows");
 const SCHEMA: &str = "naviguateur";
 const HUB: &str = "naviguateur://hub/";
 const HUB_EPHEMERE: &str = "naviguateur://ephemere/";

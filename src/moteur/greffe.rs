@@ -214,7 +214,7 @@ wrap_task! {
                             lien.fenetre = Some(*enfant);
                         }
                     });
-                    if let Some((parent, cadre)) = fenetre::place_tor() {
+                    if let Some((parent, cadre)) = fenetre::place_page() {
                         natif::adopter(*enfant, parent, cadre);
                     }
                     fenetre::montrer_tor();
@@ -251,7 +251,7 @@ wrap_task! {
 /// Remet la fenêtre Tor à sa place : celle de la page.
 pub fn placer() {
     let enfant = LIEN.with_borrow(|l| l.as_ref()?.fenetre);
-    if let (Some(enfant), Some((parent, cadre))) = (enfant, fenetre::place_tor()) {
+    if let (Some(enfant), Some((parent, cadre))) = (enfant, fenetre::place_page()) {
         natif::placer(enfant, parent, cadre);
     }
 }
@@ -330,7 +330,7 @@ pub struct Cadre {
 }
 
 #[cfg(target_os = "linux")]
-mod natif {
+pub mod natif {
     use super::Cadre;
     use cef::{ImplWindow, Window};
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -557,11 +557,14 @@ mod natif {
     pub fn clavier(_soi: u64) {}
 
     pub fn activite(_soi: u64, _active: bool) {}
+
+    /// L'instance Tor se montre elle-même, et le moteur d'Edge n'existe que sous Windows.
+    pub fn montrer(_enfant: u64, _oui: bool) {}
 }
 
 #[cfg(target_os = "windows")]
 #[allow(unsafe_code)]
-mod natif {
+pub mod natif {
     use super::Cadre;
     use cef::{ImplWindow, Window};
     use windows_sys::Win32::Foundation::{HWND, POINT};
@@ -631,6 +634,14 @@ mod natif {
         // SAFETY : voir `adopter`.
         unsafe {
             SetForegroundWindow(poignee(soi));
+        }
+    }
+
+    /// Pour le moteur d'Edge, qui ne se montre pas lui-même.
+    pub fn montrer(enfant: u64, oui: bool) {
+        // SAFETY : voir `adopter`. Sans attente, et sans prendre le clavier.
+        unsafe {
+            ShowWindowAsync(poignee(enfant), if oui { SW_SHOWNA } else { SW_HIDE });
         }
     }
 
