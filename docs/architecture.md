@@ -160,7 +160,8 @@ Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mise
 
 - **Fait :** le crate `maj` cherche une version plus récente et la télécharge. Ses essais prouvent qu'il refuse un paquet ou des métadonnées modifiés, une autre clé, une publication périmée et un retour à une ancienne version. Il n'est pas livré et rien ne l'appelle.
 - **Une date limite signée** empêche de cacher une mise à jour en resservant l'ancienne publication. En échange, il faut signer de nouveau avant chaque échéance, même sans nouvelle version.
-- **À faire :** l'installation (remplacer les fichiers alors que le navigateur est ouvert, et revenir en arrière si la nouvelle version ne démarre pas), puis le bouton dans l'interface. Pour publier, l'outil `tuftool` du même projet crée les clés et signe : nous n'écrivons pas cette partie.
+- **Installation :** le nouveau dossier est extrait à côté, puis échangé avec l'ancien par renommage. Si la nouvelle version ne démarre pas, l'ancienne est remise en place. Sous Linux dans `/opt`, le dossier appartient à root : le navigateur ne pourra que signaler la mise à jour.
+- **À faire :** le brancher au démarrage du navigateur, quand aucune autre fenêtre n'est ouverte, retenir une version refusée pour ne pas la réessayer, et l'afficher dans l'interface. Si une nouvelle version a déjà converti la base de données avant d'échouer, l'ancienne devra savoir la lire. Pour publier, l'outil `tuftool` du même projet crée les clés et signe : nous n'écrivons pas cette partie.
 - **Il faut Guillaume pour :** garder la clé de signature hors ligne, et choisir une adresse publique, car le dépôt est privé.
 
 ## Modèle de menace
