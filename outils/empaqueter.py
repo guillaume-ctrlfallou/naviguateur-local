@@ -15,6 +15,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -76,6 +78,14 @@ def nom_sur(nom, cible):
 
 def ouvrir_url(url):
     requete = urllib.request.Request(url, headers={"User-Agent": "empaqueter"})
+    for attente in (5, 20, 60):
+        try:
+            return urllib.request.urlopen(requete, timeout=60)
+        except urllib.error.HTTPError as erreur:
+            # Serveur saturé : ce n'est pas un refus.
+            if erreur.code < 500:
+                raise
+            time.sleep(attente)
     return urllib.request.urlopen(requete, timeout=60)
 
 
