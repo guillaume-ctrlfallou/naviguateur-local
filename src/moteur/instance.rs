@@ -1,8 +1,9 @@
 //! Les deux instances du navigateur, Comptes et Tor : qui est ce processus, comment ouvrir une
 //! adresse dans l'autre, et le service Tor que lance l'instance Tor.
 
-use super::fenetre;
+use super::{fenetre, greffe};
 use crate::adresse;
+use crate::profils;
 use cef::*;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -34,6 +35,12 @@ pub struct Instance {
     pub racine: PathBuf,
     /// Port local du proxy Tor, 0 dans l'instance Comptes.
     pub port_tor: u16,
+    /// Instance Tor affichée dans la fenêtre de l'instance Comptes qui l'a lancée.
+    pub greffe: bool,
+    /// Nom du profil, `None` pour le principal.
+    pub profil: Option<String>,
+    /// Gardé ouvert : signale aux autres profils que celui-ci sert.
+    _verrou: std::fs::File,
 }
 
 static INSTANCE: OnceLock<Instance> = OnceLock::new();
@@ -52,8 +59,11 @@ pub fn fixer(racine: PathBuf) -> std::io::Result<()> {
     };
     let _ = INSTANCE.set(Instance {
         espace,
+        profil: profils::nom(&racine),
+        _verrou: profils::occuper(&racine)?,
         racine,
         port_tor,
+        greffe: tor && std::env::args().any(|a| a == greffe::ARGUMENT),
     });
     Ok(())
 }
@@ -98,27 +108,42 @@ pub fn adresse_demandee() -> Option<String> {
         .find_map(|a| adresse::externe(&a))
 }
 
-/// Ouvre l'autre espace. Si sa fenêtre existe déjà, CEF lui transmet l'adresse : rien d'autre ne
-/// passe d'un espace à l'autre, ni cookie, ni page d'origine.
+/// Relance ce programme dans un espace, avec l'adresse à y ouvrir.
+pub fn commande(espace: Espace, racine: &Path, url: Option<&str>) -> std::io::Result<Command> {
+    let mut donnees = std::ffi::OsString::from("--donnees=");
+    donnees.push(racine);
+    let mut commande = Command::new(std::env::current_exe()?);
+    commande.arg(espace.argument()).arg(donnees);
+    match url {
+        Some(url) => commande.env(VARIABLE_ADRESSE, url),
+        None => commande.env_remove(VARIABLE_ADRESSE),
+    };
+    Ok(commande)
+}
+
+/// Ouvre un onglet dans l'autre espace. Rien d'autre que l'adresse ne passe d'un espace à l'autre,
+/// ni cookie, ni page d'origine.
 pub fn ouvrir_espace(espace: Espace, url: Option<&str>) {
-    let lancement = std::env::current_exe().and_then(|exe| {
-        let mut donnees = std::ffi::OsString::from("--donnees=");
-        donnees.push(&instance().racine);
-        let mut commande = Command::new(exe);
-        commande.arg(espace.argument()).arg(donnees);
-        match url {
-            Some(url) => commande.env(VARIABLE_ADRESSE, url),
-            None => commande.env_remove(VARIABLE_ADRESSE),
-        };
-        commande.stdin(Stdio::null()).spawn()
-    });
-    match lancement {
-        // Attendre l'enfant évite un processus zombie sous Linux.
-        Ok(mut enfant) => {
-            std::thread::spawn(move || enfant.wait());
-        }
-        Err(erreur) => fenetre::statut(&format!("Impossible d'ouvrir l'autre fenêtre : {erreur}")),
+    if instance().greffe {
+        return greffe::dire(greffe::Nouvelle::Comptes(url.map(String::from)));
     }
+    if espace == Espace::Tor && greffe::possible() {
+        return greffe::ouvrir_tor(url.map(String::from));
+    }
+    // Sans fenêtre commune : si l'autre est déjà ouverte, CEF lui transmet l'adresse.
+    if let Err(erreur) = lancer(espace, &instance().racine, url) {
+        fenetre::statut(&format!("Impossible d'ouvrir l'autre fenêtre : {erreur}"));
+    }
+}
+
+/// `racine` : dossier de données du profil à ouvrir.
+pub fn lancer(espace: Espace, racine: &Path, url: Option<&str>) -> std::io::Result<()> {
+    let mut enfant = commande(espace, racine, url)?
+        .stdin(Stdio::null())
+        .spawn()?;
+    // Attendre l'enfant évite un processus zombie sous Linux.
+    std::thread::spawn(move || enfant.wait());
+    Ok(())
 }
 
 /// Ce que dit le service Tor, montré à côté de la barre d'adresse.

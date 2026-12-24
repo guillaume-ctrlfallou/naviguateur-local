@@ -4,7 +4,7 @@ Navigateur de bureau local, gratuit et open source, pour Windows et Linux. L'app
 
 L'idée : naviguer par Tor par défaut, et ouvrir en connexion directe les services où l'on est connecté (Google, YouTube, Gmail). Les deux espaces ne partagent ni cookies ni stockage.
 
-**État : proto 2 en cours d'essai.** Il s'ouvre sur la fenêtre Comptes, en connexion directe. Le bouton « Fenêtre Tor » ouvre l'autre espace. À ne pas utiliser comme navigateur principal, ni quand votre sécurité dépend de l'anonymat : pour cela, utilisez Tor Browser.
+**État : proto 2 en cours d'essai.** Il s'ouvre sur un onglet Comptes, en connexion directe. Le bouton « + Tor » ouvre un onglet Tor, en vert, dans la même fenêtre. À ne pas utiliser comme navigateur principal, ni quand votre sécurité dépend de l'anonymat : pour cela, utilisez Tor Browser.
 
 ## Essayer
 
@@ -41,5 +41,9 @@ Sous Tor, un lien vers un service Google demande où s'ouvrir. Le bouton « Lien
 | [Architecture](docs/architecture.md) | Espaces, processus, modules, contraintes vérifiées, décisions ouvertes |
 | [Cahier des charges](docs/cahier_des_charges_navigateur.md) | Vision produit d'origine |
 | [CLAUDE.md](CLAUDE.md) | Règles de travail pour les agents |
+
+## Licence
+
+[GPL version 3 ou ultérieure](LICENSE). Chacun peut utiliser, modifier et redistribuer ce navigateur ; une version modifiée et distribuée doit rester libre, avec son code. Chromium, CEF, les bibliothèques et les listes de blocage gardent leurs propres licences.
 
 « Routé par Tor » ne veut pas dire anonyme : ce navigateur masque l'adresse IP, sans offrir les protections de Tor Browser contre l'empreinte numérique.

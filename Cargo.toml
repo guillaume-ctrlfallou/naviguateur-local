@@ -1,6 +1,6 @@
 [workspace]
 # Sans `-p`, cargo ne construit que le navigateur, donc sans compiler Arti.
-members = ["mcp", "tor"]
+members = ["maj", "mcp", "tor"]
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -10,6 +10,7 @@ name = "naviguateur"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.97"
+license = "GPL-3.0-or-later"
 publish = false
 default-run = "naviguateur"
 
@@ -29,6 +30,13 @@ cef = { version = "=156.7.0", default-features = false, features = ["sandbox"] }
 url = "2"
 # SQLite compilé avec l'application. Même version que celle d'Arti : le dépôt ne peut en lier qu'une.
 rusqlite = { version = "=0.42.0", default-features = false, features = ["bundled"] }
+
+# Placer la fenêtre de l'instance Tor dans la fenêtre principale : voir src/moteur/greffe.rs.
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.14", default-features = false, features = ["xkb"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]
 strip = true

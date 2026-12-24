@@ -1,10 +1,14 @@
 //! Seul point de contact avec CEF.
 
 mod clients;
+mod danger;
 mod donnees;
 mod fenetre;
 mod filtre;
+mod greffe;
 mod instance;
+#[cfg(any(target_os = "windows", feature = "essais"))]
+mod passkey;
 mod permissions;
 mod telechargements;
 mod veille;
@@ -79,7 +83,7 @@ pub fn lancer(main_args: &MainArgs, sandbox_info: *mut u8) -> i32 {
         return 1;
     }
     if let Err(erreur) = instance::fixer(racine) {
-        eprintln!("Aucun port local libre pour Tor : {erreur}");
+        eprintln!("Démarrage impossible (dossier de données ou port local) : {erreur}");
         return 1;
     }
     let tor = instance().espace == Espace::Tor;
@@ -120,6 +124,7 @@ pub fn lancer(main_args: &MainArgs, sandbox_info: *mut u8) -> i32 {
         return get_exit_code();
     }
     run_message_loop();
+    danger::arreter();
     shutdown();
     // Historique propre à Chromium. Le nôtre fait foi, et « Effacer » ne toucherait pas celui-ci,
     // où les téléchargements s'écrivent malgré le réglage. Un arrêt brutal le laisse jusqu'au
@@ -214,6 +219,10 @@ wrap_app! {
                 toutes = format!("{FONCTIONS_COUPEES_TOR},{toutes}");
             }
             ligne.append_switch_with_value(Some(&nom), Some(&toutes.trim_end_matches(',').into()));
+            // Sous Wayland, la fenêtre commune passe par XWayland : voir greffe.rs.
+            if cfg!(target_os = "linux") && greffe::possible() {
+                ligne.append_switch_with_value(Some(&"ozone-platform".into()), Some(&"x11".into()));
+            }
             #[cfg(feature = "essais")]
             if let Ok(journal) = std::env::var("NAVIGUATEUR_ESSAI_JOURNAL") {
                 ligne.append_switch_with_value(
@@ -243,6 +252,11 @@ wrap_app! {
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
             Some(ProcessusPrincipal::new())
         }
+
+        #[cfg(any(target_os = "windows", feature = "essais"))]
+        fn render_process_handler(&self) -> Option<RenderProcessHandler> {
+            Some(passkey::ProcessusPages::new())
+        }
     }
 }
 
@@ -252,11 +266,15 @@ wrap_browser_process_handler! {
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
             let erreur = donnees::ouvrir();
+            danger::programmer();
             fenetre::ouvrir(instance::adresse_demandee());
             if let Some(erreur) = erreur {
                 fenetre::statut(&format!("Historique et favoris indisponibles : {erreur}"));
             }
             if instance().espace == Espace::Tor {
+                if instance().greffe {
+                    greffe::ecouter();
+                }
                 return instance::lancer_tor();
             }
             #[cfg(feature = "essais")]

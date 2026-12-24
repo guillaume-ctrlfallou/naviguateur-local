@@ -13,7 +13,7 @@ Synthèse du plan technique du 24 décembre 2026. Les protos 1 et 2 sont codés 
 - Le hub est la page de nouvel onglet. « Connecter Google » y ouvre la vraie page de Google dans l'espace Comptes. Le navigateur garde la session, jamais le mot de passe.
 - Tor et le direct tournent dans deux instances séparées du moteur, avec des dossiers de données distincts.
 - L'interface affiche « Routé par Tor », pas « anonyme ».
-- Chaque instance a sa fenêtre : « Comptes » (avec ses onglets éphémères) et « Tor ». Jusqu'à la V1, le navigateur s'ouvre sur Comptes, et une adresse tapée reste dans l'espace de sa fenêtre, sauf un service Google tapé sous Tor.
+- Une seule fenêtre réunit les onglets Comptes, éphémères et Tor (voir « Une fenêtre, deux moteurs »). Jusqu'à la V1, le navigateur s'ouvre sur Comptes, et une adresse tapée reste dans l'espace de son onglet, sauf un service Google tapé sous Tor.
 
 ## Passer de Tor à Comptes
 
@@ -29,7 +29,7 @@ La décision se prend avant l'envoi de la moindre requête.
 | « Se connecter avec Google » sur un autre site | Le site entier est rouvert dans Comptes, après accord |
 | Recherche Google | Reste sous Tor et sans compte |
 
-La règle est dans `src/bascule.rs`, sans dépendance au moteur. L'adresse passe d'une instance à l'autre en relançant le programme avec l'autre espace : CEF la transmet à la fenêtre déjà ouverte. Rien d'autre ne passe, et l'adresse s'ouvre comme un lien venu d'un autre site, donc sans les cookies `SameSite=Strict`.
+La règle est dans `src/bascule.rs`, sans dépendance au moteur. L'adresse passe d'une instance à l'autre par le canal décrit ci-dessous. Aucun cookie ni page d'origine ne passe, et l'adresse s'ouvre comme un lien venu d'un autre site, donc sans les cookies `SameSite=Strict`.
 
 - **Services pris sous Tor :** YouTube et les sous-domaines Google à compte (Gmail, Drive, Docs, Agenda, etc.). La recherche Google n'en fait pas partie.
 - **Rebond :** un service qui redirige aussitôt vers un site quelconque l'ouvre sous Tor, jamais en direct.
@@ -51,6 +51,16 @@ La règle est dans `src/bascule.rs`, sans dépendance au moteur. L'adresse passe
 | Passerelle MCP (V3) | Traduit MCP en actions autorisées | Cookies, coffre, protocole de débogage |
 
 Le service Tor est un enfant de l'instance Tor : il dit son état sur sa sortie standard et s'arrête quand son entrée se ferme, donc aussi si le navigateur plante. La passerelle MCP, et plus tard le coffre, communiquent par canal local (named pipe sous Windows, socket Unix sous Linux), avec messages typés, vérification de l'appelant et taille limitée.
+
+## Une fenêtre, deux moteurs
+
+L'instance Comptes tient la fenêtre et la barre d'onglets. Elle lance l'instance Tor au premier onglet Tor, et affiche sa fenêtre, sans bordure, sous la barre d'onglets commune (`src/moteur/greffe.rs`).
+
+- **Rien ne change pour le réseau :** ce sont toujours deux processus, deux dossiers et deux réseaux. Réunir les deux dans un seul moteur, avec un proxy par contexte, a été écarté : le DNS et le trafic de fond de Chromium sont communs à tout le processus, donc une erreur suffirait à les faire sortir en direct.
+- **Canal :** l'entrée et la sortie standard de l'instance Tor, sans port ouvert. Y passent des ordres d'affichage, les titres des onglets Tor et les adresses à ouvrir de l'autre côté, vérifiées à l'arrivée. Les titres restent en mémoire. L'instance Tor s'arrête quand son entrée se ferme.
+- **Windows :** la fenêtre Tor est posée sur la fenêtre commune, qui la possède. En faire une fenêtre enfant a été essayé : la barre d'adresse et le menu n'y répondaient plus aux clics.
+- **Linux :** la fenêtre Tor devient une fenêtre enfant X11. Le clavier passe par un relais, car le gestionnaire de fenêtres le redonne à la fenêtre commune à chaque clic, ce qui refermait les menus de la page Tor. Essayé avec Mutter (X11 et Wayland), KWin, Xfwm, Metacity et Openbox.
+- **Wayland :** il ne permet pas d'afficher la fenêtre d'un autre processus. Le navigateur passe donc par XWayland, présent par défaut sur GNOME et KDE. Contrepartie : le système n'isole pas les frappes entre les applications X11, comme sous X11. Sans XWayland, Tor s'ouvre dans sa propre fenêtre.
 
 ## Modules
 
@@ -74,9 +84,10 @@ Le service Tor est un enfant de l'instance Tor : il dit son état sur sa sortie 
 | Bindings | [cef-rs](https://github.com/tauri-apps/cef-rs), version figée | Utilisé au proto 1 |
 | Interface | Fenêtre CEF Views, style Alloy, commandes natives. Le hub, les favoris, l'historique, les téléchargements et les réglages sont des pages locales sans script | Utilisé au proto 1 |
 | Stockage | SQLite via rusqlite, pour l'espace Comptes seul | Utilisé en V1. Sa version suit celle d'Arti : les deux lient la même bibliothèque SQLite |
-| Blocage | [adblock-rust](https://github.com/brave/adblock-rust) (MPL-2.0), listes EasyList et EasyPrivacy épinglées dans `listes.json` | Utilisé au proto 2, licence des listes à confirmer avant de distribuer |
+| Blocage | [adblock-rust](https://github.com/brave/adblock-rust) (MPL-2.0), listes EasyList et EasyPrivacy épinglées dans `listes.json` | Utilisé. Listes [au choix en GPL 3 ou CC BY-SA 3.0](https://easylist.to/pages/licence.html), donc livrables avec attribution |
 | Client Tor | [Arti](https://arti.torproject.org/FAQs) dans un programme à part, `tor/` | Utilisé au proto 2 |
-| Mises à jour | Métadonnées signées de type TUF | À concevoir |
+| Mises à jour | [tough](https://github.com/awslabs/tough) 0.24, client TUF (MIT ou Apache-2.0) | Vérification écrite et testée (`maj/`), pas encore branchée |
+| Licence du projet | GPL 3 ou ultérieure : les versions modifiées et distribuées restent libres, et elle va avec les licences de nos bibliothèques (MIT, Apache-2.0, BSD, MPL-2.0) | Proposée, modifiable par Guillaume tant que le dépôt est privé |
 | Dépendances | cargo-deny, cargo-audit | Dès le premier code |
 | Coffre | Format KeePass (KDBX 4) plutôt que maison | À étudier en V3 |
 | IA | [SDK MCP officiel en Rust](https://github.com/modelcontextprotocol/rust-sdk) (`rmcp`), transport stdio, dans `mcp/` | Passerelle écrite, pas encore branchée au navigateur |
@@ -95,7 +106,10 @@ Le service Tor est un enfant de l'instance Tor : il dit son état sur sa sortie 
 **Google**
 - Google a annoncé [bloquer la connexion dans les applications CEF](https://developers.googleblog.com/en/guidance-to-developers-affected-by-our-effort-to-block-less-secure-browsers-and-applications/) à partir de 2021. La situation actuelle pour CEF est **non confirmée**.
 - Avec un autre moteur basé sur Chromium, un développeur rapporte que [l'identité réelle passe et que l'imitation de Chrome est refusée](https://github.com/MasonKimball05/Eclipse/issues/69), avec un blocage ensuite à la passkey.
-- Essai de Guillaume sous Windows 11 : la connexion Google passe avec le mot de passe et survit au redémarrage. Avec une passkey, elle échoue. Cause probable, lue dans le code et pas encore reproduite : Chromium [n'affiche pas sa fenêtre de passkey](https://github.com/chromium/chromium/blob/main/chrome/browser/ui/views/webauthn/authenticator_request_dialog_view_controller_views.cc) (choix du téléphone, code QR) quand la page n'a pas de gestionnaire de boîtes de dialogue, ce qui serait le cas de nos onglets de style Alloy. Les passkeys enregistrées dans Windows Hello seul n'en ont pas besoin et pourraient marcher.
+- Essais de Guillaume sous Windows 11 : la connexion Google passe avec le mot de passe et survit au redémarrage. Elle passe aussi avec la passkey de son téléphone (QR code). Avec Windows Hello et le code PIN, la passkey proposée sous le champ d'adresse échoue, et Google ne la propose plus une fois l'adresse tapée. Le moteur n'est pas en cause en général : dans nos onglets, créer puis utiliser une passkey marche avec un authentificateur simulé, et la fenêtre de Windows s'ouvre sur Windows Server 2025, où Chromium [passe la main à Windows](https://github.com/chromium/chromium/blob/main/device/fido/win/authenticator.cc).
+  - Cause très probable : avec cette passkey, Google demande une clé dérivée (extension PRF). Sur certains PC, [Windows Hello accepte alors le PIN puis échoue](https://issues.chromium.org/issues/572750567) (0x8009000B, vu aussi dans Chrome), et la même passkey marche sans l'extension. Sous Windows, `src/moteur/passkey.rs` retire donc l'extension des passkeys suggérées, et d'elles seules. **Pas encore confirmé** sur le PC de Guillaume. À retirer quand Windows sera corrigé.
+  - Piste écartée : [Electron](https://github.com/electron/electron/pull/56372) ouvre la fenêtre de Windows dès le chargement de la page. CEF non : mesuré sur Windows Server 2025, sans passkey enregistrée, la demande reste en attente comme dans Chrome.
+  - Lire la raison exacte : `chrome://device-log` ne s'ouvre pas depuis notre barre d'adresse. Le journal de Windows `Microsoft-Windows-WebAuthN/Operational` la donne, essais passés compris.
 - Safe Browsing est [réservé à un usage non commercial](https://developers.google.com/safe-browsing/reference/Appropriate.Usage), sauf accord.
 
 **Tor**
@@ -107,7 +121,7 @@ Le service Tor est un enfant de l'instance Tor : il dit son état sur sa sortie 
 
 - Avec un proxy SOCKS5, Chromium envoie même les adresses IP sous forme de noms. Le service Tor doit donc reconnaître et refuser `127.0.0.1` ou `10.0.0.1` écrits en texte.
 - Le contexte global de CEF écrit sur le disque même sans dossier de cache : l'espace Tor utilise un contexte à part, gardé en mémoire.
-- Un seul circuit logique pour toute la fenêtre Tor : deux sites visités ensemble peuvent sortir par le même relais. Les séparer demande un port par onglet, à étudier avant la V1.
+- Un seul circuit logique pour tous les onglets Tor : deux sites visités ensemble peuvent sortir par le même relais. Les séparer demande un port par onglet, à étudier avant la V1.
 
 **Blocage**
 - CEF ne montre pas les WebSockets au filtre (mesuré sur la 156) : un traqueur qui n'utilise que cette voie n'est pas bloqué. Sous Tor, elles restent dans le proxy.
@@ -162,6 +176,7 @@ Relevées sous Linux avec le journal réseau du moteur, profil neuf, au repos su
 | `clients2.google.com/time` (heure), `www.google.com/async/folae` (IA) | Coupées |
 | Préchargement des pages et résolutions DNS anticipées | Coupés |
 | `sb-ssl.google.com` : Safe Browsing, à chaque téléchargement | Coupée : sans clé Google il ne protège pas, mais il enverrait l'adresse et l'empreinte du fichier |
+| `raw.githubusercontent.com` : liste des sites dangereux, au plus toutes les 12 h, sans cookie | Ajoutée : GitHub voit l'adresse IP et l'heure, jamais les sites visités. La fenêtre Tor ne la demande pas |
 | Icône de chaque site visité | Gardée : demandée au site lui-même, dans le contexte de l'onglet |
 
 Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mises à jour de composants (`update.googleapis.com`, `redirector.gvt1.com`) y sont demandées à travers Tor.
@@ -170,10 +185,24 @@ Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mise
 
 - **Pages internes :** `naviguateur://favoris/`, `historique/`, `telechargements/` et `reglages/` sont rendues en Rust, sans script. Les actions sont des formulaires. Un site ne peut ni les lire, ni les afficher chez lui, ni leur envoyer un formulaire : chacun porte un jeton secret, car une redirection 307 passe la barrière de Chromium (essai de bout en bout). Les onglets éphémères et la fenêtre Tor n'y ont pas accès.
 - **Ce qui est écrit :** la base n'est ouverte que par la fenêtre Comptes. Un onglet éphémère n'y laisse rien. L'historique propre à Chromium est coupé, et son fichier est supprimé à l'arrêt. « Effacer l'historique » ne touche ni les cookies ni le cache.
+- **Profils :** un profil est un dossier de données entier (`profils/1`, etc.), avec ses propres fenêtres Comptes et Tor, donc un navigateur séparé. Aucun code de séparation n'est à maintenir, au prix de la mémoire d'une instance de plus par profil ouvert. Un verrou dans le dossier dit que le profil est ouvert : il ne peut alors pas être effacé. Un profil ne protège pas d'une autre personne qui utilise la même session de l'ordinateur.
+- **Réglages par service :** YouTube et les autres services Google peuvent avoir chacun leur choix (demander, Comptes, Tor). Sinon, ils suivent le réglage général. « Toujours » ne vaut que pour le service du lien.
+- **Sites dangereux :** avant chaque navigation, le nom du site est cherché dans une liste publique gardée sur le PC. S'il y figure, un avertissement remplace la page et rien n'est envoyé au site. « Ouvrir quand même » vaut jusqu'à la fermeture du navigateur, et porte un jeton secret pour qu'un site ne puisse pas s'en servir. La liste est [Threat Intelligence Feeds de HaGeZi](https://github.com/hagezi/dns-blocklists) (GPL-3.0, 871 159 noms, refaite trois fois par jour), téléchargée par le navigateur et non livrée avec lui.
+  - **Limite mesurée** le 24 décembre 2026 sur les 262 sites du flux public d'OpenPhish, qui n'est pas dans ses sources : 73 reconnus (28 %), contre 4 pour Phishing.Database. Un seul jour, un seul flux : c'est un ordre de grandeur. La protection aide, elle ne garantit rien.
+  - **Non couvert :** les cadres intégrés dans une page, les adresses IP, une page piégée hébergée sur un service honnête, et la fenêtre Tor tant que la fenêtre Comptes n'a jamais été ouverte. La liste n'est pas signée : quelqu'un qui contrôlerait sa source pourrait bloquer ou débloquer des sites, rien de plus.
+  - **Écarté :** Safe Browsing de Google, plus complet sans doute, mais qui demande une clé et envoie des empreintes partielles à Google.
 - **Permissions :** la seule source de vérité est le réglage par site de Chromium. Sont demandés : caméra, micro, notifications, lecture du presse-papiers, téléchargements multiples et pop-ups. Une réponse se change dans le menu du site, à gauche de l'adresse. Sous Tor, tout est refusé sauf les pop-ups. Une caméra ou un micro accordés à un cadre intégré ne valent que pour cette fois.
 - **Refusés sans demander :** la position (Chromium la demande à Google, qui refuse sans clé, et lui enverrait les réseaux Wi-Fi proches) et le partage d'écran (pas encore d'écran pour choisir la fenêtre).
 - **Veille des onglets :** après 30 minutes par défaut, la page est détruite et l'onglet reste. Au retour, elle se recharge dans le même contexte. Le style Alloy n'offre pas la mise en veille de Chrome, qui garde l'état : le défilement, « Suivant » et le `sessionStorage` sont perdus. Restent éveillés : l'onglet affiché, ceux qui jouent un média, utilisent la caméra ou le micro, contiennent une saisie ou un téléchargement, préviennent avant leur fermeture (`beforeunload`), et ceux reliés à une pop-up.
 - **Téléchargements :** l'emplacement est toujours demandé. Un téléchargement s'arrête quand son onglet se ferme, donc cette fermeture se confirme en fermant deux fois.
+
+## Mises à jour signées
+
+- **Fait :** le crate `maj` cherche une version plus récente et la télécharge. Ses essais prouvent qu'il refuse un paquet ou des métadonnées modifiés, une autre clé, une publication périmée et un retour à une ancienne version. Il n'est pas livré et rien ne l'appelle.
+- **Une date limite signée** empêche de cacher une mise à jour en resservant l'ancienne publication. En échange, il faut signer de nouveau avant chaque échéance, même sans nouvelle version.
+- **Installation :** le nouveau dossier est extrait à côté, puis échangé avec l'ancien par renommage. Si la nouvelle version ne démarre pas, l'ancienne est remise en place. Sous Linux dans `/opt`, le dossier appartient à root : le navigateur ne pourra que signaler la mise à jour.
+- **À faire :** le brancher au démarrage du navigateur, quand aucune autre fenêtre n'est ouverte, retenir une version refusée pour ne pas la réessayer, et l'afficher dans l'interface. Si une nouvelle version a déjà converti la base de données avant d'échouer, l'ancienne devra savoir la lire. Pour publier, l'outil `tuftool` du même projet crée les clés et signe : nous n'écrivons pas cette partie.
+- **Il faut Guillaume pour :** garder la clé de signature hors ligne, et choisir une adresse publique, car le dépôt est privé.
 
 ## Modèle de menace
 
@@ -199,9 +228,10 @@ Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mise
 | Tor par défaut au démarrage | V1, si l'essai de fuite reste bon |
 | WebSockets des traqueurs, séparation des circuits par site | Avant la V1 |
 | Moteur de recherche par défaut (DuckDuckGo proposé) | Avant la V1 |
-| Passkeys, sans doute par une fenêtre de connexion à part, de style Chrome | Avant la V1 |
+| Passkey Google avec Windows Hello : essayer le contournement sur le PC d'essai, sinon lire le journal WebAuthN de Windows | Avant la V1 |
 | Protection contre l'hameçonnage et les fichiers malveillants (Safe Browsing est coupé) | Avant la V1 |
-| Licence open source du projet | Avant de rendre le dépôt public |
+| Adresse publique des mises à jour et garde de la clé de signature | Avant la première version publiée |
+| Joindre au paquet les licences des bibliothèques Rust (celles de Chromium y sont déjà) | Avant toute distribution |
 | Obligations européennes (CRA), à faire confirmer par un juriste | Avant toute distribution |
 | Réseau des onglets de l'assistant : direct sans compte (proposé), ou Tor | Au branchement de la passerelle |
 | Format du coffre | V3 |

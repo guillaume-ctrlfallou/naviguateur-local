@@ -250,8 +250,29 @@ if (mode === "temoin") {
     const arrivee = await tor.page("http://localhost:8000/sortie");
     assert.equal(await arrivee.evaluer("document.cookie + document.referrer"), "");
     assert.match(await page.evaluer("location.pathname"), /pose/);
+
+    // Une seule fenêtre : le retour vers un service s'ouvre dans l'instance Comptes déjà là.
+    regler(donnees, "bascule=compte\nautorise=127.0.0.1\n");
+    await arrivee.envoyer("Page.navigate", { url: "http://localhost:8000/pose" });
+    await cliquer(await tor.page("http://localhost:8000/pose"));
+    await jusqua("YouTube dans Comptes", async () =>
+      (await comptes.pages()).some((c) => c.url.startsWith("https://www.youtube.com/watch?v=1")),
+    );
+    assert(!p.demandes.some((d) => d.includes("youtube.com")), "YouTube n'a jamais été demandé à Tor");
+
+    // Fermer le dernier onglet Tor laisse les autres, puis « + Tor » relance une instance neuve.
     for (const cible of await tor.pages()) await fetch(`http://127.0.0.1:${portTor}/json/close/${cible.id}`);
-    await comptes.quitter();
+    const arrete = () => tor.pages().then(() => false, () => true);
+    await jusqua("arrêt de l'instance Tor", arrete);
+    // Une page en arrière-plan ne dessine plus : on ferme YouTube pour revenir au service.
+    const youtube = (await comptes.pages()).find((c) => c.url.includes("youtube.com"));
+    await fetch(`http://127.0.0.1:${comptes.port}/json/close/${youtube.id}`);
+    await cliquer(page);
+    await tor.page("http://localhost:8000/sortie");
+
+    // Tuer la fenêtre commune ne laisse pas d'instance Tor derrière elle.
+    comptes.processus.kill("SIGKILL");
+    await jusqua("fin de l'instance Tor orpheline", arrete);
   });
 }
 
