@@ -4,35 +4,39 @@
 //! alors aucune origine fiable. Chaque formulaire porte donc un jeton qu'un site ne peut pas lire.
 
 use std::fmt::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use url::Url;
 use url::form_urlencoded::{Serializer, parse};
 
 use crate::adresse::{self, nettoyer};
+use crate::bascule::SERVICES;
+use crate::profils;
 use crate::reglages::{self, Bascule};
 use crate::stockage::{Etat, Stockage};
 
 pub enum Reponse {
     Page(String),
     Redirection(String),
+    /// Ouvrir le profil de ce dossier, puis revenir à la page des profils.
+    Profil(PathBuf),
 }
 
-const PAGES: [(&str, &str); 4] = [
+const PAGES: [(&str, &str); 5] = [
     ("favoris", "Favoris"),
     ("historique", "Historique"),
     ("telechargements", "Téléchargements"),
+    ("profils", "Profils"),
     ("reglages", "Réglages"),
 ];
 const PAR_PAGE: usize = 100;
-const BASCULES: [(&str, &str, Bascule); 3] = [
-    ("demander", "Demander à chaque fois", Bascule::Demander),
+const BASCULES: [(Bascule, &str); 3] = [
+    (Bascule::Demander, "Demander à chaque fois"),
     (
-        "compte",
-        "Ouvrir dans Comptes sans demander. Le site d'où vient le lien peut vous reconnaître grâce à une adresse fabriquée pour vous.",
         Bascule::Compte,
+        "Ouvrir dans Comptes sans demander. Le site d'où vient le lien peut vous reconnaître grâce à une adresse fabriquée pour vous.",
     ),
-    ("tor", "Rester sous Tor, sans votre compte", Bascule::Tor),
+    (Bascule::Tor, "Rester sous Tor, sans votre compte"),
 ];
 
 const STYLE: &str = "
@@ -47,12 +51,13 @@ ul.liste > li { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: st
 ul.liste div { flex: 1 1 16rem; min-width: 0; }
 small { display: block; opacity: .8; }
 form { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
-input, button { font: inherit; color: inherit; padding: .35rem .7rem; border: 1px solid color-mix(in srgb, currentColor 55%, transparent); border-radius: .5rem; background: transparent; }
+input, button, select { font: inherit; color: inherit; padding: .35rem .7rem; border: 1px solid color-mix(in srgb, currentColor 55%, transparent); border-radius: .5rem; background: transparent; }
 button, summary { cursor: pointer; }
 input[type=search], input[type=text] { flex: 1 1 12rem; min-width: 0; }
 input[type=radio] { margin: 0; }
 details, form[role=search] { margin: .5rem 0; }
 details form { margin-top: .5rem; }
+legend { font-weight: 600; }
 fieldset { flex-basis: 100%; border: 0; padding: 0; margin: 0 0 1rem; display: grid; gap: .5rem; }
 :focus-visible { outline: 3px solid Highlight; outline-offset: 2px; }
 .cache { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -84,6 +89,11 @@ pub fn repondre(
         if !parse(corps).any(|p| p.0 == "jeton" && p.1 == stockage.jeton()) {
             return Ok(None);
         }
+        if page == "profils"
+            && let Some(dossier) = agir_profils(racine, corps)
+        {
+            return Ok(Some(Reponse::Profil(dossier)));
+        }
         let efface = agir(stockage, racine, page, corps)?;
         let mut suite = Serializer::new(String::new());
         if !recherche.is_empty() {
@@ -103,6 +113,7 @@ pub fn repondre(
         "favoris" => favoris(stockage)?,
         "historique" => historique(stockage, &recherche, avant)?,
         "telechargements" => telechargements(stockage)?,
+        "profils" => page_profils(racine),
         _ => page_reglages(racine),
     };
     // Le texte venu des sites est échappé : seuls nos formulaires correspondent.
@@ -142,6 +153,30 @@ pub fn repondre(
     ))))
 }
 
+/// Avertissement montré à la place d'un site dangereux, dans tous les espaces.
+pub fn danger(hote: &str, continuer: &str, accueil: &str) -> String {
+    let (hote, continuer) = (echapper(hote), echapper(continuer));
+    format!(
+        r#"<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Site dangereux</title>
+<style>{STYLE}</style>
+<main>
+<h1>Ce site est signalé comme dangereux</h1>
+<p><strong>{hote}</strong> figure dans une liste publique de sites qui volent des mots de passe ou installent des logiciels malveillants. La page n'a pas été ouverte.</p>
+<p><a href="{accueil}">Revenir à l'accueil</a></p>
+<details><summary>Je pense que c'est une erreur</summary>
+<p>La liste peut se tromper. N'entrez aucun mot de passe ni numéro de carte si vous avez un doute.</p>
+<p><a href="{continuer}">Ouvrir quand même {hote}</a></p></details>
+</main>
+</html>
+"#
+    )
+}
+
 /// Applique un formulaire, ignoré s'il est invalide. Vrai si des visites ont été effacées.
 fn agir(stockage: &Stockage, racine: &Path, page: &str, corps: &[u8]) -> rusqlite::Result<bool> {
     let champ = |nom: &str| parse(corps).find(|p| p.0 == nom).map(|p| p.1);
@@ -179,9 +214,17 @@ fn agir(stockage: &Stockage, racine: &Path, page: &str, corps: &[u8]) -> rusqlit
                 if let Some(minutes) = champ("veille").and_then(|v| reglages::veille_valide(&v)) {
                     voulus.veille = minutes;
                 }
-                let choix = champ("bascule");
-                if let Some(b) = BASCULES.iter().find(|b| choix.as_deref() == Some(b.0)) {
-                    voulus.bascule = b.2;
+                if let Some(b) = champ("bascule").and_then(|v| Bascule::lire(&v)) {
+                    voulus.bascule = b;
+                }
+                for (service, _) in SERVICES {
+                    match champ(service).as_deref() {
+                        Some("general") => voulus.regler(service, None),
+                        Some(choix) if Bascule::lire(choix).is_some() => {
+                            voulus.regler(service, Bascule::lire(choix));
+                        }
+                        _ => {}
+                    }
                 }
             }
             // La page réaffichée montre ce qui est vraiment enregistré.
@@ -192,6 +235,28 @@ fn agir(stockage: &Stockage, racine: &Path, page: &str, corps: &[u8]) -> rusqlit
         _ => {}
     }
     Ok(false)
+}
+
+/// Rend le dossier du profil à ouvrir, s'il y en a un.
+fn agir_profils(racine: &Path, corps: &[u8]) -> Option<PathBuf> {
+    let champ = |nom: &str| parse(corps).find(|p| p.0 == nom).map(|p| p.1);
+    let numero = champ("id").and_then(|v| v.parse().ok());
+    let resultat = match (&*champ("action")?, numero) {
+        ("creer", _) => profils::creer(racine, &champ("nom")?),
+        ("supprimer", Some(numero)) => profils::supprimer(racine, numero),
+        ("ouvrir", Some(numero)) => {
+            return profils::lister(racine)
+                .into_iter()
+                .find(|p| p.numero == numero)
+                .map(|p| p.dossier);
+        }
+        _ => Ok(()),
+    };
+    // La page réaffichée montre ce qui existe vraiment.
+    if let Err(erreur) = resultat {
+        eprintln!("Profil inchangé : {erreur}");
+    }
+    None
 }
 
 fn echapper(texte: &str) -> String {
@@ -342,10 +407,59 @@ fn telechargements(stockage: &Stockage) -> rusqlite::Result<String> {
     Ok(html + "</ul>\n")
 }
 
+fn page_profils(racine: &Path) -> String {
+    let mut html = String::from(
+        "<p>Chaque profil a ses propres comptes, favoris, historique et réglages, dans sa propre fenêtre. Tous sont lisibles par la même session de votre ordinateur : un profil ne protège pas d'une autre personne qui l'utilise.</p>\n<ul class=\"liste\">\n",
+    );
+    for p in profils::lister(racine) {
+        let nom = echapper(&p.nom);
+        let id = i64::from(p.numero);
+        let _ = write!(html, "<li><div><strong>{nom}</strong>");
+        if p.dossier == racine {
+            html += "<small>Profil de cette fenêtre</small></div>";
+        } else if profils::ouvert(&p.dossier) {
+            let _ = write!(
+                html,
+                "<small>Ouvert dans une autre fenêtre</small></div>{}",
+                bouton("ouvrir", id, "Ouvrir", &nom)
+            );
+        } else {
+            if p.numero != 0 {
+                let _ = write!(
+                    html,
+                    r#"<details><summary>Supprimer<span class="cache"> {nom}</span></summary><p>Ses connexions, favoris, historique et réglages seront effacés pour de bon.</p>{}</details>"#,
+                    bouton("supprimer", id, "Effacer définitivement", &nom)
+                );
+            }
+            let _ = write!(html, "</div>{}", bouton("ouvrir", id, "Ouvrir", &nom));
+        }
+        html += "</li>\n";
+    }
+    html + r#"</ul>
+<h2>Nouveau profil</h2>
+<form method="post"><label for="nom">Nom</label><input type="text" id="nom" name="nom" maxlength="40" required><button name="action" value="creer">Créer</button></form>
+"#
+}
+
 fn option(nom: &str, valeur: &str, texte: &str, actuel: bool) -> String {
     let coche = if actuel { " checked" } else { "" };
     format!(
         "<label><input type=\"radio\" name=\"{nom}\" value=\"{valeur}\"{coche}> {texte}</label>\n"
+    )
+}
+
+fn etat_danger(racine: &Path) -> String {
+    let Some(date) = crate::danger::date(racine) else {
+        return "Protection inactive : la liste n'est pas encore téléchargée. Vérifiez la connexion.".into();
+    };
+    let heures = date.elapsed().map_or(0, |a| a.as_secs() / 3600);
+    let age = match heures {
+        0 => "il y a moins d'une heure".into(),
+        1..48 => format!("il y a {heures} h"),
+        _ => format!("il y a {} jours", heures / 24),
+    };
+    format!(
+        "Un avertissement s'affiche avant d'ouvrir un site signalé. La liste est gardée sur ce PC et aucune adresse visitée n'est envoyée. Dernière mise à jour : {age}."
     )
 }
 
@@ -354,8 +468,33 @@ fn page_reglages(racine: &Path) -> String {
     let mut html = String::from(
         "<form method=\"post\"><fieldset><legend>Clic sous Tor vers un service où vous avez un compte</legend>\n",
     );
-    for (valeur, texte, bascule) in BASCULES {
-        html += &option("bascule", valeur, texte, bascule == actuels.bascule);
+    for (bascule, texte) in BASCULES {
+        html += &option("bascule", bascule.nom(), texte, bascule == actuels.bascule);
+    }
+    html += "</fieldset>\n<fieldset><legend>Exceptions par service</legend>\n";
+    for (service, nom) in SERVICES {
+        let propre = actuels.propre(service);
+        let _ = write!(
+            html,
+            r#"<label>{nom} : <select name="{service}"><option value="general">Comme ci-dessus</option>"#
+        );
+        for (bascule, texte) in [
+            (Bascule::Demander, "Demander"),
+            (Bascule::Compte, "Ouvrir dans Comptes"),
+            (Bascule::Tor, "Rester sous Tor"),
+        ] {
+            let choisi = if propre == Some(bascule) {
+                " selected"
+            } else {
+                ""
+            };
+            let _ = write!(
+                html,
+                r#"<option value="{}"{choisi}>{texte}</option>"#,
+                bascule.nom()
+            );
+        }
+        html += "</select></label>\n";
     }
     html += "</fieldset>\n<fieldset><legend>Mise en veille des onglets inactifs</legend>\n";
     for minutes in reglages::VEILLES {
@@ -370,7 +509,13 @@ fn page_reglages(racine: &Path) -> String {
             minutes == actuels.veille,
         );
     }
-    html += "<small>Un onglet en veille libère sa mémoire et se recharge quand vous y revenez. Un onglet qui joue un média, utilise la caméra ou contient une saisie reste actif.</small></fieldset>\n<button name=\"action\" value=\"enregistrer\">Enregistrer</button></form>\n<h2>Sites rouverts dans Comptes</h2>\n";
+    html += "<small>Un onglet en veille libère sa mémoire et se recharge quand vous y revenez. Un onglet qui joue un média, utilise la caméra ou contient une saisie reste actif.</small></fieldset>\n<button name=\"action\" value=\"enregistrer\">Enregistrer</button></form>\n";
+    let _ = writeln!(
+        html,
+        "<h2>Sites dangereux</h2>\n<p>{}</p>",
+        etat_danger(racine)
+    );
+    html += "<h2>Sites rouverts dans Comptes</h2>\n";
     if actuels.autorises.is_empty() {
         return html
             + "<p>Aucun. Un site apparaît ici quand vous acceptez de l'ouvrir sans Tor pour vous y connecter avec Google.</p>\n";
@@ -465,10 +610,34 @@ mod tests {
         post(&s, &d, page, "action=enregistrer&veille=7&bascule=direct");
         let mut lus = reglages::lire(&d);
         assert_eq!((lus.veille, lus.bascule), (60, Bascule::Tor));
+        post(
+            &s,
+            &d,
+            page,
+            "action=enregistrer&youtube=compte&google=direct",
+        );
+        lus = reglages::lire(&d);
+        assert_eq!(lus.services, [("youtube".into(), Bascule::Compte)]);
+        assert!(super::page_reglages(&d).contains(r#"value="compte" selected"#));
+        post(&s, &d, page, "action=enregistrer&youtube=general");
+        lus = reglages::lire(&d);
+        assert!(lus.services.is_empty());
         lus.autorises = vec!["a.fr".into(), "b.fr".into()];
         reglages::ecrire(&d, &lus).unwrap();
         post(&s, &d, page, "action=retirer&site=a.fr");
         assert_eq!(reglages::lire(&d).autorises, ["b.fr"]);
+
+        let page = "naviguateur://profils/";
+        assert_eq!(post(&s, &d, page, "action=creer&nom=%3Cb%3E"), page);
+        let html = super::page_profils(&d);
+        assert!(html.contains("&lt;b&gt;") && !html.contains("<b>"));
+        let corps = format!("jeton={}&action=ouvrir&id=1", s.jeton());
+        match repondre(&s, &d, "POST", page, corps.as_bytes()).unwrap() {
+            Some(Reponse::Profil(dossier)) => assert_eq!(dossier, d.join("profils").join("1")),
+            _ => panic!("profil non ouvert"),
+        }
+        post(&s, &d, page, "action=supprimer&id=1");
+        assert_eq!(profils::lister(&d).len(), 1);
 
         for inconnue in [
             "naviguateur://hub/",

@@ -47,6 +47,7 @@ En cas de contradiction, la roadmap et l'architecture l'emportent sur le cahier 
 - **Filtre de requêtes :** le contexte global de CEF n'accepte pas de `RequestContextHandler`, et il écrit sur le disque même sans `cache_path`. Passer par un contexte partagé (Comptes) ou en mémoire (Tor).
 - **rusqlite et Arti :** les deux lient la même bibliothèque SQLite, et Cargo n'en accepte qu'une. Monter rusqlite seulement avec Arti.
 - **Pages internes :** une redirection 307 permet à un site d'y envoyer un formulaire, avec une origine nulle. Tout formulaire doit porter le jeton de `stockage.jeton()`.
+- **`CefStringMultimap` du crate `cef` :** une copie est vide, donc les en-têtes confiés à `StreamResourceHandler` disparaissent sans erreur. Passer par `response.set_header_by_name`.
 - **`transition_type()` du crate `cef` :** ne pas l'appeler. CEF y ajoute des drapeaux que l'énumération Rust ne connaît pas, ce qui est un comportement indéfini.
 
 Les sources sont dans `docs/architecture.md`.

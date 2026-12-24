@@ -20,7 +20,7 @@ L'ordre et le contenu général des étapes viennent de Guillaume. Les critères
 
 **Ce qui reste à essayer sur un vrai PC :** les 20 sites, la haute résolution, le lecteur d'écran, Wayland.
 
-**Déjà connu :** les vidéos H.264 et le son AAC ne passent pas (voir l'architecture). Le correcteur orthographique est coupé. La connexion Google marche avec un mot de passe, pas encore avec une passkey.
+**Déjà connu :** les vidéos H.264 et le son AAC ne passent pas (voir l'architecture). Le correcteur orthographique est coupé. La connexion Google marche avec un mot de passe ou la passkey d'un téléphone. Avec Windows Hello, un contournement est à essayer.
 
 **Si Google refuse la connexion,** on s'arrête pour en parler avant le proto 2.
 
@@ -48,7 +48,10 @@ Le résultat est comparé à Brave et à Tor Browser, sans promettre leur niveau
 - [x] Interface : onglets avec fermeture et icône, menu, zoom, recherche dans la page.
 - [x] Favoris, historique, téléchargements, permissions par site, pop-ups par site, veille des onglets.
 - [ ] À essayer sur un vrai PC : caméra et micro, notifications Windows, impression, lecteur d'écran.
-- [ ] Profils, réglages par service, mises à jour signées, passkey, Tor par défaut.
+- [x] Profils et réglages par service.
+- [x] Avertissement avant un site dangereux, avec une liste publique gardée sur le PC. Elle reconnaît environ un faux site récent sur quatre (voir l'architecture).
+- [ ] Mises à jour signées : la vérification et l'échange des dossiers sont écrits, il reste à les brancher, l'adresse publique et la clé.
+- [ ] Passkey Google sur un vrai PC, Tor par défaut.
 - [ ] Non prévu pour l'instant, à décider : restauration des onglets au démarrage, suggestions dans la barre d'adresse.
 
 **Sortie quand :** les tests des protos passent à chaque version, après 4 semaines d'usage réel sans perte de données.
