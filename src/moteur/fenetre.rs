@@ -39,6 +39,8 @@ struct Onglet {
     vu: Instant,
     /// Ouvert par une autre page ou en ayant ouvert une : la veille couperait leur lien.
     lie: bool,
+    /// Ouvert en connexion directe exprès : une adresse tapée ici ne part pas sous Tor.
+    direct: bool,
     /// Se sert de la caméra ou du micro.
     capture: bool,
     /// Adresse à recharger au réveil, puis pages d'avant, que « Retour » doit encore atteindre.
@@ -117,6 +119,8 @@ struct Etat {
     tor: Option<EtatTor>,
     /// Première adresse de la fenêtre Tor, retenue jusqu'à ce que le proxy écoute.
     attendue: Option<String>,
+    /// Onglet d'accueil que l'onglet Tor demandé va remplacer.
+    remplace: Option<i32>,
     /// La fenêtre se ferme : ne réveiller aucun onglet.
     fermeture: bool,
     /// La fenêtre commune a demandé à l'instance Tor de s'arrêter.
@@ -229,6 +233,9 @@ const RACCOURCIS: [(Action, i32, bool, bool, bool); 23] = [
     (Action::TailleNormale, b'0' as i32, false, true, false),
 ];
 
+/// Numéro du raccourci qui ferme la fenêtre, après ceux de `RACCOURCIS`.
+const ALT_F4: i32 = RACCOURCIS.len() as i32;
+
 const ENTREE: i32 = 0x0D;
 pub const ECHAP: i32 = 0x1B;
 
@@ -248,10 +255,41 @@ pub fn ouvrir(url: Option<String>) {
         etat_tor(EtatTor::Connexion(0));
         return nouvel_onglet(Contexte::Tor, None, String::new());
     }
-    onglet_externe(url);
+    onglet_demande(url);
 }
 
-/// Onglet demandé par l'autre espace ou par un autre programme, avec ou sans adresse.
+/// Au lancement, ou demandé par un autre programme : Tor, sauf pour un service.
+pub fn onglet_demande(url: Option<String>) {
+    let tor = url.as_deref().is_some_and(|u| part_sous_tor(u, ""));
+    if !tor {
+        return onglet_externe(url);
+    }
+    if let Some(ui) = interface()
+        && ETAT.with_borrow(|e| !e.onglets.is_empty())
+    {
+        ouvrir_espace(Espace::Tor, url.as_deref());
+        return ui.fenetre.activate();
+    }
+    // La fenêtre a besoin d'un onglet en attendant celui de Tor.
+    nouvel_onglet(Contexte::Comptes, None, String::new());
+    partir_sous_tor(url.as_deref().unwrap_or_default());
+}
+
+fn part_sous_tor(url: &str, affichee: &str) -> bool {
+    instance().espace == Espace::Comptes
+        && bascule::tapee_sous_tor(url, affichee, &reglages::lire(&instance().racine))
+}
+
+/// Ouvre l'adresse dans un onglet Tor, qui remplace l'onglet actif si c'est un accueil.
+fn partir_sous_tor(url: &str) {
+    let accueil = adresse::externe(&url_active()).is_none();
+    ETAT.with_borrow_mut(|e| {
+        e.remplace = e.onglets.get(e.actif).filter(|_| accueil).map(|o| o.numero);
+    });
+    ouvrir_espace(Espace::Tor, Some(url));
+}
+
+/// Onglet demandé par l'autre espace, avec ou sans adresse.
 pub fn onglet_externe(url: Option<String>) {
     // Comme un lien venu d'un autre site, pas comme une adresse tapée. L'adresse est sa propre
     // origine : un service qui redirige aussitôt vers un site quelconque ne l'ouvre pas en direct.
@@ -345,6 +383,11 @@ pub fn nouvel_onglet(contexte: Contexte, url: Option<String>, origine: String) {
     }
 }
 
+/// Complète l'onglet qui vient d'être ajouté.
+fn marquer_dernier(changer: impl FnOnce(&mut Onglet)) {
+    ETAT.with_borrow_mut(|e| e.onglets.last_mut().map(changer));
+}
+
 /// Même stockage que le contexte global, qui n'accepte pas de filtre lui-même.
 fn contexte_comptes() -> Option<RequestContext> {
     if let Some(existant) = ETAT.with_borrow(|e| e.comptes.clone()) {
@@ -432,6 +475,7 @@ fn inserer(
             voulue: None,
             vu: Instant::now(),
             lie: false,
+            direct: false,
             capture: false,
             veille: String::new(),
             avant: Vec::new(),
@@ -570,6 +614,9 @@ wrap_task! {
                 onglet.edge.as_mut().map(|edge| edge.ouvrir(&self.url)).is_some()
             });
             if ouvert {
+                if ETAT.with_borrow(|e| e.actif) == indice {
+                    focus_page();
+                }
                 return;
             }
             match edge::lancer(&self.url) {
@@ -655,14 +702,18 @@ pub fn nouvelle_d_edge(serie: u32, nouvelle: Option<&edge::Nouvelle>) {
             let mut navigateur = ETAT.with_borrow(|e| e.onglets[indice].navigateur());
             if actif {
                 plein_ecran(navigateur.as_mut(), *plein);
+                if let Some(ui) = interface() {
+                    disposer(&ui);
+                }
             }
         }
         Some(Comptes(url)) => {
             let origine = ETAT.with_borrow(|e| Some(e.onglets[indice].edge.as_ref()?.url.clone()));
+            let origine = origine.unwrap_or_default();
             nouvel_onglet(
                 Contexte::Comptes,
-                Some(url.clone()),
-                origine.unwrap_or_default(),
+                adresse::depuis_lien(&origine, url),
+                origine,
             );
         }
         Some(Touche {
@@ -677,10 +728,9 @@ pub fn nouvelle_d_edge(serie: u32, nouvelle: Option<&edge::Nouvelle>) {
                     RACCOURCIS.iter().find(|r| (r.1, r.2, r.3, r.4) == voulu)
             {
                 agir(*action);
-                if matches!(
-                    action,
-                    Action::Recharger | Action::Retour | Action::Avance | Action::Favori
-                ) {
+                // Le processus d'Edge nous a donné le premier plan pour ce raccourci.
+                if !matches!(action, Action::Adresse) && avec_edge(|edge| edge.serie) == Some(serie)
+                {
                     focus_page();
                 }
             }
@@ -733,6 +783,20 @@ pub fn onglet_tor_actif(numero: i32, attendu: bool) {
     {
         statut("");
         activer(indice);
+        let accueil = ETAT.with_borrow_mut(|e| {
+            let numero = e.remplace.take_if(|_| attendu)?;
+            let mut onglets = e.onglets.iter();
+            let indice =
+                onglets.position(|o| !o.distant() && o.numero == numero && o.edge.is_none())?;
+            Some((indice, e.onglets[indice].navigateur()))
+        });
+        // L'utilisateur a pu y ouvrir un site entre-temps.
+        if let Some((accueil, page)) = accueil
+            && adresse::externe(&url_affichee(page.as_ref())).is_none()
+        {
+            drop(page);
+            retirer(accueil);
+        }
     }
 }
 
@@ -751,6 +815,8 @@ pub fn nouvelle_de_tor(nouvelle: &Nouvelle) {
                 retirer(indice);
             }
         }
+        // Sans adresse, l'utilisateur a demandé un onglet Comptes : il est donc direct.
+        Nouvelle::Comptes(None) => agir(Action::OngletComptes),
         Nouvelle::Comptes(url) => onglet_externe(url.clone()),
         Nouvelle::Agir(action) => {
             if let Some(action) = TOUTES.get(*action as usize) {
@@ -1160,6 +1226,7 @@ fn agir_dans_edge(action: Action) -> bool {
         Action::Retour if retour => avec_edge(|edge| edge.ordonner("retour")),
         Action::Retour => {
             quitter_edge(ETAT.with_borrow(|e| e.actif));
+            focus_page();
             Some(())
         }
         Action::Avance => avec_edge(|edge| edge.ordonner("avance")),
@@ -1196,7 +1263,10 @@ fn agir(action: Action) {
             Espace::Comptes => nouvel_onglet(Contexte::Ephemere, None, String::new()),
             Espace::Tor => nouvel_onglet(Contexte::Tor, None, String::new()),
         },
-        Action::OngletComptes => nouvel_onglet(Contexte::Comptes, None, String::new()),
+        Action::OngletComptes => {
+            nouvel_onglet(Contexte::Comptes, None, String::new());
+            marquer_dernier(|onglet| onglet.direct = true);
+        }
         Action::AutreEspace => ouvrir_espace(autre_espace(), None),
         Action::ReglerBascule => {
             let mut reglages = reglages::lire(&instance().racine);
@@ -1399,10 +1469,13 @@ fn ouvrir_menu() {
     let autre = match (instance().espace, greffe::possible()) {
         (Espace::Comptes, true) => "Nouvel onglet Tor",
         (Espace::Comptes, false) => "Fenêtre Tor",
-        (Espace::Tor, _) if instance().greffe => "Nouvel onglet Comptes",
+        (Espace::Tor, _) if instance().greffe => "Nouvel onglet en connexion directe",
         (Espace::Tor, _) => "Fenêtre Comptes",
     };
     ajouter(autre, Action::AutreEspace);
+    if instance().espace == Espace::Comptes {
+        ajouter("Nouvel onglet en connexion directe", Action::OngletComptes);
+    }
     // Dans la fenêtre commune, le menu est le même quel que soit l'onglet affiché.
     let complet = instance().espace == Espace::Comptes || instance().greffe;
     if complet {
@@ -1464,6 +1537,14 @@ fn valider_adresse() {
         && bascule::choix(&url, &reglages::lire(&instance().racine)) != Bascule::Tor
     {
         ouvrir_espace(Espace::Comptes, Some(&url));
+        return rafraichir();
+    }
+    let choisi = ETAT.with_borrow(|e| {
+        let onglet = e.onglets.get(e.actif);
+        onglet.is_none_or(|o| o.direct || o.contexte != Contexte::Comptes)
+    });
+    if !choisi && part_sous_tor(&url, &url_active()) {
+        partir_sous_tor(&url);
         return rafraichir();
     }
     if !edge::concerne(&url) {
@@ -1907,8 +1988,13 @@ pub fn etat_tor(etat: EtatTor) {
 
 pub fn onglet_depuis(navigateur: Option<&mut Browser>, url: String) {
     let origine = url_affichee(navigateur.as_deref());
-    if let Some(contexte) = contexte_de(navigateur) {
+    if let Some(indice) = indice_de(navigateur) {
+        let (contexte, direct) = ETAT.with_borrow(|e| {
+            let onglet = &e.onglets[indice];
+            (onglet.contexte, onglet.direct)
+        });
         nouvel_onglet(contexte, Some(url), origine);
+        marquer_dernier(|onglet| onglet.direct = direct);
     }
 }
 
@@ -2053,17 +2139,20 @@ fn construire(fenetre: &Window) -> Option<Interface> {
         if tor {
             "Nouvel onglet Tor (Ctrl+T)"
         } else {
-            "Nouvel onglet Comptes (Ctrl+T)"
+            "Nouvel onglet (Ctrl+T)"
         },
         Action::NouvelOnglet,
     )?;
     barre_onglets.add_child_view(Some(&mut View::from(&nouveau)));
     let commune = greffe::possible();
     if commune && !tor {
-        nouveau.set_id(Action::OngletComptes as i32 + 1);
-        let nouveau_tor = bouton_action("+ Tor", "Nouvel onglet Tor", Action::AutreEspace)?;
-        nouveau_tor.set_enabled_text_colors(0xFF1B6B3A);
-        barre_onglets.add_child_view(Some(&mut View::from(&nouveau_tor)));
+        let direct = bouton_action(
+            "+ Direct",
+            "Nouvel onglet en connexion directe, sans Tor",
+            Action::OngletComptes,
+        )?;
+        direct.set_enabled_text_colors(0xFF1A5FB4);
+        barre_onglets.add_child_view(Some(&mut View::from(&direct)));
     }
 
     let barre_outils = panel_create(None)?;
@@ -2231,6 +2320,8 @@ fn construire(fenetre: &Window) -> Option<Interface> {
     for (id, (_, touche, maj, ctrl, alt)) in RACCOURCIS.into_iter().enumerate() {
         fenetre.set_accelerator(id as i32, touche, maj as i32, ctrl as i32, alt as i32, 1);
     }
+    // Sous Windows, le moteur ne ferme pas la fenêtre quand la page a le clavier.
+    fenetre.set_accelerator(ALT_F4, 0x73, 0, 0, 1, 1);
     Some(Interface {
         fenetre: fenetre.clone(),
         barre_onglets,
@@ -2380,7 +2471,13 @@ wrap_window_delegate! {
             }
         }
 
-        fn on_accelerator(&self, _fenetre: Option<&mut Window>, id: i32) -> i32 {
+        fn on_accelerator(&self, fenetre: Option<&mut Window>, id: i32) -> i32 {
+            if id == ALT_F4 {
+                if let Some(fenetre) = fenetre {
+                    fenetre.close();
+                }
+                return 1;
+            }
             let Some((action, ..)) = RACCOURCIS.get(id as usize) else { return 0 };
             agir(*action);
             1
@@ -2422,15 +2519,15 @@ wrap_browser_view_delegate! {
             let mut navigateur = parent.browser();
             let origine = url_affichee(navigateur.as_ref());
             let Some(indice) = indice_de(navigateur.as_mut()) else { return 1 };
-            let contexte = ETAT.with_borrow_mut(|e| {
-                e.onglets[indice].lie = true;
-                e.onglets[indice].contexte
+            let (contexte, direct) = ETAT.with_borrow_mut(|e| {
+                let onglet = &mut e.onglets[indice];
+                onglet.lie = true;
+                (onglet.contexte, onglet.direct)
             });
             ajouter(popup.clone(), contexte, origine);
-            ETAT.with_borrow_mut(|e| {
-                if let Some(onglet) = e.onglets.last_mut() {
-                    onglet.lie = true;
-                }
+            marquer_dernier(|onglet| {
+                onglet.lie = true;
+                onglet.direct = direct;
             });
             focus_page();
             1

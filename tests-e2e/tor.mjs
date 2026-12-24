@@ -229,6 +229,23 @@ if (mode === "temoin") {
     await s.quitter();
   });
 
+  essai("une adresse venue d'un autre programme s'ouvre sous Tor, à la place de l'accueil", async () => {
+    const donnees = temporaire();
+    const p = await proxy();
+    const portTor = await portLibre();
+    const comptes = await Session.ouvrir(dossier, donnees, "http://dehors.example/pose", undefined, {
+      NAVIGUATEUR_ESSAI_SOCKS: String(p.port),
+      NAVIGUATEUR_PORT_ESSAIS_TOR: String(portTor),
+    });
+    const tor = Object.assign(new Session(), { port: portTor });
+    await tor.page("http://dehors.example/pose");
+    await jusqua("accueil remplacé", async () => (await comptes.pages()).length === 0);
+    // Fermer le dernier onglet Tor ferme alors la fenêtre commune.
+    for (const cible of await tor.pages()) await fetch(`http://127.0.0.1:${portTor}/json/close/${cible.id}`);
+    const fin = await Promise.race([comptes.processus.fini, attendre(30_000)]);
+    assert.deepEqual(fin, { code: 0, signal: null });
+  });
+
   essai("un lien qui sort de Comptes s'ouvre sous Tor", async () => {
     const donnees = temporaire();
     const p = await proxy();
@@ -260,7 +277,7 @@ if (mode === "temoin") {
     );
     assert(!p.demandes.some((d) => d.includes("youtube.com")), "YouTube n'a jamais été demandé à Tor");
 
-    // Fermer le dernier onglet Tor laisse les autres, puis « + Tor » relance une instance neuve.
+    // Fermer le dernier onglet Tor laisse les autres, puis un lien relance une instance neuve.
     for (const cible of await tor.pages()) await fetch(`http://127.0.0.1:${portTor}/json/close/${cible.id}`);
     const arrete = () => tor.pages().then(() => false, () => true);
     await jusqua("arrêt de l'instance Tor", arrete);

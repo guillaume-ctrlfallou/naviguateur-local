@@ -60,8 +60,8 @@ T = attend("Naviguateur : Tor"); print("P", P, "T", T, "possede par", u.GetWindo
 r = W.RECT(); u.GetWindowRect(T, C.byref(r)); print("T a", r.left, r.top, r.right, r.bottom)
 tape("http://essai.example/page.html"); k(13); time.sleep(3); vue("1 page")
 c(100, 199); tape("abc"); vue("2 champ")
-c(377, 199); vue("3 liste"); k(27); time.sleep(.5)
-u.SetWindowPos(P, None, 20, 40, 940, 600, 0x14); time.sleep(1); c(377, 199); vue("4 liste apres deplacement"); k(27); time.sleep(.5)
+c(280, 199); vue("3 liste"); k(27); time.sleep(.5)
+u.SetWindowPos(P, None, 20, 40, 940, 600, 0x14); time.sleep(1); c(280, 199); vue("4 liste apres deplacement"); k(27); time.sleep(.5)
 c(-20, 62); vue("5 menu"); k(27); time.sleep(.5)
 c(60, 20); vue("6 onglet Hub"); print("T visible", u.IsWindowVisible(T))
 c(200 + 60, 20); time.sleep(1); tape("def"); vue("7 retour Tor")
@@ -72,6 +72,10 @@ time.sleep(.3); vue("9 pendant le glisser"); u.mouse_event(4, 0, 0, 0, 0); time.
 u.ShowWindow(P, 6); time.sleep(1); vue("10 reduite"); u.ShowWindow(P, 9); time.sleep(1); c(100, 199); tape("j"); vue("11 restauree")
 c(50, 297); time.sleep(1); vue("11b question"); c(130, 157); time.sleep(3); vue("11c compte"); c(260, 20); time.sleep(1)
 k(0x12, 0x73); time.sleep(5); print("Alt+F4 : P", u.IsWindow(P), "T", u.IsWindow(T), "code", p.poll()); vue("12 fin")
+for n, h in (("T", T), ("P", P)):
+    if p.poll() is None: u.PostMessageW(W.HWND(h), 16, 0, 0); time.sleep(5); print("WM_CLOSE", n, ": P", u.IsWindow(P), "code", p.poll())
+d = tempfile.mkdtemp(); p = subprocess.Popen([exe, "--espace=comptes", "--donnees=" + d], env=env); P = attend("Naviguateur"); time.sleep(5)
+c(200, 400); k(0x12, 0x73); time.sleep(5); print("Alt+F4 dans Comptes : P", u.IsWindow(P), "code", p.poll())
 l, h = 768, 576
 p = Image.new("RGB", (l * 2, h * 8))
 for i, v in enumerate(vues): p.paste(v.resize((l, h)), (i % 2 * l, i // 2 * h))

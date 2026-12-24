@@ -251,7 +251,7 @@ def assembler(cible, cef, binaires, dossier):
         shutil.copy2(exiger(RACINE / "outils" / "apparmor" / "naviguateur"),
                      dossier / "naviguateur.apparmor")
     else:
-        for nom in ("naviguateur.dll", "naviguateur-tor.exe"):
+        for nom in ("naviguateur.dll", "naviguateur-tor.exe", "naviguateur-edge.exe"):
             shutil.copy2(exiger(binaires / nom), dossier / nom)
         shutil.copy2(exiger(cef / "Release" / "bootstrap.exe"), dossier / "naviguateur.exe")
         shutil.copy2(exiger(RACINE / "outils" / "naviguateur.exe.manifest"),

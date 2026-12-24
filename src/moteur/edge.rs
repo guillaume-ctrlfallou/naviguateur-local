@@ -99,7 +99,12 @@ pub fn lancer(url: &str) -> std::io::Result<Edge> {
     let exe = std::env::current_exe()?.with_file_name("naviguateur-edge.exe");
     let mut donnees = std::ffi::OsString::from("--donnees=");
     donnees.push(instance().racine.join("edge"));
-    let mut enfant = Command::new(exe)
+    let mut commande = Command::new(exe);
+    if !cfg!(feature = "essais") {
+        // Elle pourrait ouvrir un port de débogage.
+        commande.env_remove("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS");
+    }
+    let mut enfant = commande
         .arg(donnees)
         .arg(url)
         .stdin(Stdio::piped())

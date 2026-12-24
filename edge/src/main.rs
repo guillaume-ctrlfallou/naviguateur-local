@@ -32,6 +32,8 @@ enum Ordre {
     Avance,
     Recharger,
     Clavier,
+    /// Quitter le plein écran.
+    Reduire,
 }
 
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
@@ -43,8 +45,27 @@ fn lire(ligne: &str) -> Option<Ordre> {
         "avance" => Ordre::Avance,
         "recharger" => Ordre::Recharger,
         "clavier" => Ordre::Clavier,
+        "reduire" => Ordre::Reduire,
         _ => return None,
     })
+}
+
+/// Raccourcis de la fenêtre commune (`RACCOURCIS` dans fenetre.rs). Les autres restent à la page.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn raccourci(touche: u32, maj: bool, ctrl: bool, alt: bool) -> bool {
+    match (maj, ctrl, alt) {
+        // F3, F5, F6.
+        (false, false, false) => matches!(touche, 0x72 | 0x74 | 0x75),
+        (true, false, false) => touche == 0x72,
+        (false, false, true) => matches!(touche, 0x25 | 0x27),
+        // Tabulation, puis « + » et « - » des deux claviers.
+        (false, true, false) => {
+            matches!(touche, 0x09 | 0xBB | 0x6B | 0xBD | 0x6D)
+                || b"TWLRDHJFP0".iter().any(|c| u32::from(*c) == touche)
+        }
+        (true, true, false) => touche == 0x09 || touche == u32::from(b'N'),
+        _ => false,
+    }
 }
 
 fn main() {
@@ -99,5 +120,15 @@ mod tests {
         assert_eq!(lire("ouvrir\thttps://exemple.fr/"), None);
         assert_eq!(lire("retour"), Some(Ordre::Retour));
         assert_eq!(lire("autre"), None);
+    }
+
+    #[test]
+    fn raccourcis_sans_ceux_de_la_page() {
+        assert!(raccourci(u32::from(b'T'), false, true, false));
+        assert!(raccourci(0x25, false, false, true));
+        // Copier, et AltGr qui vaut Ctrl+Alt : ils écrivent dans la page.
+        assert!(!raccourci(u32::from(b'C'), false, true, false));
+        assert!(!raccourci(u32::from(b'0'), false, true, true));
+        assert!(!raccourci(u32::from(b'T'), false, false, false));
     }
 }

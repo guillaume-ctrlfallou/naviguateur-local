@@ -1,7 +1,7 @@
 //! Fenêtre et page WebView2. Tout se passe sur le fil principal, comme WebView2 l'exige.
 #![allow(unsafe_code)] // Win32 et COM n'ont pas d'interface sûre.
 
-use crate::{Ordre, chez_netflix, dire, lire};
+use crate::{Ordre, chez_netflix, dire, lire, raccourci};
 use std::cell::RefCell;
 use std::sync::mpsc;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -11,6 +11,9 @@ use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, HSTRING, Interface, PWSTR, w};
@@ -76,6 +79,9 @@ pub fn lancer() -> Result<()> {
             }
         }
         prevenir(FIN);
+        // Une page bloquée ou une fenêtre déjà détruite ne doit pas laisser de processus derrière.
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        std::process::exit(0);
     });
 
     let environnement = creer_environnement(&donnees)?;
@@ -83,7 +89,7 @@ pub fn lancer() -> Result<()> {
     let page = unsafe { controleur.CoreWebView2()? };
     unsafe {
         regler(&page)?;
-        surveiller(&controleur, &page)?;
+        surveiller(&controleur, &page, fenetre)?;
     }
     PAGE.set(Some(Page {
         controleur,
@@ -184,6 +190,7 @@ unsafe fn regler(page: &ICoreWebView2) -> windows::core::Result<()> {
     unsafe {
         let reglages: ICoreWebView2Settings8 = page.Settings()?.cast()?;
         reglages.SetAreDevToolsEnabled(false)?;
+        reglages.SetAreBrowserAcceleratorKeysEnabled(false)?;
         reglages.SetAreHostObjectsAllowed(false)?;
         reglages.SetIsWebMessageEnabled(false)?;
         reglages.SetIsStatusBarEnabled(false)?;
@@ -197,6 +204,7 @@ unsafe fn regler(page: &ICoreWebView2) -> windows::core::Result<()> {
 unsafe fn surveiller(
     controleur: &ICoreWebView2Controller,
     page: &ICoreWebView2,
+    fenetre: HWND,
 ) -> windows::core::Result<()> {
     let mut jeton = 0;
     unsafe {
@@ -210,7 +218,7 @@ unsafe fn surveiller(
                 let cible = texte(|t| details.Uri(t))?;
                 if chez_netflix(&cible) {
                     details.SetCancel(false)?;
-                } else if cible.starts_with("http") {
+                } else if booleen(|b| details.IsUserInitiated(b)) && cible.starts_with("http") {
                     dire("comptes", &cible);
                 }
                 Ok(())
@@ -291,25 +299,44 @@ unsafe fn surveiller(
             &mut jeton,
         )?;
         page.add_ProcessFailed(
-            &ProcessFailedEventHandler::create(Box::new(|_, _| {
-                dire("echec", "la page s'est arrêtée");
+            &ProcessFailedEventHandler::create(Box::new(|_, details| {
+                let mut sorte = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+                if let Some(details) = details {
+                    details.ProcessFailedKind(&mut sorte)?;
+                }
+                // Edge relance lui-même les autres, comme le processus graphique.
+                if sorte == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
+                    || sorte == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+                {
+                    dire("echec", "la page s'est arrêtée");
+                }
                 Ok(())
             })),
             &mut jeton,
         )?;
         // Ctrl+T, Ctrl+W… appartiennent à la fenêtre commune.
         controleur.add_AcceleratorKeyPressed(
-            &AcceleratorKeyPressedEventHandler::create(Box::new(|_, details| {
+            &AcceleratorKeyPressedEventHandler::create(Box::new(move |_, details| {
                 let Some(details) = details else {
                     return Ok(());
                 };
                 let (mut sorte, mut touche) = (COREWEBVIEW2_KEY_EVENT_KIND::default(), 0);
                 details.KeyEventKind(&mut sorte)?;
                 details.VirtualKey(&mut touche)?;
-                if sorte == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
-                    || sorte == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN
+                let enfoncee = |t: VIRTUAL_KEY| GetKeyState(i32::from(t.0)) < 0;
+                let (maj, ctrl, alt) =
+                    (enfoncee(VK_SHIFT), enfoncee(VK_CONTROL), enfoncee(VK_MENU));
+                if (sorte == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+                    || sorte == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN)
+                    && raccourci(touche, maj, ctrl, alt)
                 {
-                    dire("touche", &touche.to_string());
+                    details.SetHandled(true)?;
+                    // Seule l'application au premier plan peut y mettre la fenêtre commune.
+                    if let Ok(commune) = GetWindow(fenetre, GW_OWNER) {
+                        let _ = SetForegroundWindow(commune);
+                    }
+                    let (maj, ctrl, alt) = (maj as u8, ctrl as u8, alt as u8);
+                    dire("touche", &format!("{maj}{ctrl}{alt}{touche}"));
                 }
                 Ok(())
             })),
@@ -330,12 +357,31 @@ fn ajuster(fenetre: HWND) {
     });
 }
 
-fn suivre_ordres() {
+/// Donne le clavier à la page. Copié hors de PAGE : l'appel peut rappeler la procédure.
+fn prendre_clavier() {
+    if let Some(controleur) = PAGE.with_borrow(|p| p.as_ref().map(|p| p.controleur.clone())) {
+        let _ = unsafe { controleur.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) };
+    }
+}
+
+/// La barre de titre de la fenêtre commune reste celle d'une fenêtre active.
+fn suivre_activation(fenetre: HWND, active: bool) {
+    unsafe {
+        if let Ok(commune) = GetWindow(fenetre, GW_OWNER)
+            && (active || GetForegroundWindow() != commune)
+        {
+            let active = WPARAM(active as usize);
+            let _ = PostMessageW(Some(commune), WM_NCACTIVATE, active, LPARAM(0));
+        }
+    }
+}
+
+fn suivre_ordres(fenetre: HWND) {
     // Copié hors de PAGE : une commande peut rappeler la procédure de la fenêtre.
-    let Some((page, controleur, ordres)) = PAGE.with_borrow(|p| {
+    let Some((page, ordres)) = PAGE.with_borrow(|p| {
         let p = p.as_ref()?;
         let ordres: Vec<_> = p.ordres.try_iter().collect();
-        Some((p.page.clone(), p.controleur.clone(), ordres))
+        Some((p.page.clone(), ordres))
     }) else {
         return;
     };
@@ -346,7 +392,12 @@ fn suivre_ordres() {
                 Ordre::Retour => page.GoBack(),
                 Ordre::Avance => page.GoForward(),
                 Ordre::Recharger => page.Reload(),
-                Ordre::Clavier => controleur.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC),
+                Ordre::Clavier => {
+                    let _ = SetForegroundWindow(fenetre);
+                    prendre_clavier();
+                    Ok(())
+                }
+                Ordre::Reduire => page.ExecuteScript(w!("document.exitFullscreen()"), None),
             }
         };
     }
@@ -367,8 +418,14 @@ extern "system" fn procedure(fenetre: HWND, message: u32, w: WPARAM, l: LPARAM) 
                 let _ = unsafe { p.controleur.NotifyParentWindowPositionChanged() };
             }
         }),
-        ORDRE => suivre_ordres(),
-        FIN | WM_CLOSE => {
+        WM_ACTIVATE => {
+            suivre_activation(fenetre, w.0 & 0xFFFF != 0);
+            return unsafe { DefWindowProcW(fenetre, message, w, l) };
+        }
+        WM_SETFOCUS => prendre_clavier(),
+        ORDRE => suivre_ordres(fenetre),
+        // Windows détruit cette fenêtre avec la fenêtre commune, qui la possède.
+        FIN | WM_CLOSE | WM_DESTROY => {
             if let Some(p) = PAGE.take() {
                 let _ = unsafe { p.controleur.Close() };
             }
