@@ -2,20 +2,26 @@
 
 mod clients;
 mod fenetre;
+mod instance;
 #[cfg(target_os = "windows")]
 mod windows;
 
 use crate::adresse;
 use cef::*;
+use instance::{Espace, instance};
 use std::path::PathBuf;
 
 const SCHEMA: &str = "naviguateur";
 const HUB: &str = "naviguateur://hub/";
 const HUB_EPHEMERE: &str = "naviguateur://ephemere/";
+const HUB_TOR: &str = "naviguateur://tor/";
 
 /// Connexions de fond vers Google sans utilité ici : heure du réseau et mode IA de la recherche.
 /// L'inventaire complet est dans docs/architecture.md.
 const FONCTIONS_COUPEES: &str = "NetworkTimeServiceQuerying,AimEnabled,AimServerEligibilityEnabled";
+
+/// Sous Tor en plus : la recherche d'écrans et d'enceintes interroge le réseau local.
+const FONCTIONS_COUPEES_TOR: &str = "MediaRouter,DialMediaRouteProvider,CastMediaRouteProvider";
 
 /// Un contexte est immuable : un onglet garde le sien jusqu'à sa fermeture.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -24,6 +30,18 @@ enum Contexte {
     Comptes,
     /// Direct, en mémoire seulement.
     Ephemere,
+    /// Par Tor, en mémoire seulement. N'existe que dans l'instance Tor, où il est le seul.
+    Tor,
+}
+
+impl Contexte {
+    /// Contexte global de cette instance.
+    fn principal() -> Self {
+        match instance().espace {
+            Espace::Comptes => Contexte::Comptes,
+            Espace::Tor => Contexte::Tor,
+        }
+    }
 }
 
 /// Lance le processus courant : navigateur ou sous-processus de Chromium. Rend le code de sortie.
@@ -55,19 +73,38 @@ pub fn lancer(main_args: &MainArgs, sandbox_info: *mut u8) -> i32 {
         eprintln!("Impossible de créer {} : {erreur}", racine.display());
         return 1;
     }
+    if let Err(erreur) = instance::fixer(racine) {
+        eprintln!("Aucun port local libre pour Tor : {erreur}");
+        return 1;
+    }
+    let tor = instance().espace == Espace::Tor;
+    let donnees = instance().dossier_moteur();
+    if let Err(erreur) = creer_dossier_prive(&donnees) {
+        eprintln!("Impossible de créer {} : {erreur}", donnees.display());
+        return 1;
+    }
 
     let reglages = Settings {
         no_sandbox: 0,
         // Ignore les options Chromium de la ligne de commande : ni --no-sandbox ni
         // --remote-debugging-port ne peuvent affaiblir le navigateur.
         command_line_args_disabled: 1,
-        root_cache_path: chemin(&racine),
-        // L'espace Comptes est le contexte global, dans le profil « Default » de Chromium.
-        cache_path: chemin(&racine),
+        root_cache_path: chemin(&donnees),
+        // Contexte global : le profil « Default » de Chromium pour Comptes, la mémoire pour Tor.
+        cache_path: if tor {
+            CefString::default()
+        } else {
+            chemin(&donnees)
+        },
         locale: "fr".into(),
         accept_language_list: "fr-FR,fr,en-US,en".into(),
-        log_severity: LogSeverity::ERROR,
-        log_file: chemin(&racine.join("moteur.log")),
+        // Un journal pourrait garder des adresses visitées sous Tor.
+        log_severity: if tor {
+            LogSeverity::DISABLE
+        } else {
+            LogSeverity::ERROR
+        },
+        log_file: chemin(&donnees.join("moteur.log")),
         remote_debugging_port: port_essais(),
         ..Default::default()
     };
@@ -88,7 +125,11 @@ pub fn lancer(main_args: &MainArgs, sandbox_info: *mut u8) -> i32 {
 
 #[cfg(feature = "essais")]
 fn port_essais() -> i32 {
-    std::env::var("NAVIGUATEUR_PORT_ESSAIS")
+    let variable = match instance().espace {
+        Espace::Comptes => "NAVIGUATEUR_PORT_ESSAIS",
+        Espace::Tor => "NAVIGUATEUR_PORT_ESSAIS_TOR",
+    };
+    std::env::var(variable)
         .ok()
         .and_then(|port| port.parse().ok())
         .unwrap_or(0)
@@ -128,8 +169,21 @@ fn creer_dossier_prive(dossier: &std::path::Path) -> std::io::Result<()> {
     creation.create(dossier)
 }
 
-fn premiere_adresse(mut args: impl Iterator<Item = String>) -> Option<String> {
-    args.find_map(|a| adresse::externe(&a))
+/// Fait passer tout le réseau du moteur par Tor, trafic de fond compris.
+fn router_par_tor(ligne: &mut CommandLine) {
+    let proxy = format!("socks5://127.0.0.1:{}", instance().port_tor);
+    for (nom, valeur) in [
+        ("proxy-server", proxy.as_str()),
+        // Chromium sort les adresses locales du proxy, sauf avec cette règle.
+        ("proxy-bypass-list", "<-loopback>"),
+        // Les noms sont résolus par Tor. Une résolution directe, même par erreur, échoue.
+        ("host-resolver-rules", "MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"),
+    ] {
+        ligne.append_switch_with_value(Some(&nom.into()), Some(&valeur.into()));
+    }
+    for nom in ["disable-quic", "disable-background-networking"] {
+        ligne.append_switch(Some(&nom.into()));
+    }
 }
 
 wrap_app! {
@@ -147,7 +201,11 @@ wrap_app! {
             }
             let nom = "disable-features".into();
             let deja = CefString::from(&ligne.switch_value(Some(&nom))).to_string();
-            let toutes = format!("{FONCTIONS_COUPEES},{deja}");
+            let mut toutes = format!("{FONCTIONS_COUPEES},{deja}");
+            if instance().espace == Espace::Tor {
+                router_par_tor(ligne);
+                toutes = format!("{FONCTIONS_COUPEES_TOR},{toutes}");
+            }
             ligne.append_switch_with_value(Some(&nom), Some(&toutes.trim_end_matches(',').into()));
             #[cfg(feature = "essais")]
             if let Ok(journal) = std::env::var("NAVIGUATEUR_ESSAI_JOURNAL") {
@@ -158,7 +216,7 @@ wrap_app! {
             }
             // `command_line_args_disabled` a vidé la ligne de commande. On y remet la seule adresse
             // à ouvrir, pour qu'une deuxième instance la transmette à la première.
-            if let Some(url) = premiere_adresse(std::env::args().skip(1)) {
+            if let Some(url) = instance::adresse_demandee() {
                 ligne.append_argument(Some(&url.as_str().into()));
             }
         }
@@ -186,10 +244,13 @@ wrap_browser_process_handler! {
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
-            fenetre::ouvrir(premiere_adresse(std::env::args().skip(1)));
+            fenetre::ouvrir(instance::adresse_demandee());
+            if instance().espace == Espace::Tor {
+                return instance::lancer_tor();
+            }
             #[cfg(feature = "essais")]
             if let Ok(url) = std::env::var("NAVIGUATEUR_ESSAI_EPHEMERE") {
-                fenetre::nouvel_onglet(Contexte::Ephemere, Some(url));
+                fenetre::nouvel_onglet(Contexte::Ephemere, Some(url), String::new());
             }
         }
 
@@ -202,7 +263,8 @@ wrap_browser_process_handler! {
             if let Some(ligne) = ligne {
                 ligne.arguments(Some(&mut arguments));
             }
-            fenetre::nouvel_onglet(Contexte::Comptes, premiere_adresse(arguments.into_iter()));
+            let url = arguments.into_iter().find_map(|a| adresse::externe(&a));
+            fenetre::onglet_externe(url);
             1
         }
     }
@@ -223,6 +285,7 @@ wrap_scheme_handler_factory! {
             let page: &'static [u8] = match url.as_str() {
                 HUB => include_bytes!("hub.html"),
                 HUB_EPHEMERE => include_bytes!("ephemere.html"),
+                HUB_TOR => include_bytes!("tor.html"),
                 _ => return None,
             };
             let flux = stream_reader_create_for_data(page.as_ptr().cast_mut(), page.len())?;
