@@ -45,7 +45,7 @@ async function servir() {
     const hote = `http://${req.headers.host}`;
     demandes.push({ hote, url: req.url, methode: req.method });
     if (req.url === "/vers-autre") return res.writeHead(302, { Location: "http://autre.essai/" }).end();
-    if (req.url.startsWith("/pose/")) res.setHeader("Set-Cookie", `${req.url.slice(6)}=oui; Max-Age=3600`);
+    if (req.url.startsWith("/pose/")) res.setHeader("Set-Cookie", `${req.url.slice(6)}=oui; Max-Age=3600; Path=/`);
     if (req.url === "/fichier") res.setHeader("Content-Disposition", "attachment; filename=fichier.bin");
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     if (req.url === "/clics") return res.end(CLICS);
@@ -61,6 +61,8 @@ async function servir() {
 async function demarrer(reponse, { url, ephemere, env } = {}) {
   const { demandes, port } = await servir();
   const donnees = temporaire();
+  // Un site autorisé s'ouvre en direct : les autres partent sous Tor.
+  if (url) fs.writeFileSync(path.join(donnees, "reglages.txt"), `autorise=${new URL(url).hostname}\n`);
   // Un proxy pris dans l'environnement résoudrait lui-même les noms en `.essai`.
   const proxys = ["http_proxy", "https_proxy", "all_proxy"].flatMap((nom) => [nom, nom.toUpperCase()]);
   const s = await Session.ouvrir(dossier, donnees, url, ephemere, {

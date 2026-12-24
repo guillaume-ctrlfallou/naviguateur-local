@@ -19,6 +19,7 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWrite
 /// Une commande contient au plus 10 000 caractères de saisie, une réponse 20 000 de page.
 const LIGNE_MAX: u64 = 256 * 1024;
 const DELAI_JETON: Duration = Duration::from_secs(5);
+const DELAI_FIN: Duration = Duration::from_millis(300);
 
 #[derive(Serialize, Deserialize)]
 struct Acces {
@@ -78,7 +79,16 @@ where
         });
         loop {
             tokio::select! {
-                () = arret.attendre() => return Ok(()),
+                () = arret.attendre() => {
+                    // Laisse partir la réponse en cours : l'assistant saura que c'est un refus.
+                    let fin = async {
+                        while service.occupe.load(SeqCst) {
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        }
+                    };
+                    let _ = tokio::time::timeout(DELAI_FIN, fin).await;
+                    return Ok(());
+                }
                 flux = ecoute.accepter() => {
                     let service = service.clone();
                     match flux {
