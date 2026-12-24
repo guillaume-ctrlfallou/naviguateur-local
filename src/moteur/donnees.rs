@@ -1,0 +1,113 @@
+//! La base de l'espace Comptes, partagée entre l'interface et les pages internes. Elle n'est jamais
+//! ouverte dans l'instance Tor : rien de ce qui s'y visite ne peut donc y être écrit.
+
+use super::instance::{Espace, instance};
+use super::{HUB, HUB_EPHEMERE, HUB_TOR};
+use crate::pages::{self, Reponse};
+use crate::stockage::Stockage;
+use cef::*;
+use std::sync::Mutex;
+use wrapper::stream_resource_handler::StreamResourceHandler;
+
+static STOCKAGE: Mutex<Option<Stockage>> = Mutex::new(None);
+
+/// Sans base, le navigateur marche encore, mais sans historique ni favoris. Rend l'erreur.
+pub fn ouvrir() -> Option<String> {
+    if instance().espace == Espace::Tor {
+        return None;
+    }
+    match Stockage::ouvrir(&instance().racine) {
+        Ok(stockage) => {
+            *STOCKAGE.lock().expect("aucun fil ne panique ici") = Some(stockage);
+            None
+        }
+        Err(erreur) => Some(erreur.to_string()),
+    }
+}
+
+pub fn avec<T>(action: impl FnOnce(&Stockage) -> rusqlite::Result<T>) -> Option<T> {
+    let garde = STOCKAGE.lock().ok()?;
+    action(garde.as_ref()?)
+        .inspect_err(|erreur| eprintln!("Base de navigation : {erreur}"))
+        .ok()
+}
+
+fn corps(requete: &Request) -> Vec<u8> {
+    let Some(donnees) = requete.post_data() else {
+        return Vec::new();
+    };
+    let mut elements = vec![None; donnees.element_count()];
+    donnees.elements(Some(&mut elements));
+    let mut corps = Vec::new();
+    for element in elements.into_iter().flatten() {
+        let mut morceau = vec![0; element.bytes_count()];
+        let lus = element.bytes(morceau.len(), morceau.as_mut_ptr());
+        corps.extend_from_slice(&morceau[..lus]);
+    }
+    corps
+}
+
+fn reponse(
+    statut: i32,
+    corps: &[u8],
+    entetes: Option<CefStringMultimap>,
+) -> Option<ResourceHandler> {
+    // CEF copie les octets.
+    let flux = stream_reader_create_for_data(corps.as_ptr().cast_mut(), corps.len())?;
+    Some(StreamResourceHandler::new(
+        statut,
+        String::new(),
+        "text/html".into(),
+        entetes,
+        Some(flux),
+    ))
+}
+
+wrap_scheme_handler_factory! {
+    // `comptes` : seuls les onglets de cet espace voient les favoris, l'historique et les réglages.
+    pub struct PagesInternes {
+        comptes: bool,
+    }
+
+    impl SchemeHandlerFactory {
+        // shortcut: les requêtes SQL courtes se font sur le fil réseau de CEF. Les déplacer dans
+        // `ResourceHandler::open` si une page met du temps à s'ouvrir avec un gros historique.
+        fn create(
+            &self,
+            _navigateur: Option<&mut Browser>,
+            _cadre: Option<&mut Frame>,
+            _schema: Option<&CefString>,
+            requete: Option<&mut Request>,
+        ) -> Option<ResourceHandler> {
+            let requete = requete?;
+            let url = CefString::from(&requete.url()).to_string();
+            match url.as_str() {
+                HUB => {
+                    let favoris = self.comptes.then(|| avec(pages::favoris_du_hub)).flatten();
+                    let liste = favoris
+                        .filter(|liste| !liste.is_empty())
+                        .map(|liste| format!("<h2>Favoris</h2>\n<ul>\n{liste}</ul>"))
+                        .unwrap_or_default();
+                    let hub = include_str!("hub.html").replace("<!--favoris-->", &liste);
+                    return reponse(200, hub.as_bytes(), None);
+                }
+                HUB_EPHEMERE => return reponse(200, include_bytes!("ephemere.html"), None),
+                HUB_TOR => return reponse(200, include_bytes!("tor.html"), None),
+                _ => {}
+            }
+            if !self.comptes {
+                return None;
+            }
+            let methode = CefString::from(&requete.method()).to_string();
+            let corps = corps(requete);
+            match avec(|s| pages::repondre(s, &instance().racine, &methode, &url, &corps))?? {
+                Reponse::Page(html) => reponse(200, html.as_bytes(), None),
+                Reponse::Redirection(vers) => {
+                    let mut entetes = CefStringMultimap::new();
+                    entetes.append("Location", &vers);
+                    reponse(303, b" ", Some(entetes))
+                }
+            }
+        }
+    }
+}

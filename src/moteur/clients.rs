@@ -1,6 +1,8 @@
 //! Réactions aux événements des pages. Les gestionnaires n'ont pas d'état : CEF peut les libérer
 //! sur un autre fil que celui de l'interface.
 
+use super::instance::{Espace, instance};
+use super::telechargements::Telechargements;
 use super::{fenetre, permissions};
 use crate::adresse;
 use cef::*;
@@ -25,6 +27,10 @@ wrap_client! {
             Some(Telechargements::new())
         }
 
+        fn find_handler(&self) -> Option<FindHandler> {
+            Some(Recherche::new())
+        }
+
         fn focus_handler(&self) -> Option<FocusHandler> {
             Some(Focus::new())
         }
@@ -42,7 +48,8 @@ wrap_client! {
         }
 
         fn permission_handler(&self) -> Option<PermissionHandler> {
-            Some(permissions::Permissions::new())
+            // Sous Tor, rien n'est demandé : sans gestionnaire, le style Alloy refuse tout.
+            (instance().espace != Espace::Tor).then(permissions::Permissions::new)
         }
 
         fn request_handler(&self) -> Option<RequestHandler> {
@@ -74,63 +81,64 @@ wrap_display_handler! {
             fenetre::titre_change(navigateur, texte(titre));
         }
 
+        fn on_favicon_urlchange(
+            &self,
+            navigateur: Option<&mut Browser>,
+            icones: Option<&mut CefStringList>,
+        ) {
+            let url = icones.and_then(|i| std::mem::take(i).into_iter().next());
+            let Some(navigateur) = navigateur else { return };
+            let (Some(url), Some(hote)) = (url, navigateur.host()) else { return };
+            let mut suite = Icone::new(navigateur.identifier());
+            hote.download_image(Some(&url.as_str().into()), 1, 16, 0, Some(&mut suite));
+        }
+
+        fn on_media_access_change(
+            &self,
+            navigateur: Option<&mut Browser>,
+            video: i32,
+            audio: i32,
+        ) {
+            fenetre::capture(navigateur, video == 1 || audio == 1);
+        }
+
         fn on_fullscreen_mode_change(&self, navigateur: Option<&mut Browser>, plein_ecran: i32) {
             fenetre::plein_ecran(navigateur, plein_ecran == 1);
         }
     }
 }
 
-wrap_download_handler! {
-    struct Telechargements;
+wrap_download_image_callback! {
+    struct Icone {
+        navigateur: i32,
+    }
 
-    impl DownloadHandler {
-        // Le crate `cef` répond non par défaut : sans ceci, tout téléchargement est annulé.
-        fn can_download(
+    impl DownloadImageCallback {
+        fn on_download_image_finished(
             &self,
-            _navigateur: Option<&mut Browser>,
             _url: Option<&CefString>,
-            _methode: Option<&CefString>,
-        ) -> i32 {
-            1
-        }
-
-        fn on_before_download(
-            &self,
-            _navigateur: Option<&mut Browser>,
-            _element: Option<&mut DownloadItem>,
-            _nom: Option<&CefString>,
-            suite: Option<&mut BeforeDownloadCallback>,
-        ) -> i32 {
-            // Toujours demander où enregistrer : aucun site ne dépose un fichier en silence.
-            if let Some(suite) = suite {
-                suite.cont(None, 1);
-            }
-            1
-        }
-
-        fn on_download_updated(
-            &self,
-            _navigateur: Option<&mut Browser>,
-            element: Option<&mut DownloadItem>,
-            _suite: Option<&mut DownloadItemCallback>,
+            _statut: i32,
+            image: Option<&mut Image>,
         ) {
-            let Some(element) = element else { return };
-            let chemin = CefString::from(&element.full_path()).to_string();
-            if chemin.is_empty() {
-                return;
-            }
-            let nom = chemin.rsplit(['/', '\\']).next().unwrap_or_default();
-            let etat = if element.is_complete() == 1 {
-                format!("Téléchargé : {chemin}")
-            } else if element.is_canceled() == 1 || element.is_interrupted() == 1 {
-                format!("Téléchargement interrompu : {nom}")
-            } else {
-                match element.percent_complete() {
-                    ..0 => format!("Téléchargement : {nom}"),
-                    pourcent => format!("Téléchargement : {nom} ({pourcent} %)"),
-                }
-            };
-            fenetre::statut(&etat);
+            fenetre::icone(self.navigateur, image);
+        }
+    }
+}
+
+wrap_find_handler! {
+    struct Recherche;
+
+    impl FindHandler {
+        fn on_find_result(
+            &self,
+            navigateur: Option<&mut Browser>,
+            _id: i32,
+            total: i32,
+            _cadre: Option<&Rect>,
+            rang: i32,
+            _fini: i32,
+        ) {
+            fenetre::resultat_recherche(navigateur, rang, total);
         }
     }
 }

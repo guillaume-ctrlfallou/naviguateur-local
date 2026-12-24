@@ -27,6 +27,8 @@ adblock = { version = "=0.14.0", default-features = false, features = ["embedded
 # Version figée : voir « Version de CEF » dans CLAUDE.md avant d'y toucher.
 cef = { version = "=156.7.0", default-features = false, features = ["sandbox"] }
 url = "2"
+# SQLite compilé avec l'application. Même version que celle d'Arti : le dépôt ne peut en lier qu'une.
+rusqlite = { version = "=0.42.0", default-features = false, features = ["bundled"] }
 
 [profile.release]
 strip = true

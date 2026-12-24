@@ -1,13 +1,15 @@
-//! Autorisations par site : caméra, micro, position, etc.
+//! Autorisations par site : caméra, micro, notifications, etc.
 //!
 //! Le réglage enregistré par Chromium dans le profil est la seule source de vérité : on le lit et
 //! on l'écrit, sans en garder de copie. Dans un espace en mémoire, il disparaît avec lui.
 //! Tout ce qui n'est pas dans `AUTORISATIONS` est refusé, dont le partage d'écran : CEF n'offre pas
-//! de choix de la fenêtre à montrer.
+//! de choix de la fenêtre à montrer. La position aussi : sous Linux, Chromium la demande à un
+//! service de Google, qui refuse sans clé et recevrait les réseaux Wi-Fi voisins.
 
 use super::fenetre;
+use super::instance::{Espace, instance};
 use cef::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 use url::Url;
 
@@ -21,7 +23,7 @@ struct Autorisation {
     invite: Bit,
 }
 
-const AUTORISATIONS: [Autorisation; 7] = [
+const AUTORISATIONS: [Autorisation; 6] = [
     Autorisation {
         nom: "Caméra",
         reglage: ContentSettingTypes::MEDIASTREAM_CAMERA,
@@ -31,11 +33,6 @@ const AUTORISATIONS: [Autorisation; 7] = [
         nom: "Micro",
         reglage: ContentSettingTypes::MEDIASTREAM_MIC,
         invite: Bit::MIC_STREAM,
-    },
-    Autorisation {
-        nom: "Position",
-        reglage: ContentSettingTypes::GEOLOCATION,
-        invite: Bit::GEOLOCATION,
     },
     Autorisation {
         nom: "Notifications",
@@ -61,7 +58,7 @@ const AUTORISATIONS: [Autorisation; 7] = [
 
 const CAMERA: Autorisation = AUTORISATIONS[0];
 const MICRO: Autorisation = AUTORISATIONS[1];
-const POPUPS: Autorisation = AUTORISATIONS[6];
+const POPUPS: Autorisation = AUTORISATIONS[5];
 
 #[derive(Clone)]
 enum Suite {
@@ -91,7 +88,7 @@ pub enum Reponse {
 thread_local! {
     static DEMANDES: RefCell<Vec<Demande>> = RefCell::default();
     /// Demande affichée et moment où elle est apparue.
-    static AFFICHEE: RefCell<Option<Instant>> = const { RefCell::new(None) };
+    static AFFICHEE: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 /// Un site peut faire surgir la demande sous un clic déjà parti : on ignore les premiers instants.
@@ -134,13 +131,13 @@ pub fn montrer() {
             .find(|d| Some(d.navigateur) == id)
             .map(Demande::question)
     });
-    AFFICHEE.replace(texte.as_ref().map(|_| Instant::now()));
+    AFFICHEE.set(texte.as_ref().map(|_| Instant::now()));
     fenetre::montrer_demande(texte.as_deref());
     #[cfg(feature = "essais")]
     if texte.is_some()
         && let Ok(reponse) = std::env::var("NAVIGUATEUR_ESSAI_AUTORISATION")
     {
-        AFFICHEE.replace(Instant::now().checked_sub(DELAI_ANTI_PIEGE));
+        AFFICHEE.set(Instant::now().checked_sub(DELAI_ANTI_PIEGE));
         repondre(match reponse.as_str() {
             "autoriser" => Reponse::Autoriser,
             _ => Reponse::Bloquer,
@@ -174,8 +171,9 @@ impl Demande {
 
 /// Réponse de l'utilisateur à la demande affichée.
 pub fn repondre(reponse: Reponse) {
-    let prete =
-        AFFICHEE.with_borrow(|a| a.is_some_and(|debut| debut.elapsed() >= DELAI_ANTI_PIEGE));
+    let prete = AFFICHEE
+        .get()
+        .is_some_and(|debut| debut.elapsed() >= DELAI_ANTI_PIEGE);
     if !prete {
         return;
     }
@@ -227,7 +225,7 @@ pub fn oublier(navigateur: i32, url: Option<&str>) {
 fn ajouter(demande: Demande) {
     DEMANDES.with_borrow_mut(|d| d.push(demande));
     // Une seconde demande ne remplace pas celle que l'utilisateur est en train de lire.
-    if AFFICHEE.with_borrow(Option::is_none) {
+    if AFFICHEE.get().is_none() {
         montrer();
     }
 }
@@ -348,6 +346,10 @@ pub fn menu_du_site() -> Option<MenuModel> {
     menu.add_separator();
     for (i, quoi) in AUTORISATIONS.into_iter().enumerate() {
         let i = i as i32;
+        // Sous Tor, tout le reste est refusé sans demander.
+        if instance().espace == Espace::Tor && quoi.reglage != POPUPS.reglage {
+            continue;
+        }
         let actuel = lire(&contexte, &page, &page, quoi);
         let sous_menu = menu.add_sub_menu(100 + i, Some(&quoi.nom.into()))?;
         for (j, (nom, valeur)) in CHOIX.into_iter().enumerate() {
@@ -388,4 +390,9 @@ wrap_menu_model_delegate! {
             fenetre::statut("Autorisation modifiée. Rechargez la page pour l'appliquer.");
         }
     }
+}
+
+/// À appeler avant la fin de CEF : toutes ses références doivent être rendues.
+pub fn arreter() {
+    drop(DEMANDES.take());
 }

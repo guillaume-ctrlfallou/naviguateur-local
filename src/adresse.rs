@@ -62,6 +62,19 @@ pub fn sans_identifiants(url: &str) -> String {
     }
 }
 
+/// Texte venu d'un site ou d'un nom de fichier : sans caractères de contrôle ni d'inversion du
+/// sens d'écriture, qui permettraient de falsifier l'interface.
+pub fn nettoyer(texte: &str, max: usize) -> String {
+    let mut propre = texte.chars().filter(|c| {
+        !c.is_control() && !matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+    });
+    let mut court: String = propre.by_ref().take(max).collect();
+    if propre.next().is_some() {
+        court.push('…');
+    }
+    court
+}
+
 fn sans_schema(saisie: &str) -> Option<String> {
     if saisie.contains(char::is_whitespace) || saisie.contains('@') {
         return None;
@@ -156,6 +169,13 @@ mod tests {
         ] {
             assert_eq!(sans_identifiants(url), attendu);
         }
+    }
+
+    #[test]
+    fn texte_nettoye() {
+        assert_eq!(nettoyer("facture\u{202E}fdp.exe\n", 50), "facturefdp.exe");
+        assert_eq!(nettoyer("abcdef", 3), "abc…");
+        assert_eq!(nettoyer("abc", 3), "abc");
     }
 
     #[test]
