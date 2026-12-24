@@ -110,6 +110,8 @@ jobs:
       - run: python outils/empaqueter.py compilation --cible windows64 --dossier .cache/cef-build
       - run: cargo build --release --lib --locked
       - run: cargo build --release --locked -p naviguateur-tor
+      # Windows ne déplace pas un dossier ouvert : l'installation s'y essaie pour de vrai.
+      - run: cargo test --release --locked -p naviguateur-maj
       - run: python outils/empaqueter.py paquet --cible windows64 --binaires target/release --sortie dist
       - run: cargo build --release --lib --locked --features essais --target-dir target-essais
       - run: |

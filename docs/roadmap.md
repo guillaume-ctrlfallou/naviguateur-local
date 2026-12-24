@@ -51,7 +51,7 @@ Le résultat est comparé à Brave et à Tor Browser, sans promettre leur niveau
 - [ ] À essayer sur un vrai PC : caméra et micro, notifications Windows, impression, lecteur d'écran.
 - [x] Profils et réglages par service.
 - [x] Avertissement avant un site dangereux, avec une liste publique gardée sur le PC. Elle reconnaît environ un faux site récent sur quatre (voir l'architecture).
-- [ ] Mises à jour signées : la vérification est faite, il reste l'installation, l'adresse publique et la clé.
+- [ ] Mises à jour signées : la vérification et l'échange des dossiers sont écrits, il reste à les brancher, l'adresse publique et la clé.
 - [ ] Passkey Google sur un vrai PC, Tor par défaut.
 - [ ] Non prévu pour l'instant, à décider : restauration des onglets au démarrage, suggestions dans la barre d'adresse.
 

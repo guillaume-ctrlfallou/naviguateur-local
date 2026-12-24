@@ -1,5 +1,8 @@
-//! Recherche et téléchargement d'une mise à jour signée (TUF). Rien n'est installé ici, et rien
-//! n'appelle encore ce code : il manque la clé de Guillaume et l'adresse de publication.
+//! Mise à jour signée (TUF) : recherche et téléchargement ici, installation dans `installation`.
+//!
+//! Rien n'appelle encore ce code : il manque la clé de Guillaume et l'adresse de publication.
+
+pub mod installation;
 
 use std::path::{Path, PathBuf};
 use tough::{Prefix, Repository, RepositoryLoader, TargetName};

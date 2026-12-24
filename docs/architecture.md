@@ -105,7 +105,10 @@ L'instance Comptes tient la fenêtre et la barre d'onglets. Elle lance l'instanc
 **Google**
 - Google a annoncé [bloquer la connexion dans les applications CEF](https://developers.googleblog.com/en/guidance-to-developers-affected-by-our-effort-to-block-less-secure-browsers-and-applications/) à partir de 2021. La situation actuelle pour CEF est **non confirmée**.
 - Avec un autre moteur basé sur Chromium, un développeur rapporte que [l'identité réelle passe et que l'imitation de Chrome est refusée](https://github.com/MasonKimball05/Eclipse/issues/69), avec un blocage ensuite à la passkey.
-- Essai de Guillaume sous Windows 11 : la connexion Google passe avec le mot de passe et survit au redémarrage. Avec une passkey, elle échoue. Cause **non établie**. Le moteur n'est pas en cause en général : dans nos onglets, créer puis utiliser une passkey marche avec un authentificateur simulé, la fenêtre de passkey de Chromium s'affiche sous Linux, et celle de Windows s'ouvre sur Windows Server 2025, où Chromium [passe la main à Windows](https://github.com/chromium/chromium/blob/main/device/fido/win/authenticator.cc), téléphone compris. Une passkey gardée dans le gestionnaire de mots de passe de Google n'est accessible que dans Chrome ou par le téléphone. `chrome://device-log` montre la raison exacte d'un échec.
+- Essai de Guillaume sous Windows 11 : la connexion Google passe avec le mot de passe et survit au redémarrage. Avec une passkey, Windows affiche une erreur sur la page où l'on tape son adresse, alors que la passkey marche dans Edge et Chrome. Cause **non établie**. Le moteur n'est pas en cause en général : dans nos onglets, créer puis utiliser une passkey marche avec un authentificateur simulé, et la fenêtre de Windows s'ouvre sur Windows Server 2025, où Chromium [passe la main à Windows](https://github.com/chromium/chromium/blob/main/device/fido/win/authenticator.cc), téléphone compris.
+  - Piste principale : sur cette page, Google propose la passkey sous le champ d'adresse et demande en même temps une clé dérivée (extension PRF). Sur certains PC, [Windows Hello refuse alors avec la même erreur](https://issues.chromium.org/issues/572750567) (0x8009000B, vu aussi dans Chrome), et la même passkey marche en tapant d'abord l'adresse.
+  - Piste écartée : [Electron](https://github.com/electron/electron/pull/56372) ouvre la fenêtre de Windows dès le chargement de la page. CEF non : mesuré sur Windows Server 2025, sans passkey enregistrée, la demande reste en attente comme dans Chrome.
+  - Lire la raison exacte : `chrome://device-log` ne s'ouvre pas depuis notre barre d'adresse. Le journal de Windows `Microsoft-Windows-WebAuthN/Operational` la donne, essais passés compris.
 - Safe Browsing est [réservé à un usage non commercial](https://developers.google.com/safe-browsing/reference/Appropriate.Usage), sauf accord.
 
 **Tor**
@@ -170,7 +173,8 @@ Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mise
 
 - **Fait :** le crate `maj` cherche une version plus récente et la télécharge. Ses essais prouvent qu'il refuse un paquet ou des métadonnées modifiés, une autre clé, une publication périmée et un retour à une ancienne version. Il n'est pas livré et rien ne l'appelle.
 - **Une date limite signée** empêche de cacher une mise à jour en resservant l'ancienne publication. En échange, il faut signer de nouveau avant chaque échéance, même sans nouvelle version.
-- **À faire :** l'installation (remplacer les fichiers alors que le navigateur est ouvert, et revenir en arrière si la nouvelle version ne démarre pas), puis le bouton dans l'interface. Pour publier, l'outil `tuftool` du même projet crée les clés et signe : nous n'écrivons pas cette partie.
+- **Installation :** le nouveau dossier est extrait à côté, puis échangé avec l'ancien par renommage. Si la nouvelle version ne démarre pas, l'ancienne est remise en place. Sous Linux dans `/opt`, le dossier appartient à root : le navigateur ne pourra que signaler la mise à jour.
+- **À faire :** le brancher au démarrage du navigateur, quand aucune autre fenêtre n'est ouverte, retenir une version refusée pour ne pas la réessayer, et l'afficher dans l'interface. Si une nouvelle version a déjà converti la base de données avant d'échouer, l'ancienne devra savoir la lire. Pour publier, l'outil `tuftool` du même projet crée les clés et signe : nous n'écrivons pas cette partie.
 - **Il faut Guillaume pour :** garder la clé de signature hors ligne, et choisir une adresse publique, car le dépôt est privé.
 
 ## Modèle de menace
@@ -196,7 +200,7 @@ Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mise
 | Tor par défaut au démarrage | V1, si l'essai de fuite reste bon |
 | WebSockets des traqueurs, séparation des circuits par site | Avant la V1 |
 | Moteur de recherche par défaut (DuckDuckGo proposé) | Avant la V1 |
-| Passkey Google refusée sur le PC d'essai : lire `chrome://device-log`. Une fenêtre à part de style Chrome n'est plus la piste | Avant la V1 |
+| Passkey Google refusée sur le PC d'essai : essayer en tapant d'abord l'adresse, sinon lire le journal WebAuthN de Windows. Une fenêtre à part de style Chrome n'est plus la piste | Avant la V1 |
 | Protection contre l'hameçonnage et les fichiers malveillants (Safe Browsing est coupé) | Avant la V1 |
 | Adresse publique des mises à jour et garde de la clé de signature | Avant la première version publiée |
 | Licence open source du projet | Avant de rendre le dépôt public |
