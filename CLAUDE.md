@@ -4,7 +4,7 @@ Navigateur de bureau local (Windows et Linux), gratuit et open source : applicat
 
 ## État
 
-Proto 1 intégré à `main`. YouTube et la connexion Google par mot de passe marchent sur le PC de Guillaume. Il reste des essais sur un vrai PC (voir `docs/roadmap.md`), et la passkey est reportée avant la V1. Proto 2 demandé par Guillaume et en cours (Tor, blocage, bascule vers Comptes). **La V1 ne démarre que lorsque Guillaume le demande.** Mettre cette section à jour à chaque changement d'étape.
+Proto 1 intégré à `main`. YouTube et la connexion Google par mot de passe marchent sur le PC de Guillaume. Il reste des essais sur un vrai PC (voir `docs/roadmap.md`), et la passkey est reportée avant la V1. Proto 2 demandé par Guillaume et en cours (Tor, blocage, bascule vers Comptes). V1 démarrée le 24 décembre 2026 à sa demande : ce qui est fait et ce qui reste est dans la roadmap. Mettre cette section à jour à chaque changement d'étape.
 
 ## À lire avant de travailler
 
@@ -45,6 +45,8 @@ En cas de contradiction, la roadmap et l'architecture l'emportent sur le cahier 
 - **Vidéos saccadées sous NVIDIA :** la limite d'images en arrière-plan du pilote touche tout exécutable sans fiche à son nom, donc aussi une copie renommée. Voir `outils/fiche-nvidia.ps1`.
 - **Tor :** Chromium ne gère pas l'authentification SOCKS5, et les adresses locales contournent le proxy par défaut.
 - **Filtre de requêtes :** le contexte global de CEF n'accepte pas de `RequestContextHandler`, et il écrit sur le disque même sans `cache_path`. Passer par un contexte partagé (Comptes) ou en mémoire (Tor).
+- **rusqlite et Arti :** les deux lient la même bibliothèque SQLite, et Cargo n'en accepte qu'une. Monter rusqlite seulement avec Arti.
+- **Fermer un onglet :** CEF interrompt ses téléchargements sans prévenir. Passer par `fermer_page`.
 - **`transition_type()` du crate `cef` :** ne pas l'appeler. CEF y ajoute des drapeaux que l'énumération Rust ne connaît pas, ce qui est un comportement indéfini.
 
 Les sources sont dans `docs/architecture.md`.

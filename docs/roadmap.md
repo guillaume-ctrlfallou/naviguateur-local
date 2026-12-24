@@ -1,6 +1,6 @@
 # Roadmap
 
-Étape en cours : **proto 2**. Le code du proto 1 est intégré à `main`, une partie de ses essais sur un vrai PC reste à faire.
+Étapes en cours : **proto 2** et **V1**, menées en parallèle à la demande de Guillaume pour approcher de la V3 avant le changement de moteur du 5 janvier 2027. Le code du proto 1 est intégré à `main`, une partie de ses essais sur un vrai PC reste à faire.
 
 L'ordre et le contenu général des étapes viennent de Guillaume. Les critères de réussite et les chiffres sont des propositions à ajuster.
 
@@ -20,7 +20,7 @@ L'ordre et le contenu général des étapes viennent de Guillaume. Les critères
 
 **Ce qui reste à essayer sur un vrai PC :** les 20 sites, la haute résolution, le lecteur d'écran, Wayland.
 
-**Déjà connu :** les vidéos H.264 et le son AAC ne passent pas (voir l'architecture). Les demandes de caméra, micro, position et notifications sont refusées, faute d'écran pour les accorder. Le correcteur orthographique est coupé. La connexion Google marche avec un mot de passe, pas encore avec une passkey.
+**Déjà connu :** les vidéos H.264 et le son AAC ne passent pas (voir l'architecture). Le correcteur orthographique est coupé. La connexion Google marche avec un mot de passe, pas encore avec une passkey.
 
 **Si Google refuse la connexion,** on s'arrête pour en parler avant le proto 2.
 
@@ -43,6 +43,13 @@ Le résultat est comparé à Brave et à Tor Browser, sans promettre leur niveau
 ## V1 bêta : l'expérience d'un navigateur classique
 
 **Contenu :** interface propre, favoris, historique, téléchargements, profils, permissions, anti-pop-up, mise en veille des onglets, réglages par service, mises à jour automatiques signées. Tor devient le mode par défaut une fois le test de fuite réussi.
+
+**État**
+- [x] Interface : onglets avec fermeture et icône, menu, zoom, recherche dans la page.
+- [x] Favoris, historique, téléchargements, permissions par site, pop-ups par site, veille des onglets.
+- [ ] À essayer sur un vrai PC : caméra et micro, notifications Windows, impression, lecteur d'écran.
+- [ ] Profils, réglages par service, mises à jour signées, passkey, Tor par défaut.
+- [ ] Non prévu pour l'instant, à décider : restauration des onglets au démarrage, suggestions dans la barre d'adresse.
 
 **Sortie quand :** les tests des protos passent à chaque version, après 4 semaines d'usage réel sans perte de données.
 

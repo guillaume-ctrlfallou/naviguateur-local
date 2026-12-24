@@ -153,6 +153,7 @@ mod tests {
         Reglages {
             bascule,
             autorises: vec!["forum.fr".into()],
+            ..Reglages::default()
         }
     }
 
