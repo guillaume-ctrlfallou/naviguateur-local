@@ -1,0 +1,57 @@
+# Roadmap
+
+Étape en cours : **avant le proto 1**, en attente du lancement par Guillaume.
+
+L'ordre et le contenu général des étapes viennent de Guillaume. Les critères de réussite et les chiffres sont des propositions à ajuster.
+
+## Proto 1 : un navigateur qui marche
+
+**Contenu :** fenêtre et onglets en Rust avec CEF, barre d'adresse, retour, rechargement, téléchargement simple, hub minimal (page de nouvel onglet), connexion Google. L'interface est volontairement basique.
+
+**Critères de réussite**
+- [ ] 20 sites courants fonctionnent, dont YouTube, Gmail et Google Docs. Les vidéos qui échouent faute de codec sont listées.
+- [ ] La sandbox est active sous Windows 11 et Ubuntu LTS, et le navigateur refuse de démarrer sans elle.
+- [ ] La connexion Google va jusqu'au bout, passkey comprise, et survit à un redémarrage et à une mise à jour du moteur.
+- [ ] Deux contextes ne partagent ni cookies ni stockage.
+- [ ] Un nouveau build du moteur est intégré, testé et empaqueté en 48 h maximum.
+- [ ] Le clavier, la haute résolution et un lecteur d'écran sont utilisables, sous X11 et Wayland pour Linux.
+
+**Si Google refuse la connexion,** on s'arrête pour en parler avant le proto 2.
+
+## Proto 2 : Tor, protections et bascule Google
+
+**Contenu :** espace Tor dans une instance séparée, blocage des traqueurs, passage entre les espaces Tor et Comptes avec trois réglages (demander, compte, Tor).
+
+**Critères de réussite**
+- [ ] Aucune connexion directe ne sort de l'espace Tor : DNS, WebRTC, adresses locales, trafic de fond. La preuve est faite au niveau du système.
+- [ ] Quand Tor est coupé en pleine navigation, la page affiche une erreur et rien ne part en direct.
+- [ ] YouTube s'ouvre connecté depuis le hub. Une redirection venue d'une page Tor demande toujours l'accord.
+- [ ] Aucun cookie ne passe d'un espace à l'autre.
+- [ ] Le blocage couvre toutes les requêtes, y compris celles des service workers, et ne fait aucune requête DNS lui-même.
+- [ ] La mémoire des deux instances est mesurée. L'objectif de performance de la V1 est fixé à partir de là.
+
+Le résultat est comparé à Brave et à Tor Browser, sans promettre leur niveau. **Si le test de fuite échoue,** on en parle. La solution de repli proposée est d'ouvrir Tor Browser à part.
+
+## V1 bêta : l'expérience d'un navigateur classique
+
+**Contenu :** interface propre, favoris, historique, téléchargements, profils, permissions, anti-pop-up, mise en veille des onglets, réglages par service, mises à jour automatiques signées. Tor devient le mode par défaut une fois le test de fuite réussi.
+
+**Sortie quand :** les tests des protos passent à chaque version, après 4 semaines d'usage réel sans perte de données.
+
+La V1 sort en bêta et affiche qu'elle n'a pas été auditée. Sans certificat, Windows peut afficher un avertissement à l'installation.
+
+## V2 : confort
+
+**Contenu :** panneau latéral, thèmes, tableau des ressources façon Opera GX, compte Microsoft, réglages fins par site.
+
+**Sortie quand :** aucune perte de performance ou de protection face à la V1.
+
+## V3 : mots de passe et IA
+
+**Contenu :** gestionnaire de mots de passe local, serveur MCP pour Claude, journal des actions et bouton d'arrêt. [Kitesurf](https://blog.cloudflare.com/kitesurf/) sert de référence pour la navigation par IA. Il ne remplace pas le moteur, car il ne gère ni la vidéo ni les longues sessions connectées.
+
+**Sortie quand :** les tests d'attaque et de pages piégées passent. Le gestionnaire de mots de passe reste marqué expérimental tant qu'il n'est pas audité, et sa publication est rediscutée avant.
+
+## Plus tard, à rediscuter
+
+Extensions tierces, synchronisation chiffrée, vidéos protégées (Netflix).
