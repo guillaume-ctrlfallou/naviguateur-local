@@ -697,7 +697,9 @@ impl Dom {
             nodes
                 .attributes
                 .get(i)?
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .find(|a| chaine(a[0]).eq_ignore_ascii_case(nom))
                 .map(|a| chaine(a[1]))
         };
