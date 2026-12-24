@@ -44,6 +44,8 @@ CIBLES = ("linux64", "windows64")
 PUBLICATION = RACINE / "maj" / "publication"
 FICHIERS_PUBLICATION = ("racine.json", "adresse.txt")
 
+NOMS_LICENCES = ("LICEN", "COPYING", "COPYRIGHT", "NOTICE", "UNLICENSE")
+
 # Programmes livrés à côté du navigateur : service Tor, mises à jour, passerelle de Claude.
 ANNEXES = ("tor", "maj", "mcp")
 
@@ -245,6 +247,30 @@ def compilation(cible, dossier):
     print(f"CEF_PATH prêt : {dossier}")
 
 
+def licences_rust(cible):
+    """Licences des bibliothèques Rust, chaque texte une seule fois."""
+    plateforme = {"linux64": "x86_64-unknown-linux-gnu", "windows64": "x86_64-pc-windows-msvc"}[cible]
+    # La liste compte aussi quelques outils de compilation : trop de licences ne nuit pas.
+    paquets = json.loads(subprocess.run(
+        ["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", plateforme],
+        cwd=RACINE, check=True, stdout=subprocess.PIPE).stdout)["packages"]
+    liste, textes = [], {}
+    for p in sorted(paquets, key=lambda p: (p["name"], p["version"])):
+        if p["source"] is None:
+            continue
+        nom = f"{p['name']} {p['version']}"
+        # Des bibliothèques ne joignent pas le texte : leur licence et leur adresse le désignent.
+        auteurs = ", ".join(p["authors"])
+        liste.append(" ; ".join(x for x in (nom, p["license"], auteurs, p["repository"]) if x))
+        for fichier in sorted(Path(p["manifest_path"]).parent.iterdir()):
+            if fichier.is_file() and fichier.name.upper().startswith(NOMS_LICENCES):
+                texte = fichier.read_text(encoding="utf-8", errors="replace").strip()
+                textes.setdefault(texte, []).append(nom)
+    trait = "\n\n" + "=" * 80 + "\n"
+    return "\n".join(liste) + "".join(
+        f"{trait}{', '.join(noms)}\n\n{texte}" for texte, noms in textes.items()) + "\n"
+
+
 def assembler(cible, cef, binaires, dossier):
     """Copie le moteur extrait (`cef`) et notre binaire dans `dossier`."""
     for source in (cef / "Release", cef / "Resources"):
@@ -259,6 +285,7 @@ def assembler(cible, cef, binaires, dossier):
             shutil.copy2(cef / nom, dossier / nom)
     # LICENSE.txt est celle de CEF.
     shutil.copy2(RACINE / "LICENSE", dossier / "LICENSE-naviguateur.txt")
+    (dossier / "LICENCES-rust.txt").write_text(licences_rust(cible), encoding="utf-8")
 
     if cible == "linux64":
         for nom in ("naviguateur", *(f"naviguateur-{a}" for a in ANNEXES)):

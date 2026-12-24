@@ -250,7 +250,6 @@ La première version qui contient ces deux fichiers doit encore être installée
 | Passkey Google avec Windows Hello : essayer le contournement sur le PC d'essai, sinon lire le journal WebAuthN de Windows | Avant la V1 |
 | Protection contre l'hameçonnage et les fichiers malveillants (Safe Browsing est coupé) | Avant la V1 |
 | Adresse publique des mises à jour et garde de la clé de signature | Avant la première version publiée |
-| Joindre au paquet les licences des bibliothèques Rust (celles de Chromium y sont déjà) | Avant toute distribution |
 | Obligations européennes (CRA), à faire confirmer par un juriste | Avant toute distribution |
 | Format du coffre | V3 |
 | Extensions tierces | Après la V3 |
