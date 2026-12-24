@@ -154,6 +154,8 @@ fn suivre_tor() -> std::io::Result<()> {
         .arg(format!("--port={}", instance().port_tor))
         .arg(donnees)
         .env_remove(VARIABLE_ADRESSE)
+        // Elle couperait la vérification des droits sur les dossiers d'Arti.
+        .env_remove("ARTI_FS_DISABLE_PERMISSION_CHECKS")
         // Le service s'arrête quand ce tuyau se ferme, donc aussi si le navigateur plante.
         .stdin(Stdio::piped())
         .stdout(Stdio::piped());
