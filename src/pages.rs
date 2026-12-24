@@ -11,6 +11,7 @@ use url::form_urlencoded::{Serializer, parse};
 
 use crate::adresse::{self, nettoyer};
 use crate::bascule::SERVICES;
+use crate::maj::{self, Etat as Maj};
 use crate::profils;
 use crate::reglages::{self, Bascule};
 use crate::stockage::{Etat, Stockage};
@@ -20,6 +21,8 @@ pub enum Reponse {
     Redirection(String),
     /// Ouvrir le profil de ce dossier, puis revenir à la page des profils.
     Profil(PathBuf),
+    /// Fermer, installer la version prête et rouvrir.
+    MiseAJour,
 }
 
 const PAGES: [(&str, &str); 5] = [
@@ -93,6 +96,9 @@ pub fn repondre(
             && let Some(dossier) = agir_profils(racine, corps)
         {
             return Ok(Some(Reponse::Profil(dossier)));
+        }
+        if page == "reglages" && parse(corps).any(|p| p.0 == "action" && p.1 == "mettre-a-jour") {
+            return Ok(Some(Reponse::MiseAJour));
         }
         let efface = agir(stockage, racine, page, corps)?;
         let mut suite = Serializer::new(String::new());
@@ -463,6 +469,20 @@ fn etat_danger(racine: &Path) -> String {
     )
 }
 
+fn etat_maj(etat: Maj, autre_profil: bool) -> String {
+    match etat {
+        Maj::Inactive => "<p>Mises à jour automatiques : pas encore en service, téléchargez la nouvelle version à la main.</p>".into(),
+        Maj::Jamais => "<p>Aucune recherche n'a encore abouti. Elle se fait en arrière-plan, au plus une fois par jour.</p>".into(),
+        Maj::AJour => "<p>Le navigateur est à jour. Il cherche une nouvelle version au plus une fois par jour.</p>".into(),
+        Maj::Echec => "<p>La dernière recherche a échoué. Elle recommencera demain. Si cela dure, téléchargez la nouvelle version à la main.</p>".into(),
+        Maj::Disponible(v) => format!("<p>La version {v} est disponible. Ce dossier n'est pas modifiable par le navigateur : téléchargez-la et installez-la à la main.</p>"),
+        Maj::Refusee(v) => format!("<p>La version {v} n'a pas démarré sur ce PC. L'ancienne a été remise en place, et celle-ci ne sera plus proposée.</p>"),
+        Maj::Prete(v) if autre_profil => format!("<p>La version {v} est prête. Fermez les fenêtres des autres profils, puis rechargez cette page pour l'installer.</p>"),
+        Maj::Prete(v) => format!(r#"<p>La version {v} est prête. Le navigateur va se fermer puis se rouvrir, sans vos onglets.</p>
+<form method="post"><button name="action" value="mettre-a-jour">Redémarrer pour mettre à jour</button></form>"#),
+    }
+}
+
 fn page_reglages(racine: &Path) -> String {
     let actuels = reglages::lire(racine);
     let mut html = String::from(
@@ -514,6 +534,12 @@ fn page_reglages(racine: &Path) -> String {
         html,
         "<h2>Sites dangereux</h2>\n<p>{}</p>",
         etat_danger(racine)
+    );
+    let maj = maj::installation().map_or(Maj::Inactive, |i| maj::etat(&i, racine));
+    let _ = writeln!(
+        html,
+        "<h2>Mises à jour</h2>\n{}",
+        etat_maj(maj, maj::autre_profil_ouvert(racine))
     );
     html += "<h2>Sites rouverts dans Comptes</h2>\n";
     if actuels.autorises.is_empty() {
@@ -626,6 +652,19 @@ mod tests {
         reglages::ecrire(&d, &lus).unwrap();
         post(&s, &d, page, "action=retirer&site=a.fr");
         assert_eq!(reglages::lire(&d).autorises, ["b.fr"]);
+
+        // Paquet sans clé ni adresse.
+        assert!(super::page_reglages(&d).contains("pas encore en service"));
+        let prete = |autre| etat_maj(Maj::Prete("1.2.3".into()), autre);
+        assert!(prete(false).contains("<form") && !prete(true).contains("<form"));
+        assert!(
+            repondre(&s, &d, "POST", page, b"action=mettre-a-jour")
+                .unwrap()
+                .is_none()
+        );
+        let corps = format!("jeton={}&action=mettre-a-jour", s.jeton());
+        let reponse = repondre(&s, &d, "POST", page, corps.as_bytes()).unwrap();
+        assert!(matches!(reponse, Some(Reponse::MiseAJour)));
 
         let page = "naviguateur://profils/";
         assert_eq!(post(&s, &d, page, "action=creer&nom=%3Cb%3E"), page);

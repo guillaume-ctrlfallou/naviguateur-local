@@ -3,11 +3,13 @@
 //   node tests-e2e/essais.mjs --refus DOSSIER   (sur une machine sans sandbox utilisable)
 // DOSSIER_ESSAIS est un paquet compilé avec `--features essais`, l'autre est la version distribuée.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { setTimeout as attendre } from "node:timers/promises";
 import { DELAI, Session, WINDOWS, executer, jusqua, lancer, portLibre, portOuvert, relier, rendusConfines, temporaire } from "./outils.mjs";
+import { Publication } from "./tuf.mjs";
 
 const essais = [];
 const essai = (nom, corps) => essais.push([nom, corps]);
@@ -387,6 +389,96 @@ if (premier === "--refus") {
     await s.page(`${SITE}/deux`);
     await autre.fini;
     await s.quitter();
+  });
+
+  essai("une mise à jour signée s'installe sur demande, et l'ancienne revient si la nouvelle est cassée", async () => {
+    const nom = path.basename(path.resolve(premier));
+    // Chemin fixe : sous Ubuntu, le profil AppArmor de la CI l'autorise.
+    const base = path.resolve(premier, "../../dist-maj");
+    const installation = path.join(base, nom);
+    const [donnees, envoi] = [temporaire(), temporaire()];
+    fs.rmSync(installation, { recursive: true, force: true });
+    fs.cpSync(premier, installation, { recursive: true });
+    const version = path.join(installation, "maj", "version.txt");
+    const depart = fs.readFileSync(version, "utf8");
+    const paquet = (v) => `${nom}-${v}${WINDOWS ? ".zip" : ".tar.gz"}`;
+    const tar = WINDOWS ? "C:\\Windows\\System32\\tar.exe" : "/usr/bin/tar";
+    const archiver = (dossier, archive) => execFileSync(tar, ["-cf", archive, "-C", dossier, nom]);
+
+    const publication = new Publication();
+    fs.writeFileSync(path.join(installation, "maj", "racine.json"), publication.racine);
+    fs.writeFileSync(path.join(installation, "maj", "adresse.txt"), await publication.servir());
+    fs.writeFileSync(version, "99.0.1");
+    archiver(base, path.join(envoi, "bonne"));
+    fs.writeFileSync(version, depart);
+    // Un programme qui s'arrête aussitôt en erreur.
+    fs.mkdirSync(path.join(envoi, nom, "maj"), { recursive: true });
+    fs.writeFileSync(path.join(envoi, nom, "maj", "version.txt"), "99.0.0");
+    if (WINDOWS) fs.copyFileSync("C:\\Windows\\System32\\where.exe", path.join(envoi, nom, "naviguateur.exe"));
+    else fs.writeFileSync(path.join(envoi, nom, "naviguateur"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    archiver(envoi, path.join(envoi, "cassee"));
+
+    const etat = path.join(donnees, "maj", "etat.txt");
+    const attendreEtat = (voulu) =>
+      jusqua(`état « ${voulu} »`, () => fs.readFileSync(etat, "utf8") === voulu, 60_000);
+    const reglages = async (s) => {
+      // Pas `/json/new` : cette page serait hors de la fenêtre, et la garderait ouverte.
+      const accueil = await s.page("naviguateur://");
+      await accueil.envoyer("Page.navigate", { url: "naviguateur://reglages/" });
+      return s.page("naviguateur://reglages/");
+    };
+    const redemarrer = async (s, voulue) => {
+      const page = await reglages(s);
+      assert.match(await page.evaluer("document.body.innerText"), new RegExp(`La version ${voulue} est prête`));
+      assert.equal(fs.readFileSync(version, "utf8"), depart, "rien ne s'installe sans clic");
+      page.evaluer("document.querySelector('[value=mettre-a-jour]').click()").catch(() => {});
+      const fin = await Promise.race([s.processus.fini, attendre(DELAI)]);
+      assert.deepEqual(fin, { code: 0, signal: null }, "le navigateur se ferme de lui-même");
+    };
+
+    publication.publier(1, paquet("99.0.0"), path.join(envoi, "cassee"));
+    let s = await Session.ouvrir(installation, donnees);
+    await attendreEtat("prete 99.0.0");
+    await redemarrer(s, "99.0.0");
+    await attendreEtat("refusee 99.0.0");
+    // Rouvert par le programme de mise à jour, avec le même port d'essais.
+    let page = await jusqua("retour de l'ancienne version", () => reglages(s));
+    assert.match(await page.evaluer("document.body.innerText"), /La version 99\.0\.0 n'a pas démarré/);
+    assert.equal(fs.readFileSync(version, "utf8"), depart);
+    const fermer = async () => {
+      for (const c of await s.pages()) await fetch(`http://127.0.0.1:${s.port}/json/close/${c.id}`);
+      await jusqua("fermeture", async () => !(await portOuvert(s.port)));
+      await attendre(1000);
+    };
+    await fermer();
+
+    // Le lendemain, la version refusée n'est plus proposée, ni téléchargée.
+    const hier = () => fs.utimesSync(etat, new Date(), new Date(Date.now() - 25 * 3600_000));
+    const telecharges = () => publication.demandes.filter((d) => d.url.startsWith("/targets/")).length;
+    hier();
+    const avant = telecharges();
+    s = await Session.ouvrir(installation, donnees);
+    await jusqua("nouvelle recherche", () => Date.now() - fs.statSync(etat).mtimeMs < 3600_000);
+    assert.equal(fs.readFileSync(etat, "utf8"), "refusee 99.0.0");
+    assert.equal(telecharges(), avant);
+    await s.quitter();
+
+    hier();
+    publication.publier(2, paquet("99.0.1"), path.join(envoi, "bonne"));
+    s = await Session.ouvrir(installation, donnees);
+    await attendreEtat("prete 99.0.1");
+    await redemarrer(s, "99.0.1");
+    page = await jusqua("nouvelle version ouverte", () => reglages(s));
+    assert.match(await page.evaluer("document.body.innerText"), /Le navigateur est à jour/);
+    assert.equal(fs.readFileSync(version, "utf8"), "99.0.1");
+    await jusqua("ancienne version effacée", () => fs.readdirSync(base).length === 1);
+    await fermer();
+
+    // Rien ne dit qui demande, ni avec quelle version.
+    const entetes = new Set(publication.demandes.flatMap((d) => Object.keys(d.entetes)));
+    assert.deepEqual([...entetes].sort(), ["accept", "host"]);
+    assert(publication.demandes.every((d) => !d.url.includes("?")));
+    for (const d of [installation, envoi]) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
   });
 
   if (second) {

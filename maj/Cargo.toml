@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 # Client TUF : signatures, retour en arrière et métadonnées périmées sont vérifiés par lui, pas par nous.
 tough = { version = "=0.24.1", features = ["http"] }
+tokio = { version = "1", features = ["rt"] }
 url = "2"
 
 [dev-dependencies]

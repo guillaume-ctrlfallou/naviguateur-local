@@ -66,11 +66,12 @@ python3 outils/empaqueter.py --test
 
 # Version distribuée
 cargo build --release --locked && cargo build --release --locked -p naviguateur-tor
+cargo build --release --locked -p naviguateur-maj
 python3 outils/empaqueter.py paquet --cible linux64 --binaires target/release --sortie dist
 
 # Version d'essais : port de débogage, jamais distribuée
 cargo build --release --locked --features essais --target-dir target-essais
-cp target/release/naviguateur-tor target-essais/release/
+cp target/release/naviguateur-{tor,maj} target-essais/release/
 python3 outils/empaqueter.py paquet --cible linux64 --binaires target-essais/release --sortie dist-essais
 
 # Essais de bout en bout, sans être root (la sandbox l'exige)

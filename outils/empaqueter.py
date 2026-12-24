@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -39,6 +40,9 @@ Licence annoncée par les auteurs : https://easylist.to/pages/licence.html
 Attribution-ShareAlike 3.0, https://creativecommons.org/licenses/by-sa/3.0/).
 """
 CIBLES = ("linux64", "windows64")
+# Clés publiques (racine TUF) et adresse des mises à jour. Absentes, le navigateur ne cherche rien.
+PUBLICATION = RACINE / "maj" / "publication"
+FICHIERS_PUBLICATION = ("racine.json", "adresse.txt")
 
 # Fichiers dont l'absence rend le paquet inutilisable.
 COMMUNS = ("icudtl.dat", "resources.pak", "chrome_100_percent.pak",
@@ -191,6 +195,15 @@ def copier_listes(epingle, dossier, cache=CACHE_LISTES):
         ATTRIBUTION.format(commit=commit, depot=DEPOT_LISTES), encoding="utf-8", newline="\n")
 
 
+def copier_publication(source, version, dossier):
+    """Écrit la version et, si elles existent, la clé publique et l'adresse des mises à jour."""
+    dossier.mkdir()
+    (dossier / "version.txt").write_text(version + "\n", encoding="utf-8", newline="\n")
+    if any((source / nom).exists() for nom in FICHIERS_PUBLICATION):
+        for nom in FICHIERS_PUBLICATION:
+            shutil.copyfile(exiger(source / nom), dossier / nom)
+
+
 def exiger(chemin):
     if not chemin.is_file():
         raise Erreur(f"fichier attendu absent : {chemin}")
@@ -245,13 +258,13 @@ def assembler(cible, cef, binaires, dossier):
     shutil.copy2(RACINE / "LICENSE", dossier / "LICENSE-naviguateur.txt")
 
     if cible == "linux64":
-        for nom in ("naviguateur", "naviguateur-tor"):
+        for nom in ("naviguateur", "naviguateur-tor", "naviguateur-maj"):
             shutil.copy2(exiger(binaires / nom), dossier / nom)
             (dossier / nom).chmod(0o755)
         shutil.copy2(exiger(RACINE / "outils" / "apparmor" / "naviguateur"),
                      dossier / "naviguateur.apparmor")
     else:
-        for nom in ("naviguateur.dll", "naviguateur-tor.exe"):
+        for nom in ("naviguateur.dll", "naviguateur-tor.exe", "naviguateur-maj.exe"):
             shutil.copy2(exiger(binaires / nom), dossier / nom)
         shutil.copy2(exiger(cef / "Release" / "bootstrap.exe"), dossier / "naviguateur.exe")
         shutil.copy2(exiger(RACINE / "outils" / "naviguateur.exe.manifest"),
@@ -276,6 +289,8 @@ def paquet(cible, binaires, sortie):
             tar.extractall(tmp, filter="data")
         assembler(cible, Path(tmp) / chemin.name.rsplit(".tar.", 1)[0], binaires, dossier)
     copier_listes(json.loads(LISTES.read_text(encoding="utf-8")), dossier / "listes")
+    version = tomllib.loads((RACINE / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
+    copier_publication(PUBLICATION, version, dossier / "maj")
 
     if cible == "linux64":
         # Les .so de CEF sont livrés avec leurs symboles : plus d'un Go pour libcef.
@@ -344,6 +359,21 @@ def autotest():
                 pass
             else:
                 raise AssertionError("un épinglage faux a été accepté")
+    with tempfile.TemporaryDirectory() as tmp:
+        source = Path(tmp) / "publication"
+        source.mkdir()
+        copier_publication(source, "1.2.3", Path(tmp) / "sans")
+        assert [f.name for f in (Path(tmp) / "sans").iterdir()] == ["version.txt"]
+        (source / "racine.json").write_text("{}")
+        try:
+            copier_publication(source, "1.2.3", Path(tmp) / "moitie")
+        except Erreur:
+            pass
+        else:
+            raise AssertionError("une clé sans adresse a été acceptée")
+        (source / "adresse.txt").write_text("https://exemple.fr/")
+        copier_publication(source, "1.2.3", Path(tmp) / "avec")
+        assert len(list((Path(tmp) / "avec").iterdir())) == 3
     epingle = json.loads(LISTES.read_text(encoding="utf-8"))
     assert commit_sur(epingle["commit"]) and set(epingle["fichiers"]) == set(NOMS_LISTES)
     print("Autotest réussi")
