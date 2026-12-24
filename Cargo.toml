@@ -18,6 +18,8 @@ essais = []
 # Version figée : voir « Version de CEF » dans CLAUDE.md avant d'y toucher.
 cef = { version = "=156.7.0", default-features = false, features = ["sandbox"] }
 url = "2"
+# SQLite compilé avec l'application, pour ne pas dépendre de celui du système.
+rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled"] }
 
 [profile.release]
 strip = true
