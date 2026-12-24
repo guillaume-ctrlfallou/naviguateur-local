@@ -88,7 +88,7 @@ L'instance Comptes tient la fenêtre et la barre d'onglets. Elle lance l'instanc
 | Stockage | SQLite via rusqlite, pour l'espace Comptes seul | Utilisé en V1. Sa version suit celle d'Arti : les deux lient la même bibliothèque SQLite |
 | Blocage | [adblock-rust](https://github.com/brave/adblock-rust) (MPL-2.0), listes EasyList et EasyPrivacy épinglées dans `listes.json` | Utilisé. Listes [au choix en GPL 3 ou CC BY-SA 3.0](https://easylist.to/pages/licence.html), donc livrables avec attribution |
 | Client Tor | [Arti](https://arti.torproject.org/FAQs) dans un programme à part, `tor/` | Utilisé au proto 2 |
-| Mises à jour | [tough](https://github.com/awslabs/tough) 0.24, client TUF (MIT ou Apache-2.0) | Vérification écrite et testée (`maj/`), pas encore branchée |
+| Mises à jour | [tough](https://github.com/awslabs/tough) 0.24, client TUF (MIT ou Apache-2.0) | Branché par un programme à part (`maj/`), en attente de l'adresse et de la clé |
 | Licence du projet | GPL 3 ou ultérieure : les versions modifiées et distribuées restent libres, et elle va avec les licences de nos bibliothèques (MIT, Apache-2.0, BSD, MPL-2.0) | Proposée, modifiable par Guillaume tant que le dépôt est privé |
 | Dépendances | cargo-deny, cargo-audit | Dès le premier code |
 | Coffre | Format KeePass (KDBX 4) plutôt que maison | À étudier en V3 |
@@ -183,6 +183,7 @@ Relevées sous Linux avec le journal réseau du moteur, profil neuf, au repos su
 | Préchargement des pages et résolutions DNS anticipées | Coupés |
 | `sb-ssl.google.com` : Safe Browsing, à chaque téléchargement | Coupée : sans clé Google il ne protège pas, mais il enverrait l'adresse et l'empreinte du fichier |
 | `raw.githubusercontent.com` : liste des sites dangereux, au plus toutes les 12 h, sans cookie | Ajoutée : GitHub voit l'adresse IP et l'heure, jamais les sites visités. La fenêtre Tor ne la demande pas |
+| Adresse des mises à jour (à choisir), au plus une fois par jour, par `naviguateur-maj` | Ajoutée, inactive tant que l'adresse et la clé manquent. En direct, comme tout l'espace Comptes, jamais depuis l'instance Tor : le serveur voit l'adresse IP et l'heure, sans identifiant, ni version, ni cookie |
 | Icône de chaque site visité | Gardée : demandée au site lui-même, dans le contexte de l'onglet |
 
 Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mises à jour de composants (`update.googleapis.com`, `redirector.gvt1.com`) y sont demandées à travers Tor.
@@ -204,11 +205,24 @@ Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mise
 
 ## Mises à jour signées
 
-- **Fait :** le crate `maj` cherche une version plus récente et la télécharge. Ses essais prouvent qu'il refuse un paquet ou des métadonnées modifiés, une autre clé, une publication périmée et un retour à une ancienne version. Il n'est pas livré et rien ne l'appelle.
+**Pas encore en service :** il manque l'adresse publique et la clé. Sans elles, le navigateur ne se connecte à rien et la page Réglages le dit.
+
+- **Un programme à part, `naviguateur-maj`,** cherche, vérifie et échange les dossiers. Le navigateur n'embarque donc pas le client TUF, et Windows peut déplacer son dossier une fois qu'il est fermé. Le navigateur lit seulement l'état laissé dans `maj/`, dans le dossier de données.
+- **Recherche :** quelques secondes après le démarrage, puis au plus une fois par jour, démarrages compris, une seule pour tous les profils. Elle s'arrête avec le navigateur.
+- **Vérification :** un paquet ou des métadonnées modifiés, une autre clé, une publication périmée et un retour à une ancienne version sont refusés (essais du crate `maj`).
 - **Une date limite signée** empêche de cacher une mise à jour en resservant l'ancienne publication. En échange, il faut signer de nouveau avant chaque échéance, même sans nouvelle version.
-- **Installation :** le nouveau dossier est extrait à côté, puis échangé avec l'ancien par renommage. Si la nouvelle version ne démarre pas, l'ancienne est remise en place. Sous Linux dans `/opt`, le dossier appartient à root : le navigateur ne pourra que signaler la mise à jour.
-- **À faire :** le brancher au démarrage du navigateur, quand aucune autre fenêtre n'est ouverte, retenir une version refusée pour ne pas la réessayer, et l'afficher dans l'interface. Si une nouvelle version a déjà converti la base de données avant d'échouer, l'ancienne devra savoir la lire. Pour publier, l'outil `tuftool` du même projet crée les clés et signe : nous n'écrivons pas cette partie.
-- **Il faut Guillaume pour :** garder la clé de signature hors ligne, et choisir une adresse publique, car le dépôt est privé.
+- **Installation, seulement après un clic** sur « Redémarrer pour mettre à jour » : le nouveau dossier, déjà extrait à côté, est échangé avec l'ancien par renommage une fois toutes les fenêtres fermées. Les onglets ouverts ne reviennent pas.
+- **Retour en arrière :** la nouvelle version a deux minutes pour créer le fichier `maj/demarree`, ce qu'elle fait cinq secondes après l'ouverture de sa fenêtre. Sinon, l'ancienne est remise et rouverte, et la version refusée n'est plus proposée. **Chaque version future doit continuer à créer ce fichier.** Si une nouvelle version a déjà converti la base de données avant d'échouer, l'ancienne devra savoir la lire.
+- **Dossier non modifiable** (`/opt` sous Linux) : la nouvelle version est signalée, pas téléchargée.
+
+**Pour publier**, avec `tuftool`, du même projet que `tough` (nous n'écrivons pas la signature) :
+
+1. Mettre dans `maj/publication/` la racine publique `racine.json` et `adresse.txt`, une ligne en `https`. `empaqueter.py` les ajoute au paquet. La clé privée reste hors ligne et n'entre jamais dans le dépôt.
+2. Augmenter `version` dans `Cargo.toml`, puis assembler les paquets.
+3. Les renommer `naviguateur-linux64-1.2.3.tar.gz` et `naviguateur-windows64-1.2.3.zip` : la version est lue dans ce nom, qui est signé. Les signer avec `tuftool create`, puis `tuftool update`.
+4. Mettre en ligne `metadata/` et `targets/` sous l'adresse choisie.
+
+La première version qui contient ces deux fichiers doit encore être installée à la main.
 
 ## Modèle de menace
 

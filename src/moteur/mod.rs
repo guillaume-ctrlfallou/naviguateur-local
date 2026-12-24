@@ -8,6 +8,7 @@ mod fenetre;
 mod filtre;
 mod greffe;
 mod instance;
+mod maj;
 #[cfg(any(target_os = "windows", feature = "essais"))]
 mod passkey;
 mod permissions;
@@ -136,6 +137,7 @@ pub fn lancer(main_args: &MainArgs, sandbox_info: *mut u8) -> i32 {
     for nom in ["History", "History-journal"] {
         let _ = std::fs::remove_file(donnees.join("Default").join(nom));
     }
+    maj::installer();
     0
 }
 
@@ -288,6 +290,7 @@ wrap_browser_process_handler! {
                 }
                 return instance::lancer_tor();
             }
+            maj::programmer();
             #[cfg(feature = "essais")]
             if std::env::var_os("NAVIGUATEUR_ESSAI_ASSISTANT").is_some() {
                 assistant::ouvrir_acces();
