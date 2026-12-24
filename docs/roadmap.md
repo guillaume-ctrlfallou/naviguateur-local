@@ -52,7 +52,8 @@ Le résultat est comparé à Brave et à Tor Browser, sans promettre leur niveau
 - [x] Profils et réglages par service.
 - [x] Avertissement avant un site dangereux, avec une liste publique gardée sur le PC. Elle reconnaît environ un faux site récent sur quatre (voir l'architecture).
 - [ ] Mises à jour signées : la vérification et l'échange des dossiers sont écrits, il reste à les brancher, l'adresse publique et la clé.
-- [ ] Passkey Google sur un vrai PC, Tor par défaut.
+- [x] Tor par défaut pour ce qu'on tape et pour les liens venus d'autres programmes.
+- [ ] Passkey Google sur un vrai PC.
 - [ ] Non prévu pour l'instant, à décider : restauration des onglets au démarrage, suggestions dans la barre d'adresse.
 
 **Sortie quand :** les tests des protos passent à chaque version, après 4 semaines d'usage réel sans perte de données.

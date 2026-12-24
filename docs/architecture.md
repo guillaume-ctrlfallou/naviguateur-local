@@ -13,7 +13,9 @@ Synthèse du plan technique du 24 décembre 2026. Les protos 1 et 2 sont codés 
 - Le hub est la page de nouvel onglet. « Connecter Google » y ouvre la vraie page de Google dans l'espace Comptes. Le navigateur garde la session, jamais le mot de passe.
 - Tor et le direct tournent dans deux instances séparées du moteur, avec des dossiers de données distincts.
 - L'interface affiche « Routé par Tor », pas « anonyme ».
-- Une seule fenêtre réunit les onglets Comptes, éphémères et Tor (voir « Une fenêtre, deux moteurs »). Jusqu'à la V1, le navigateur s'ouvre sur Comptes, et une adresse tapée reste dans l'espace de son onglet, sauf un service Google tapé sous Tor.
+- Une seule fenêtre réunit les onglets Comptes, éphémères et Tor (voir « Une fenêtre, deux moteurs »). Le navigateur s'ouvre sur le hub, une page locale.
+
+- **Tor par défaut :** une recherche, une adresse tapée ou un lien venu d'un autre programme part sous Tor. Restent en direct les services Google, les sites autorisés, les appareils du réseau local (Tor ne peut pas les joindre) et une autre page du site déjà affiché. Pour un site qui refuse Tor, « + Direct » ouvre un onglet où tout ce qu'on tape reste en direct. Un favori s'ouvre dans l'espace où il a été gardé.
 
 ## Passer de Tor à Comptes
 
@@ -227,7 +229,6 @@ Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mise
 | Décision | Se tranche |
 |---|---|
 | CEF comme moteur définitif, selon la connexion Google et les codecs | Fin du proto 1 |
-| Tor par défaut au démarrage | V1, si l'essai de fuite reste bon |
 | WebSockets des traqueurs, séparation des circuits par site | Avant la V1 |
 | Moteur de recherche par défaut (DuckDuckGo proposé) | Avant la V1 |
 | Passkey Google avec Windows Hello : essayer le contournement sur le PC d'essai, sinon lire le journal WebAuthN de Windows | Avant la V1 |

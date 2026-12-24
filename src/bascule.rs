@@ -2,7 +2,7 @@
 //! moteur : la table de docs/architecture.md, « Passer de Tor à Comptes ».
 
 use crate::reglages::{Bascule, Reglages};
-use url::Url;
+use url::{Host, Url};
 
 /// Services où l'on a un compte. La recherche Google n'en est pas : elle reste sous Tor.
 const SERVICES_GOOGLE: [&str; 13] = [
@@ -85,6 +85,25 @@ fn connexion_google(hote: &str) -> bool {
 /// Adresse à ouvrir dans Comptes quand on la tape.
 pub fn est_service(url: &str) -> bool {
     maison(url).is_some()
+}
+
+/// Une adresse tapée ou reçue d'un autre programme part sous Tor, sauf un service, un site autorisé
+/// ou un appareil du réseau local, que Tor ne peut pas joindre. Rester sur le site affiché n'est pas
+/// en changer.
+pub fn tapee_sous_tor(url: &str, affichee: &str, reglages: &Reglages) -> bool {
+    let Some(cible) = hote(url) else { return false };
+    let service = est_service(url) && choix(url, reglages) != Bascule::Tor;
+    let autorise = reglages.autorises.iter().any(|s| sous_domaine(&cible, s));
+    !(service || autorise || locale(url) || hote(affichee).is_some_and(|h| h == cible))
+}
+
+fn locale(url: &str) -> bool {
+    match Url::parse(url).ok().as_ref().and_then(Url::host) {
+        Some(Host::Ipv4(ip)) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        Some(Host::Ipv6(ip)) => ip.is_loopback() || ip.is_unique_local(),
+        Some(Host::Domain(nom)) => nom == "localhost",
+        None => false,
+    }
 }
 
 /// Sites chez eux dans Comptes : ceux des comptes Google et ceux que l'utilisateur a autorisés.
@@ -191,6 +210,29 @@ mod tests {
         ] {
             assert!(!est_service(non), "{non}");
         }
+    }
+
+    #[test]
+    fn adresse_tapee() {
+        let r = avec(Bascule::Demander);
+        for (url, affichee, tor) in [
+            (SITE, "naviguateur://hub/", true),
+            (SITE, YT, true),
+            ("https://duckduckgo.com/?q=a", YT, true),
+            ("https://www.google.com/", YT, true),
+            ("https://93.184.216.34/", "", true),
+            (YT, "", false),
+            (SITE, "https://www.exemple.fr/b", false),
+            ("https://www.forum.fr/", "", false),
+            ("http://192.168.1.1/", "", false),
+            ("http://[::1]:8080/", "", false),
+            ("http://localhost:3000/", "", false),
+            ("http://localhost.pirate.fr/", "", true),
+            ("naviguateur://reglages/", "", false),
+        ] {
+            assert_eq!(tapee_sous_tor(url, affichee, &r), tor, "{url} {affichee}");
+        }
+        assert!(tapee_sous_tor(YT, "", &avec(Bascule::Tor)));
     }
 
     #[test]

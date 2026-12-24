@@ -308,7 +308,7 @@ wrap_browser_process_handler! {
                 ligne.arguments(Some(&mut arguments));
             }
             let url = arguments.into_iter().find_map(|a| adresse::externe(&a));
-            fenetre::onglet_externe(url);
+            fenetre::onglet_demande(url);
             1
         }
     }
