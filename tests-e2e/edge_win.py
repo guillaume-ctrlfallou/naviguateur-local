@@ -3,7 +3,7 @@
 Usage : python edge_win.py PAQUET_ESSAIS (demande pillow et websocket-client). Le port de débogage de
 WebView2 passe par l'environnement, que seule la version d'essais transmet.
 """
-import base64, ctypes as C, io, json, os, socket, subprocess, sys, tempfile, time, urllib.request
+import base64, ctypes as C, io, json, os, socket, subprocess, sys, tempfile, time, urllib.request, winreg
 from ctypes import wintypes as W
 
 import websocket
@@ -24,16 +24,16 @@ MAJ, CTRL, ALT, ECHAP, ENTREE, TAB = 16, 17, 18, 27, 13, 9
 
 
 def jusqua(quoi, condition, delai=30):
-    fin = time.time() + delai
+    fin, erreur = time.time() + delai, None
     while time.time() < fin:
         try:
             if valeur := condition():
                 print("ok  ", quoi, flush=True)
                 return valeur
-        except (OSError, ValueError, websocket.WebSocketException):
-            pass
+        except (OSError, ValueError, websocket.WebSocketException) as e:
+            erreur = e
         time.sleep(0.2)
-    raise AssertionError("délai dépassé : " + quoi)
+    raise AssertionError(f"délai dépassé : {quoi} ({erreur!r})")
 
 
 def touches(*vs):
@@ -104,6 +104,9 @@ with socket.create_server(("127.0.0.1", 0)) as s:
     port = s.getsockname()[1]
 env = dict(os.environ, NAVIGUATEUR_ESSAI_SOCKS="9",
            WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f"--remote-debugging-port={port}")
+# Règle d'administrateur : sur les machines de GitHub, WebView2 semble ignorer la variable.
+cle = winreg.CreateKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments")
+winreg.SetValueEx(cle, "naviguateur-edge.exe", 0, winreg.REG_SZ, f"--remote-debugging-port={port}")
 exe = os.path.join(os.path.abspath(sys.argv[1]), "naviguateur.exe")
 p = subprocess.Popen([exe, "--donnees=" + tempfile.mkdtemp(), "https://www.netflix.com/"], env=env)
 try:
@@ -175,7 +178,10 @@ try:
     jusqua("plus de processus Edge", lambda: not reste(), 15)
 except BaseException:
     image("echec")
+    print(subprocess.run(["powershell", "-c", "Get-CimInstance Win32_Process -Filter \"name='msedgewebview2.exe'\" | "
+                          "Select -First 2 -Expand CommandLine"], capture_output=True, text=True).stdout)
     raise
 finally:
+    winreg.DeleteValue(cle, "naviguateur-edge.exe")
     subprocess.run(["taskkill", "/f", "/im", "naviguateur.exe"], capture_output=True)
     subprocess.run(["taskkill", "/f", "/im", "naviguateur-edge.exe"], capture_output=True)

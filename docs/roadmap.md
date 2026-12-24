@@ -54,6 +54,7 @@ Le résultat est comparé à Brave et à Tor Browser, sans promettre leur niveau
 - [ ] Mises à jour signées : la vérification et l'échange des dossiers sont écrits, il reste à les brancher, l'adresse publique et la clé.
 - [x] Tor par défaut pour ce qu'on tape et pour les liens venus d'autres programmes.
 - [ ] Passkey Google sur un vrai PC.
+- [ ] Netflix sous Windows, par le moteur d'Edge : intégré. Il reste à lire un film avec un compte dans le navigateur lui-même.
 - [ ] Non prévu pour l'instant, à décider : restauration des onglets au démarrage, suggestions dans la barre d'adresse.
 
 **Sortie quand :** les tests des protos passent à chaque version, après 4 semaines d'usage réel sans perte de données.
@@ -74,4 +75,4 @@ La V1 sort en bêta et affiche qu'elle n'a pas été auditée. Sans certificat, 
 
 ## Plus tard, à rediscuter
 
-Extensions tierces, synchronisation chiffrée, vidéos protégées (Netflix).
+Extensions tierces, synchronisation chiffrée, autres vidéos protégées (Prime Video, Disney+), Netflix sous Linux.
