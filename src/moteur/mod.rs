@@ -1,6 +1,7 @@
 //! Seul point de contact avec CEF.
 
 mod clients;
+mod danger;
 mod donnees;
 mod fenetre;
 mod filtre;
@@ -120,6 +121,7 @@ pub fn lancer(main_args: &MainArgs, sandbox_info: *mut u8) -> i32 {
         return get_exit_code();
     }
     run_message_loop();
+    danger::arreter();
     shutdown();
     // Historique propre à Chromium. Le nôtre fait foi, et « Effacer » ne toucherait pas celui-ci,
     // où les téléchargements s'écrivent malgré le réglage. Un arrêt brutal le laisse jusqu'au
@@ -252,6 +254,7 @@ wrap_browser_process_handler! {
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
             let erreur = donnees::ouvrir();
+            danger::programmer();
             fenetre::ouvrir(instance::adresse_demandee());
             if let Some(erreur) = erreur {
                 fenetre::statut(&format!("Historique et favoris indisponibles : {erreur}"));

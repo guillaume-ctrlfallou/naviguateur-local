@@ -22,7 +22,7 @@ pub struct Profil {
 }
 
 /// Dossier principal, vu depuis n'importe quel profil.
-fn base(racine: &Path) -> &Path {
+pub fn base(racine: &Path) -> &Path {
     match racine.parent() {
         Some(parent) if parent.ends_with(DOSSIER) && numero(racine).is_some() => {
             parent.parent().unwrap_or(racine)

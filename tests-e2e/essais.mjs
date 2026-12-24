@@ -17,6 +17,14 @@ const serveur = http.createServer((req, res) => {
     res.writeHead(Number(req.url.slice(8)), { Location: "naviguateur://historique/" }).end();
     return;
   }
+  if (req.url === "/vers-piege") {
+    res.writeHead(302, { Location: `http://faux.piege.localhost:${serveur.address().port}/` }).end();
+    return;
+  }
+  if (req.url === "/liste") {
+    res.end("piege.localhost\n" + Array.from({ length: 100_000 }, (_, i) => `n${i}.invalid\n`).join(""));
+    return;
+  }
   if (req.url === "/pose") res.setHeader("Set-Cookie", "session=oui; Max-Age=3600; SameSite=Lax");
   if (req.url.startsWith("/fichier")) res.setHeader("Content-Disposition", `attachment; filename=${path.basename(req.url)}.bin`);
   res.setHeader("Content-Type", "text/html; charset=utf-8");
@@ -129,6 +137,38 @@ if (premier === "--refus") {
     await s.page(cible);
     assert.equal((await s.pages()).length, 2);
     await s.quitter();
+  });
+
+  essai("un site signalé est arrêté, et s'ouvre seulement si l'utilisateur insiste", async () => {
+    // Chromium résout tout `*.localhost` vers cette machine.
+    const PIEGE = SITE.replace("127.0.0.1", "faux.piege.localhost");
+    const donnees = temporaire();
+    const env = { NAVIGUATEUR_ESSAI_DANGER: `${SITE}/liste` };
+    let demandes = 0;
+    const compter = (req) => (demandes += req.headers.host.includes("piege"));
+    serveur.on("request", compter);
+    const s = await Session.ouvrir(premier, donnees, `${SITE}/`, `${SITE}/ephemere`, env);
+    await jusqua("liste téléchargée", () => fs.existsSync(path.join(donnees, "danger.txt")));
+    await attendre(500);
+    for (const depart of [`${SITE}/ephemere`, `${SITE}/`]) {
+      const site = await s.page(depart);
+      await site.evaluer(`location.href = '${SITE}/vers-piege'; 0`, true);
+      const avis = await s.page("naviguateur://danger/");
+      assert.match(await avis.evaluer("document.body.innerText"), /faux\.piege\.localhost/);
+      assert.equal(await avis.evaluer("document.scripts.length"), 0);
+      assert.equal(demandes, 0, "aucune requête au site signalé");
+      if (depart.endsWith("ephemere")) await avis.envoyer("Page.navigate", { url: `${SITE}/fini` });
+      else await avis.evaluer("document.querySelector('details a').click()", true);
+    }
+    const ouvert = await s.page(PIEGE);
+    assert.match(await ouvert.evaluer("document.body.innerText"), /aucun cookie/);
+    serveur.off("request", compter);
+    await s.quitter();
+    // Le port 1 ne répond pas : la fenêtre Tor avertit avec la liste du disque, sans réseau.
+    const tor = await Session.ouvrirTor(premier, donnees, 1, PIEGE);
+    const avis = await tor.page("naviguateur://danger/");
+    assert.equal(await avis.evaluer("document.querySelector('a').href"), "naviguateur://tor/");
+    await tor.quitter();
   });
 
   essai("un traqueur est bloqué dans Comptes et dans Éphémère", async () => {

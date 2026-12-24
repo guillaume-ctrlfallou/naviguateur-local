@@ -3,7 +3,7 @@
 
 use super::instance::{Espace, instance};
 use super::telechargements::{self, Telechargements};
-use super::{fenetre, permissions};
+use super::{danger, fenetre, permissions};
 use crate::adresse;
 use cef::*;
 
@@ -265,6 +265,12 @@ wrap_request_handler! {
                 return 0;
             }
             let cible = CefString::from(&requete.url()).to_string();
+            if let Some(url) = danger::detour(&cible) {
+                if let Some(cadre) = navigateur.and_then(|n| n.main_frame()) {
+                    cadre.load_url(Some(&url.as_str().into()));
+                }
+                return 1;
+            }
             fenetre::aiguiller(navigateur, &cible, geste == 1 && redirection == 0, false) as i32
         }
 

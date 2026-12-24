@@ -153,6 +153,30 @@ pub fn repondre(
     ))))
 }
 
+/// Avertissement montré à la place d'un site dangereux, dans tous les espaces.
+pub fn danger(hote: &str, continuer: &str, accueil: &str) -> String {
+    let (hote, continuer) = (echapper(hote), echapper(continuer));
+    format!(
+        r#"<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Site dangereux</title>
+<style>{STYLE}</style>
+<main>
+<h1>Ce site est signalé comme dangereux</h1>
+<p><strong>{hote}</strong> figure dans une liste publique de sites qui volent des mots de passe ou installent des logiciels malveillants. La page n'a pas été ouverte.</p>
+<p><a href="{accueil}">Revenir à l'accueil</a></p>
+<details><summary>Je pense que c'est une erreur</summary>
+<p>La liste peut se tromper. N'entrez aucun mot de passe ni numéro de carte si vous avez un doute.</p>
+<p><a href="{continuer}">Ouvrir quand même {hote}</a></p></details>
+</main>
+</html>
+"#
+    )
+}
+
 /// Applique un formulaire, ignoré s'il est invalide. Vrai si des visites ont été effacées.
 fn agir(stockage: &Stockage, racine: &Path, page: &str, corps: &[u8]) -> rusqlite::Result<bool> {
     let champ = |nom: &str| parse(corps).find(|p| p.0 == nom).map(|p| p.1);
@@ -424,6 +448,21 @@ fn option(nom: &str, valeur: &str, texte: &str, actuel: bool) -> String {
     )
 }
 
+fn etat_danger(racine: &Path) -> String {
+    let Some(date) = crate::danger::date(racine) else {
+        return "Protection inactive : la liste n'est pas encore téléchargée. Vérifiez la connexion.".into();
+    };
+    let heures = date.elapsed().map_or(0, |a| a.as_secs() / 3600);
+    let age = match heures {
+        0 => "il y a moins d'une heure".into(),
+        1..48 => format!("il y a {heures} h"),
+        _ => format!("il y a {} jours", heures / 24),
+    };
+    format!(
+        "Un avertissement s'affiche avant d'ouvrir un site signalé. La liste est gardée sur ce PC et aucune adresse visitée n'est envoyée. Dernière mise à jour : {age}."
+    )
+}
+
 fn page_reglages(racine: &Path) -> String {
     let actuels = reglages::lire(racine);
     let mut html = String::from(
@@ -470,7 +509,13 @@ fn page_reglages(racine: &Path) -> String {
             minutes == actuels.veille,
         );
     }
-    html += "<small>Un onglet en veille libère sa mémoire et se recharge quand vous y revenez. Un onglet qui joue un média, utilise la caméra ou contient une saisie reste actif.</small></fieldset>\n<button name=\"action\" value=\"enregistrer\">Enregistrer</button></form>\n<h2>Sites rouverts dans Comptes</h2>\n";
+    html += "<small>Un onglet en veille libère sa mémoire et se recharge quand vous y revenez. Un onglet qui joue un média, utilise la caméra ou contient une saisie reste actif.</small></fieldset>\n<button name=\"action\" value=\"enregistrer\">Enregistrer</button></form>\n";
+    let _ = writeln!(
+        html,
+        "<h2>Sites dangereux</h2>\n<p>{}</p>",
+        etat_danger(racine)
+    );
+    html += "<h2>Sites rouverts dans Comptes</h2>\n";
     if actuels.autorises.is_empty() {
         return html
             + "<p>Aucun. Un site apparaît ici quand vous acceptez de l'ouvrir sans Tor pour vous y connecter avec Google.</p>\n";

@@ -2,7 +2,7 @@
 //! ouverte dans l'instance Tor : rien de ce qui s'y visite ne peut donc y être écrit.
 
 use super::instance::{Espace, instance, lancer};
-use super::{HUB, HUB_EPHEMERE, HUB_TOR};
+use super::{HUB, HUB_EPHEMERE, HUB_TOR, danger};
 use crate::pages::{self, Reponse};
 use crate::stockage::Stockage;
 use cef::*;
@@ -133,6 +133,14 @@ wrap_scheme_handler_factory! {
                 }
                 HUB_EPHEMERE => return reponse(200, include_bytes!("ephemere.html"), None),
                 HUB_TOR => return reponse(200, include_bytes!("tor.html"), None),
+                _ if url.starts_with(danger::PAGE) => {
+                    let accueil = match (self.comptes, instance().espace) {
+                        (true, _) => HUB,
+                        (false, Espace::Comptes) => HUB_EPHEMERE,
+                        (false, Espace::Tor) => HUB_TOR,
+                    };
+                    return reponse(200, danger::page(&url, accueil).as_bytes(), None);
+                }
                 _ => {}
             }
             if !self.comptes {

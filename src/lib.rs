@@ -1,6 +1,7 @@
 pub mod adresse;
 pub mod bascule;
 pub mod blocage;
+pub mod danger;
 pub mod moteur;
 pub mod pages;
 pub mod profils;
