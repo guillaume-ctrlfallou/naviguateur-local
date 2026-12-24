@@ -119,6 +119,11 @@ jobs:
           python outils/empaqueter.py paquet --cible windows64 --binaires target-essais/release --sortie dist-essais
       - run: node tests-e2e/essais.mjs dist-essais/naviguateur-windows64 dist/naviguateur-windows64
         timeout-minutes: 8
+      - name: Images de la fenêtre commune (temporaire)
+        run: |
+          pip install pillow
+          python tests-e2e/greffe_win.py dist-essais/naviguateur-windows64
+        timeout-minutes: 5
       - name: Aucune fuite de la fenêtre Tor (journal de Windows)
         run: tests-e2e/fuites.ps1 dist-essais/naviguateur-windows64
         timeout-minutes: 6
