@@ -46,8 +46,9 @@ FICHIERS_PUBLICATION = ("racine.json", "adresse.txt")
 
 NOMS_LICENCES = ("LICEN", "COPYING", "COPYRIGHT", "NOTICE", "UNLICENSE")
 
-# Programmes livrés à côté du navigateur : service Tor, mises à jour, passerelle de Claude.
-ANNEXES = ("tor", "maj", "mcp")
+# Programmes livrés à côté du navigateur : service Tor, mises à jour, passerelle de
+# Claude et coffre.
+ANNEXES = ("tor", "maj", "mcp", "coffre")
 
 # Fichiers dont l'absence rend le paquet inutilisable.
 COMMUNS = ("icudtl.dat", "resources.pak", "chrome_100_percent.pak",

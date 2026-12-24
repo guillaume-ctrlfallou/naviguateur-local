@@ -1,6 +1,7 @@
 pub mod adresse;
 pub mod bascule;
 pub mod blocage;
+pub mod coffre;
 pub mod danger;
 pub mod maj;
 pub mod moteur;

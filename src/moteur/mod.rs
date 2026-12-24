@@ -2,6 +2,7 @@
 
 mod assistant;
 mod clients;
+mod coffre;
 mod danger;
 mod donnees;
 mod fenetre;

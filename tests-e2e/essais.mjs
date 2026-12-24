@@ -3,7 +3,7 @@
 //   node tests-e2e/essais.mjs --refus DOSSIER   (sur une machine sans sandbox utilisable)
 // DOSSIER_ESSAIS est un paquet compilé avec `--features essais`, l'autre est la version distribuée.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -480,6 +480,110 @@ if (premier === "--refus") {
     assert(publication.demandes.every((d) => !d.url.includes("?")));
     for (const d of [installation, envoi]) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
   });
+  // Les petites fenêtres natives ne se pilotent pas par le port de débogage : vrai clavier, sur un
+  // écran à part pour ne pas gêner les autres essais. Linux seulement.
+  if (!WINDOWS) {
+    essai("coffre : créé, rempli avec un mot de passe inventé, et muet pour un autre site", async () => {
+      const ecran = spawn("Xvfb", ["-displayfd", "3", "-screen", "0", "1280x900x24"], { stdio: ["ignore", "ignore", "ignore", "pipe"] });
+      try {
+        const DISPLAY = await new Promise((ok) => ecran.stdio[3].once("data", (d) => ok(`:${String(d).trim()}`)));
+        const xdotool = (...args) => execFileSync("xdotool", args, { env: { ...process.env, DISPLAY }, encoding: "utf8" });
+        const fenetre = (titre) => jusqua(`fenêtre « ${titre} »`, () => xdotool("search", "--onlyvisible", "--name", titre).trim().split("\n")[0]);
+        // Sans gestionnaire de fenêtres, c'est à nous de donner le clavier.
+        const taper = async (titre, ...touches) => {
+          xdotool("windowfocus", "--sync", await fenetre(titre));
+          await attendre(300);
+          for (const t of touches) xdotool(...(t.startsWith("=") ? ["type", t.slice(1)] : ["key", t]));
+        };
+        const s = await Session.ouvrir(premier, temporaire(), `${SITE}/comptes`, `${SITE}/ephemere`, { DISPLAY });
+        const [page, ephemere] = [await s.page(`${SITE}/comptes`), await s.page(`${SITE}/ephemere`)];
+        const aller = async (onglet, url, entetes = [], tete = "") => {
+          await onglet.envoyer("Fetch.enable", { patterns: [{ urlPattern: "https://*" }] });
+          onglet.envoyer("Page.navigate", { url }).catch(() => {});
+          const { params } = await jusqua(url, () => {
+            const i = onglet.evenements.findIndex((e) => e.method === "Fetch.requestPaused" && e.params.request.url === url);
+            return i >= 0 && onglet.evenements.splice(i, 1)[0];
+          });
+          const html = tete + "<title>Connexion</title><form><input name=nom><input type=password name=secret><input type=password style='display:none' name=cache></form>";
+          await onglet.envoyer("Fetch.fulfillRequest", {
+            requestId: params.requestId,
+            responseCode: 200,
+            responseHeaders: [{ name: "Content-Type", value: "text/html" }, ...entetes],
+            body: Buffer.from(html).toString("base64"),
+          });
+          await jusqua(`${url} affichée`, () => onglet.evaluer(`location.href === "${url}" && document.readyState === "complete"`));
+        };
+        const champs = (onglet) => onglet.evaluer("[...document.querySelectorAll('input')].map((c) => c.value)");
+        const MAITRE = "agrafe pile cheval";
+
+        // L'onglet éphémère est devant : le coffre refuse sans même s'ouvrir.
+        await aller(ephemere, "https://essai.test/");
+        await taper("Naviguateur", "ctrl+shift+l");
+        await attendre(1000);
+        assert.throws(() => xdotool("search", "--onlyvisible", "--name", "coffre de mots"), "aucune fenêtre du coffre");
+
+        await taper("Naviguateur", "ctrl+Tab");
+        await aller(page, "https://essai.test/");
+        await taper("Naviguateur", "ctrl+shift+s");
+        await taper("Créer le coffre", `=${MAITRE}`, "Tab", "=autre chose", "Return");
+        await taper("Créer le coffre", `=${MAITRE}`, "Tab", `=${MAITRE}`, "Return");
+        await taper("Enregistrer un mot de passe", "=moi", "Return");
+        const [nom, secret, cache] = await jusqua("page remplie", async () => (await champs(page))[1] && champs(page));
+        assert.equal(nom, "moi");
+        assert.equal(secret.length, 20);
+        assert.equal(cache, "", "un champ invisible n'est pas rempli");
+
+        await aller(page, "https://autre.test/");
+        await taper("Naviguateur", "ctrl+shift+l");
+        await attendre(1000);
+        assert.deepEqual(await champs(page), ["", "", ""], "rien pour un autre site");
+
+        await aller(page, "https://essai.test/retour");
+        await taper("Naviguateur", "ctrl+shift+l");
+        await jusqua("deuxième remplissage", async () => (await champs(page))[1] === secret);
+
+        // Un document isolé a l'adresse du site, pas son origine, et peut mentir sur celle-ci.
+        const csp = (value) => ({ name: "Content-Security-Policy", value });
+        const mensonge = "<script>window.origin = 'https://essai.test'</script>";
+        await aller(page, "https://essai.test/isole", [csp("script-src 'unsafe-inline'"), csp("sandbox allow-scripts")], mensonge);
+        assert.equal(await page.evaluer("self.origin"), "https://essai.test", "la page ment");
+        await taper("Naviguateur", "ctrl+shift+l");
+        await attendre(1000);
+        assert.deepEqual(await champs(page), ["", "", ""], "rien dans un document isolé");
+
+        await page.envoyer("Fetch.disable");
+        await page.envoyer("Page.navigate", { url: "naviguateur://motsdepasse/" });
+        const liste = await s.page("naviguateur://motsdepasse/");
+        const html = await liste.evaluer("document.documentElement.outerHTML");
+        assert.match(html, /moi/);
+        assert.match(html, /https:\/\/essai\.test/);
+        assert(!html.includes(secret), "la page ne contient pas le mot de passe");
+        // Un coffre bloqué ne doit pas geler les autres onglets.
+        const coffre = execFileSync("pgrep", ["-P", String(s.processus.pid), "-f", "naviguateur-coffre"], { encoding: "utf8" }).trim();
+        process.kill(Number(coffre), "SIGSTOP");
+        await liste.envoyer("Page.reload");
+        await attendre(500);
+        await ephemere.envoyer("Fetch.disable");
+        await ephemere.envoyer("Page.navigate", { url: `${SITE}/libre` });
+        await jusqua("autre onglet libre", () => ephemere.evaluer("location.pathname === '/libre' && document.readyState === 'complete'"), 5000);
+        process.kill(Number(coffre), "SIGCONT");
+        await jusqua("page revenue", () => liste.evaluer("document.readyState === 'complete' && document.body.innerText.includes('essai.test')"));
+        const presser = (nom) => liste.evaluer(`document.querySelector('button[value=${nom}]').click()`, true);
+        await presser("verrouiller");
+        await jusqua("coffre fermé", () => liste.evaluer("document.body.innerText.includes('Le coffre est fermé')"));
+        await presser("ouvrir");
+        await taper("Ouvrir le coffre", "=mauvais mot de passe", "Return");
+        await attendre(1500);
+        await taper("Ouvrir le coffre", `=${MAITRE}`, "Return");
+        await jusqua("coffre rouvert", () => liste.evaluer("document.body.innerText.includes('essai.test')"));
+        await presser("supprimer");
+        await jusqua("compte supprimé", () => liste.evaluer("document.body.innerText.includes('Le coffre est vide')"));
+        await s.quitter();
+      } finally {
+        ecran.kill();
+      }
+    });
+  }
 
   if (second) {
     essai("la version distribuée ignore les options dangereuses", async () => {

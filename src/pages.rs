@@ -12,6 +12,7 @@ use url::form_urlencoded::{Serializer, parse};
 
 use crate::adresse::{self, nettoyer};
 use crate::bascule::SERVICES;
+use crate::coffre;
 use crate::maj::{self, Etat as Maj};
 use crate::profils;
 use crate::reglages::{self, Bascule};
@@ -26,15 +27,22 @@ pub enum Reponse {
     Assistant(bool),
     /// Fermer, installer la version prête et rouvrir.
     MiseAJour,
+    /// À faire par le coffre, puis revenir à la page des mots de passe.
+    Coffre(coffre::Demande),
+    /// Page des mots de passe, à finir par `mots_de_passe` hors du fil réseau : le coffre peut tarder.
+    MotsDePasse {
+        jeton: String,
+    },
 }
 
 /// L'accès de Claude est ouvert.
 pub static ACCES_ASSISTANT: AtomicBool = AtomicBool::new(false);
 
-const PAGES: [(&str, &str); 6] = [
+const PAGES: [(&str, &str); 7] = [
     ("favoris", "Favoris"),
     ("historique", "Historique"),
     ("telechargements", "Téléchargements"),
+    ("motsdepasse", "Mots de passe"),
     ("profils", "Profils"),
     ("reglages", "Réglages"),
     ("assistant", "Claude"),
@@ -112,6 +120,11 @@ pub fn repondre(
         if page == "reglages" && parse(corps).any(|p| p.0 == "action" && p.1 == "mettre-a-jour") {
             return Ok(Some(Reponse::MiseAJour));
         }
+        if page == "motsdepasse"
+            && let Some(demande) = coffre::lire_formulaire(corps)
+        {
+            return Ok(Some(Reponse::Coffre(demande)));
+        }
         let efface = agir(stockage, racine, page, corps)?;
         let mut suite = Serializer::new(String::new());
         if !recherche.is_empty() {
@@ -128,6 +141,10 @@ pub fn repondre(
     }
 
     let contenu = match page {
+        "motsdepasse" => {
+            let jeton = stockage.jeton().into();
+            return Ok(Some(Reponse::MotsDePasse { jeton }));
+        }
         "favoris" => favoris(stockage)?,
         "historique" => historique(stockage, &recherche, avant)?,
         "telechargements" => telechargements(stockage)?,
@@ -135,13 +152,19 @@ pub fn repondre(
         "assistant" => page_assistant(racine),
         _ => page_reglages(racine),
     };
+    let html = habiller(page, titre, &contenu, stockage.jeton());
+    Ok(Some(Reponse::Page(html)))
+}
+
+pub fn mots_de_passe(racine: &Path, jeton: &str) -> String {
+    habiller("motsdepasse", "Mots de passe", &coffre::page(racine), jeton)
+}
+
+fn habiller(page: &str, titre: &str, contenu: &str, jeton: &str) -> String {
     // Le texte venu des sites est échappé : seuls nos formulaires correspondent.
     let contenu = contenu.replace(
         r#"<form method="post">"#,
-        &format!(
-            r#"<form method="post"><input type="hidden" name="jeton" value="{}">"#,
-            stockage.jeton()
-        ),
+        &format!(r#"<form method="post"><input type="hidden" name="jeton" value="{jeton}">"#),
     );
     let mut liens = r#"<a href="naviguateur://hub/">Hub</a>"#.to_string();
     for (nom, libelle) in PAGES {
@@ -155,7 +178,7 @@ pub fn repondre(
             r#"<a href="naviguateur://{nom}/"{courant}>{libelle}</a>"#
         );
     }
-    Ok(Some(Reponse::Page(format!(
+    format!(
         r#"<!doctype html>
 <html lang="fr">
 <meta charset="utf-8">
@@ -169,7 +192,7 @@ pub fn repondre(
 {contenu}</main>
 </html>
 "#
-    ))))
+    )
 }
 
 /// Avertissement montré à la place d'un site dangereux, dans tous les espaces.
@@ -278,7 +301,7 @@ fn agir_profils(racine: &Path, corps: &[u8]) -> Option<PathBuf> {
     None
 }
 
-fn echapper(texte: &str) -> String {
+pub fn echapper(texte: &str) -> String {
     texte
         .replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -446,7 +469,7 @@ fn page_profils(racine: &Path) -> String {
             if p.numero != 0 {
                 let _ = write!(
                     html,
-                    r#"<details><summary>Supprimer<span class="cache"> {nom}</span></summary><p>Ses connexions, favoris, historique et réglages seront effacés pour de bon.</p>{}</details>"#,
+                    r#"<details><summary>Supprimer<span class="cache"> {nom}</span></summary><p>Ses connexions, favoris, historique, réglages et mots de passe seront effacés pour de bon.</p>{}</details>"#,
                     bouton("supprimer", id, "Effacer définitivement", &nom)
                 );
             }

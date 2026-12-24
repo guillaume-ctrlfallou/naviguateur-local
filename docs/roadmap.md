@@ -68,7 +68,7 @@ La V1 sort en bêta et affiche qu'elle n'a pas été auditée. Sans certificat, 
 
 ## V3 : mots de passe et IA
 
-**Contenu :** gestionnaire de mots de passe local, serveur MCP pour Claude, journal des actions et bouton d'arrêt. [Kitesurf](https://blog.cloudflare.com/kitesurf/) sert de référence pour la navigation par IA. Il ne remplace pas le moteur, car il ne gère ni la vidéo ni les longues sessions connectées.
+**Contenu :** gestionnaire de mots de passe local (coffre branché dans l'espace Comptes, expérimental), serveur MCP pour Claude, journal des actions et bouton d'arrêt. [Kitesurf](https://blog.cloudflare.com/kitesurf/) sert de référence pour la navigation par IA. Il ne remplace pas le moteur, car il ne gère ni la vidéo ni les longues sessions connectées.
 
 **État**
 - [x] Passerelle MCP, permissions, journal et arrêt, essayés avec des pages piégées face à un navigateur simulé (`mcp/`).
