@@ -231,6 +231,25 @@ if (premier === "--refus") {
     }
   });
 
+  // Authentificateur simulé : ne dit rien de Windows Hello ni du téléphone, à essayer sur un vrai PC.
+  essai("une passkey se crée puis sert à se connecter", async () => {
+    const s = await Session.ouvrir(premier, temporaire(), `${SITE.replace("127.0.0.1", "localhost")}/`);
+    const page = await s.page("http://localhost");
+    await page.envoyer("WebAuthn.enable");
+    await page.envoyer("WebAuthn.addVirtualAuthenticator", {
+      options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true },
+    });
+    const commun = "challenge: new Uint8Array(32)";
+    const creer = `navigator.credentials.create({ publicKey: { ${commun}, rp: { id: "localhost", name: "Essai" },
+      user: { id: new Uint8Array(8), name: "essai", displayName: "essai" }, pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+      authenticatorSelection: { residentKey: "required", userVerification: "required" } } }).then((c) => c.id)`;
+    const id = await page.evaluer(creer, true);
+    assert.ok(id);
+    const utiliser = `navigator.credentials.get({ publicKey: { ${commun}, rpId: "localhost" } }).then((c) => c.id)`;
+    assert.equal(await page.evaluer(utiliser, true), id);
+    await s.quitter();
+  });
+
   essai("un téléchargement est enregistré et listé, sauf depuis un onglet éphémère", async () => {
     const recus = temporaire();
     const s = await Session.ouvrir(premier, temporaire(), `${SITE}/comptes`, `${SITE}/ephemere`, { NAVIGUATEUR_ESSAI_TELECHARGEMENTS: recus });
