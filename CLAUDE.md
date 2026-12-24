@@ -22,7 +22,7 @@ En cas de contradiction, la roadmap et l'architecture l'emportent sur le cahier 
 - Un contexte ne change jamais de réseau ni d'identité. On en ouvre un autre, sans transférer cookies, stockage ni page d'origine.
 - L'identité du navigateur est honnête : ne pas se faire passer pour Chrome.
 - Aucun port de débogage ouvert dans une version distribuée.
-- Aucune télémétrie. Toute connexion de fond du moteur est inventoriée et justifiée.
+- Aucune télémétrie. Toute connexion de fond du moteur est inventoriée et justifiée. Seule exception, acceptée par Guillaume : le moteur d'Edge pour Netflix, qui ne démarre qu'après l'accord de l'utilisateur.
 - Ne pas écrire de cryptographie maison.
 - Une mise à jour n'est publiée qu'avec l'accord de Guillaume.
 
