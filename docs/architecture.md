@@ -72,8 +72,8 @@ Le service Tor est un enfant de l'instance Tor : il dit son état sur sa sortie 
 |---|---|---|
 | Moteur | CEF, canal Extended (156) | Utilisé au proto 1 |
 | Bindings | [cef-rs](https://github.com/tauri-apps/cef-rs), version figée | Utilisé au proto 1 |
-| Interface | Fenêtre CEF Views, style Alloy, commandes natives. Seul le hub est une page locale, sans script | Utilisé au proto 1 |
-| Stockage | SQLite via rusqlite | Proposé |
+| Interface | Fenêtre CEF Views, style Alloy, commandes natives. Le hub, les favoris, l'historique, les téléchargements et les réglages sont des pages locales sans script | Utilisé au proto 1 |
+| Stockage | SQLite via rusqlite, pour l'espace Comptes seul | Utilisé en V1. Sa version suit celle d'Arti : les deux lient la même bibliothèque SQLite |
 | Blocage | [adblock-rust](https://github.com/brave/adblock-rust) (MPL-2.0), listes EasyList et EasyPrivacy épinglées dans `listes.json` | Utilisé au proto 2, licence des listes à confirmer avant de distribuer |
 | Client Tor | [Arti](https://arti.torproject.org/FAQs) dans un programme à part, `tor/` | Utilisé au proto 2 |
 | Mises à jour | Métadonnées signées de type TUF | À concevoir |
@@ -135,8 +135,19 @@ Relevées sous Linux avec le journal réseau du moteur, profil neuf, au repos su
 | `redirector.gvt1.com` : dictionnaire orthographique | Correcteur coupé, mais un téléchargement subsiste au premier lancement. À supprimer |
 | `clients2.google.com/time` (heure), `www.google.com/async/folae` (IA) | Coupées |
 | Préchargement des pages et résolutions DNS anticipées | Coupés |
+| `sb-ssl.google.com` : Safe Browsing, à chaque téléchargement | Coupée : sans clé Google il ne protège pas, mais il enverrait l'adresse et l'empreinte du fichier |
+| Icône de chaque site visité | Gardée : demandée au site lui-même, dans le contexte de l'onglet |
 
 Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mises à jour de composants (`update.googleapis.com`, `redirector.gvt1.com`) y sont demandées à travers Tor.
+
+## Fonctions courantes (V1)
+
+- **Pages internes :** `naviguateur://favoris/`, `historique/`, `telechargements/` et `reglages/` sont rendues en Rust, sans script. Les actions sont des formulaires. Un site ne peut ni les lire, ni les afficher chez lui, ni leur envoyer un formulaire : chacun porte un jeton secret, car une redirection 307 passe la barrière de Chromium (essai de bout en bout). Les onglets éphémères et la fenêtre Tor n'y ont pas accès.
+- **Ce qui est écrit :** la base n'est ouverte que par la fenêtre Comptes. Un onglet éphémère n'y laisse rien. L'historique propre à Chromium est coupé, et son fichier est supprimé à l'arrêt. « Effacer l'historique » ne touche ni les cookies ni le cache.
+- **Permissions :** la seule source de vérité est le réglage par site de Chromium. Sont demandés : caméra, micro, notifications, lecture du presse-papiers, téléchargements multiples et pop-ups. Une réponse se change dans le menu du site, à gauche de l'adresse. Sous Tor, tout est refusé sauf les pop-ups. Une caméra ou un micro accordés à un cadre intégré ne valent que pour cette fois.
+- **Refusés sans demander :** la position (Chromium la demande à Google, qui refuse sans clé, et lui enverrait les réseaux Wi-Fi proches) et le partage d'écran (pas encore d'écran pour choisir la fenêtre).
+- **Veille des onglets :** après 30 minutes par défaut, la page est détruite et l'onglet reste. Au retour, elle se recharge dans le même contexte. Le style Alloy n'offre pas la mise en veille de Chrome, qui garde l'état : le défilement, « Suivant » et le `sessionStorage` sont perdus. Restent éveillés : l'onglet affiché, ceux qui jouent un média, utilisent la caméra ou le micro, contiennent une saisie ou un téléchargement, préviennent avant leur fermeture (`beforeunload`), et ceux reliés à une pop-up.
+- **Téléchargements :** l'emplacement est toujours demandé. Un téléchargement s'arrête quand son onglet se ferme, donc cette fermeture se confirme en fermant deux fois.
 
 ## Modèle de menace
 
@@ -162,7 +173,7 @@ Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mise
 | WebSockets des traqueurs, séparation des circuits par site | Avant la V1 |
 | Moteur de recherche par défaut (DuckDuckGo proposé) | Avant la V1 |
 | Passkeys, sans doute par une fenêtre de connexion à part, de style Chrome | Avant la V1 |
-| Protection contre l'hameçonnage | Avant la V1 |
+| Protection contre l'hameçonnage et les fichiers malveillants (Safe Browsing est coupé) | Avant la V1 |
 | Licence open source du projet | Avant de rendre le dépôt public |
 | Obligations européennes (CRA), à faire confirmer par un juriste | Avant toute distribution |
 | Format du coffre | V3 |

@@ -1,9 +1,13 @@
 //! Seul point de contact avec CEF.
 
 mod clients;
+mod donnees;
 mod fenetre;
 mod filtre;
 mod instance;
+mod permissions;
+mod telechargements;
+mod veille;
 #[cfg(target_os = "windows")]
 mod windows;
 
@@ -117,6 +121,12 @@ pub fn lancer(main_args: &MainArgs, sandbox_info: *mut u8) -> i32 {
     }
     run_message_loop();
     shutdown();
+    // Historique propre à Chromium. Le nôtre fait foi, et « Effacer » ne toucherait pas celui-ci,
+    // où les téléchargements s'écrivent malgré le réglage. Un arrêt brutal le laisse jusqu'au
+    // prochain arrêt normal.
+    for nom in ["History", "History-journal"] {
+        let _ = std::fs::remove_file(donnees.join("Default").join(nom));
+    }
     0
 }
 
@@ -241,7 +251,11 @@ wrap_browser_process_handler! {
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
+            let erreur = donnees::ouvrir();
             fenetre::ouvrir(instance::adresse_demandee());
+            if let Some(erreur) = erreur {
+                fenetre::statut(&format!("Historique et favoris indisponibles : {erreur}"));
+            }
             if instance().espace == Espace::Tor {
                 return instance::lancer_tor();
             }
@@ -263,33 +277,6 @@ wrap_browser_process_handler! {
             let url = arguments.into_iter().find_map(|a| adresse::externe(&a));
             fenetre::onglet_externe(url);
             1
-        }
-    }
-}
-
-wrap_scheme_handler_factory! {
-    struct PagesInternes;
-
-    impl SchemeHandlerFactory {
-        fn create(
-            &self,
-            _navigateur: Option<&mut Browser>,
-            _cadre: Option<&mut Frame>,
-            _schema: Option<&CefString>,
-            requete: Option<&mut Request>,
-        ) -> Option<ResourceHandler> {
-            let url = CefString::from(&requete?.url()).to_string();
-            let page: &'static [u8] = match url.as_str() {
-                HUB => include_bytes!("hub.html"),
-                HUB_EPHEMERE => include_bytes!("ephemere.html"),
-                HUB_TOR => include_bytes!("tor.html"),
-                _ => return None,
-            };
-            let flux = stream_reader_create_for_data(page.as_ptr().cast_mut(), page.len())?;
-            Some(wrapper::stream_resource_handler::StreamResourceHandler::new_with_stream(
-                "text/html".into(),
-                flux,
-            ))
         }
     }
 }

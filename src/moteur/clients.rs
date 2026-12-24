@@ -1,7 +1,9 @@
 //! Réactions aux événements des pages. Les gestionnaires n'ont pas d'état : CEF peut les libérer
 //! sur un autre fil que celui de l'interface.
 
-use super::fenetre;
+use super::instance::{Espace, instance};
+use super::telechargements::{self, Telechargements};
+use super::{fenetre, permissions};
 use crate::adresse;
 use cef::*;
 
@@ -13,8 +15,6 @@ fn est_principal(cadre: Option<&mut Frame>) -> bool {
     cadre.is_some_and(|cadre| cadre.is_main() == 1)
 }
 
-// Permissions (caméra, micro, position, notifications) : sans gestionnaire, le style Alloy refuse
-// tout. L'interface de permissions arrive en V1.
 wrap_client! {
     pub struct ClientOnglet;
 
@@ -25,6 +25,10 @@ wrap_client! {
 
         fn download_handler(&self) -> Option<DownloadHandler> {
             Some(Telechargements::new())
+        }
+
+        fn find_handler(&self) -> Option<FindHandler> {
+            Some(Recherche::new())
         }
 
         fn focus_handler(&self) -> Option<FocusHandler> {
@@ -41,6 +45,11 @@ wrap_client! {
 
         fn load_handler(&self) -> Option<LoadHandler> {
             Some(Chargement::new())
+        }
+
+        fn permission_handler(&self) -> Option<PermissionHandler> {
+            // Sous Tor, rien n'est demandé : sans gestionnaire, le style Alloy refuse tout.
+            (instance().espace != Espace::Tor).then(permissions::Permissions::new)
         }
 
         fn request_handler(&self) -> Option<RequestHandler> {
@@ -60,12 +69,37 @@ wrap_display_handler! {
             url: Option<&CefString>,
         ) {
             if est_principal(cadre) {
-                fenetre::adresse_changee(navigateur, texte(url));
+                let url = texte(url);
+                if let Some(n) = &navigateur {
+                    permissions::oublier(n.identifier(), Some(&url));
+                }
+                fenetre::adresse_changee(navigateur, url);
             }
         }
 
         fn on_title_change(&self, navigateur: Option<&mut Browser>, titre: Option<&CefString>) {
             fenetre::titre_change(navigateur, texte(titre));
+        }
+
+        fn on_favicon_urlchange(
+            &self,
+            navigateur: Option<&mut Browser>,
+            icones: Option<&mut CefStringList>,
+        ) {
+            let url = icones.and_then(|i| std::mem::take(i).into_iter().next());
+            let Some(navigateur) = navigateur else { return };
+            let (Some(url), Some(hote)) = (url, navigateur.host()) else { return };
+            let mut suite = Icone::new(navigateur.identifier());
+            hote.download_image(Some(&url.as_str().into()), 1, 16, 0, Some(&mut suite));
+        }
+
+        fn on_media_access_change(
+            &self,
+            navigateur: Option<&mut Browser>,
+            video: i32,
+            audio: i32,
+        ) {
+            fenetre::capture(navigateur, video == 1 || audio == 1);
         }
 
         fn on_fullscreen_mode_change(&self, navigateur: Option<&mut Browser>, plein_ecran: i32) {
@@ -74,57 +108,37 @@ wrap_display_handler! {
     }
 }
 
-wrap_download_handler! {
-    struct Telechargements;
+wrap_download_image_callback! {
+    struct Icone {
+        navigateur: i32,
+    }
 
-    impl DownloadHandler {
-        // Le crate `cef` répond non par défaut : sans ceci, tout téléchargement est annulé.
-        fn can_download(
+    impl DownloadImageCallback {
+        fn on_download_image_finished(
             &self,
-            _navigateur: Option<&mut Browser>,
             _url: Option<&CefString>,
-            _methode: Option<&CefString>,
-        ) -> i32 {
-            1
-        }
-
-        fn on_before_download(
-            &self,
-            _navigateur: Option<&mut Browser>,
-            _element: Option<&mut DownloadItem>,
-            _nom: Option<&CefString>,
-            suite: Option<&mut BeforeDownloadCallback>,
-        ) -> i32 {
-            // Toujours demander où enregistrer : aucun site ne dépose un fichier en silence.
-            if let Some(suite) = suite {
-                suite.cont(None, 1);
-            }
-            1
-        }
-
-        fn on_download_updated(
-            &self,
-            _navigateur: Option<&mut Browser>,
-            element: Option<&mut DownloadItem>,
-            _suite: Option<&mut DownloadItemCallback>,
+            _statut: i32,
+            image: Option<&mut Image>,
         ) {
-            let Some(element) = element else { return };
-            let chemin = CefString::from(&element.full_path()).to_string();
-            if chemin.is_empty() {
-                return;
-            }
-            let nom = chemin.rsplit(['/', '\\']).next().unwrap_or_default();
-            let etat = if element.is_complete() == 1 {
-                format!("Téléchargé : {chemin}")
-            } else if element.is_canceled() == 1 || element.is_interrupted() == 1 {
-                format!("Téléchargement interrompu : {nom}")
-            } else {
-                match element.percent_complete() {
-                    ..0 => format!("Téléchargement : {nom}"),
-                    pourcent => format!("Téléchargement : {nom} ({pourcent} %)"),
-                }
-            };
-            fenetre::statut(&etat);
+            fenetre::icone(self.navigateur, image);
+        }
+    }
+}
+
+wrap_find_handler! {
+    struct Recherche;
+
+    impl FindHandler {
+        fn on_find_result(
+            &self,
+            navigateur: Option<&mut Browser>,
+            _id: i32,
+            total: i32,
+            _cadre: Option<&Rect>,
+            rang: i32,
+            _fini: i32,
+        ) {
+            fenetre::resultat_recherche(navigateur, rang, total);
         }
     }
 }
@@ -188,9 +202,15 @@ wrap_life_span_handler! {
             _extra: Option<&mut Option<DictionaryValue>>,
             _sans_js: Option<&mut i32>,
         ) -> i32 {
-            // Sans clic de l'utilisateur, pas de pop-up. Les autres deviennent des onglets.
-            // Celle qui doit s'ouvrir dans l'autre espace ne s'ouvre pas ici.
-            (geste == 0 || fenetre::aiguiller(navigateur, &texte(url), true, true)) as i32
+            // Sans clic de l'utilisateur, pas de pop-up, sauf site autorisé. Les autres deviennent
+            // des onglets. Celle qui doit s'ouvrir dans l'autre espace ne s'ouvre pas ici.
+            let mut navigateur = navigateur.cloned();
+            let clic = geste == 1;
+            if !clic && !permissions::popup_permise(navigateur.as_mut()) {
+                fenetre::statut("Pop-up bloquée. Pour l'autoriser, ouvrez le menu à gauche de l'adresse.");
+                return 1;
+            }
+            fenetre::aiguiller(navigateur.as_mut(), &texte(url), clic, true) as i32
         }
 
         fn on_after_created(&self, _navigateur: Option<&mut Browser>) {
@@ -202,7 +222,11 @@ wrap_life_span_handler! {
             fenetre::retirer_bientot(navigateur)
         }
 
-        fn on_before_close(&self, _navigateur: Option<&mut Browser>) {
+        fn on_before_close(&self, navigateur: Option<&mut Browser>) {
+            if let Some(navigateur) = navigateur {
+                permissions::oublier(navigateur.identifier(), None);
+                telechargements::onglet_ferme(navigateur.identifier());
+            }
             fenetre::navigateur_detruit();
         }
     }

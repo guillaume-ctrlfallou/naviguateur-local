@@ -14,11 +14,30 @@ pub enum Bascule {
     Tor,
 }
 
-#[derive(PartialEq, Eq, Debug, Default)]
+/// Durées de mise en veille proposées, en minutes. 0 : jamais.
+pub const VEILLES: [u32; 5] = [0, 15, 30, 60, 120];
+
+#[derive(PartialEq, Eq, Debug)]
 pub struct Reglages {
     pub bascule: Bascule,
+    /// Minutes avant de mettre en veille un onglet inactif.
+    pub veille: u32,
     /// Sites rouverts dans Comptes avec l'accord de l'utilisateur (« Se connecter avec Google »).
     pub autorises: Vec<String>,
+}
+
+impl Default for Reglages {
+    fn default() -> Self {
+        Self {
+            bascule: Bascule::default(),
+            veille: 30,
+            autorises: Vec::new(),
+        }
+    }
+}
+
+pub fn veille_valide(valeur: &str) -> Option<u32> {
+    valeur.parse().ok().filter(|v| VEILLES.contains(v))
 }
 
 /// Fichier absent, illisible ou valeur inconnue : on retombe sur « demander », le plus prudent.
@@ -29,6 +48,9 @@ pub fn lire(racine: &Path) -> Reglages {
         match ligne.split_once('=') {
             Some(("bascule", "compte")) => reglages.bascule = Bascule::Compte,
             Some(("bascule", "tor")) => reglages.bascule = Bascule::Tor,
+            Some(("veille", valeur)) => {
+                reglages.veille = veille_valide(valeur).unwrap_or(reglages.veille);
+            }
             Some(("autorise", site)) => reglages.autorises.push(site.into()),
             _ => {}
         }
@@ -42,7 +64,7 @@ pub fn ecrire(racine: &Path, reglages: &Reglages) -> std::io::Result<()> {
         Bascule::Compte => "compte",
         Bascule::Tor => "tor",
     };
-    let mut texte = format!("bascule={bascule}\n");
+    let mut texte = format!("bascule={bascule}\nveille={}\n", reglages.veille);
     for site in &reglages.autorises {
         texte.push_str(&format!("autorise={site}\n"));
     }
@@ -63,11 +85,16 @@ mod tests {
         assert_eq!(lire(&dossier), Reglages::default());
         let voulu = Reglages {
             bascule: Bascule::Compte,
+            veille: 0,
             autorises: vec!["exemple.fr".into()],
         };
         ecrire(&dossier, &voulu).unwrap();
         assert_eq!(lire(&dossier), voulu);
-        std::fs::write(dossier.join(FICHIER), "bascule=direct\nn'importe quoi").unwrap();
+        std::fs::write(
+            dossier.join(FICHIER),
+            "bascule=direct\nveille=7\nn'importe quoi",
+        )
+        .unwrap();
         assert_eq!(lire(&dossier), Reglages::default());
         std::fs::remove_dir_all(dossier).unwrap();
     }
