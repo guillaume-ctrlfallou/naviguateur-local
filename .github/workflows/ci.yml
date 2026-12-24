@@ -1,0 +1,119 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Distribution CEF utilisée à la compilation (celle de la crate, pas celle de moteur.json).
+  CEF_PATH: ${{ github.workspace }}/.cache/cef-build
+
+# Deux sorties séparées : target/ et dist/ sont distribués, target-essais/ et dist-essais/
+# ouvrent un port de débogage et ne sont jamais publiés.
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/cef
+          key: cef-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'moteur.json') }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            . -> target
+            . -> target-essais
+      - run: python3 outils/empaqueter.py --test
+      - run: python3 outils/empaqueter.py compilation --cible linux64 --dossier "$CEF_PATH"
+      - run: cargo fmt --check
+      - run: cargo clippy --locked -- -D warnings
+      - name: Tests
+        run: |
+          libcef=$(find "$CEF_PATH" -name libcef.so -print -quit)
+          LD_LIBRARY_PATH=$(dirname "$libcef") cargo test --locked
+      - run: cargo build --release --locked
+      - run: python3 outils/empaqueter.py paquet --cible linux64 --binaires target/release --sortie dist
+      - name: Version d'essais
+        run: |
+          cargo build --release --locked --features essais --target-dir target-essais
+          python3 outils/empaqueter.py paquet --cible linux64 --binaires target-essais/release --sortie dist-essais
+      - name: Refus de démarrer sans sandbox utilisable
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          xvfb-run -a node tests-e2e/essais.mjs --refus dist/naviguateur-linux64
+      - name: Profil AppArmor (la sandbox reste active)
+        run: |
+          sed "s|/opt/naviguateur/naviguateur|$PWD/{dist,dist-essais}/naviguateur-linux64/naviguateur|" outils/apparmor/naviguateur |
+            sudo tee /etc/apparmor.d/naviguateur > /dev/null
+          sudo apparmor_parser -r /etc/apparmor.d/naviguateur
+      - run: xvfb-run -a node tests-e2e/essais.mjs dist-essais/naviguateur-linux64 dist/naviguateur-linux64
+        timeout-minutes: 8
+      # Le quota d'artefacts d'un dépôt privé est petit : Linux seulement sur demande.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: naviguateur-linux64
+          path: dist/naviguateur-linux64.tar.gz*
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/cef
+          key: cef-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'moteur.json') }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            . -> target
+            . -> target-essais
+      - run: python outils/empaqueter.py compilation --cible windows64 --dossier .cache/cef-build
+      - run: cargo build --release --lib --locked
+      - run: python outils/empaqueter.py paquet --cible windows64 --binaires target/release --sortie dist
+      - run: cargo build --release --lib --locked --features essais --target-dir target-essais
+      - run: python outils/empaqueter.py paquet --cible windows64 --binaires target-essais/release --sortie dist-essais
+      - run: node tests-e2e/essais.mjs dist-essais/naviguateur-windows64 dist/naviguateur-windows64
+        timeout-minutes: 8
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: naviguateur-windows64
+          path: dist/naviguateur-windows64.zip*
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5

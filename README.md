@@ -4,7 +4,34 @@ Navigateur de bureau local, gratuit et open source, pour Windows et Linux. L'app
 
 L'idée : naviguer par Tor par défaut, et ouvrir en connexion directe les services où l'on est connecté (Google, YouTube, Gmail). Les deux espaces ne partagent ni cookies ni stockage.
 
-**État : conception terminée, aucun code pour l'instant.** La prochaine étape est le proto 1.
+**État : proto 1 en cours d'essai.** Tor n'est pas encore là : tout passe en connexion directe. À ne pas utiliser comme navigateur principal.
+
+## Essayer
+
+**Windows 11 :** extraire tout le fichier zip, puis ouvrir `naviguateur.exe`. Windows peut afficher un avertissement, car le programme n'est pas signé.
+
+**Linux :** extraire l'archive dans `/opt/naviguateur`. Les lignes AppArmor servent à Ubuntu, qui bloque sinon la sandbox :
+
+```sh
+sudo mkdir /opt/naviguateur
+sudo tar -xzf naviguateur-linux64.tar.gz -C /opt/naviguateur --strip-components=1
+sudo cp /opt/naviguateur/naviguateur.apparmor /etc/apparmor.d/naviguateur
+sudo apparmor_parser -r /etc/apparmor.d/naviguateur
+/opt/naviguateur/naviguateur
+```
+
+| Raccourci | Action |
+|---|---|
+| Ctrl+T, Ctrl+Maj+N | Nouvel onglet, nouvel onglet éphémère |
+| Ctrl+W, Ctrl+Tab | Fermer, onglet suivant |
+| Ctrl+L, Ctrl+R | Barre d'adresse, recharger |
+| Alt+Gauche, Alt+Droite | Page précédente, page suivante |
+
+Un onglet éphémère ne garde rien et ne voit pas les comptes connectés.
+
+**Vidéos saccadées avec une carte NVIDIA :** clic droit sur `fiche-nvidia.ps1`, « Exécuter avec PowerShell », puis relancer le navigateur. Le script crée une fiche pour `naviguateur.exe` dans le pilote. Il demande les droits d'administrateur. Pour la retirer : `powershell -ExecutionPolicy Bypass -File fiche-nvidia.ps1 -Supprimer`.
+
+## Documents
 
 | Document | Contenu |
 |---|---|

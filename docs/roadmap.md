@@ -1,6 +1,6 @@
 # Roadmap
 
-Étape en cours : **avant le proto 1**, en attente du lancement par Guillaume.
+Étape en cours : **proto 1**. Le code est intégré à `main`, une partie des essais sur un vrai PC reste à faire.
 
 L'ordre et le contenu général des étapes viennent de Guillaume. Les critères de réussite et les chiffres sont des propositions à ajuster.
 
@@ -11,10 +11,16 @@ L'ordre et le contenu général des étapes viennent de Guillaume. Les critères
 **Critères de réussite**
 - [ ] 20 sites courants fonctionnent, dont YouTube, Gmail et Google Docs. Les vidéos qui échouent faute de codec sont listées.
 - [ ] La sandbox est active sous Windows 11 et Ubuntu LTS, et le navigateur refuse de démarrer sans elle.
-- [ ] La connexion Google va jusqu'au bout, passkey comprise, et survit à un redémarrage et à une mise à jour du moteur.
-- [ ] Deux contextes ne partagent ni cookies ni stockage.
+- [ ] La connexion Google va jusqu'au bout et survit à un redémarrage (fait) et à une mise à jour du moteur (à essayer). La passkey est reportée avant la V1.
+- [x] Deux contextes ne partagent ni cookies ni stockage.
 - [ ] Un nouveau build du moteur est intégré, testé et empaqueté en 48 h maximum.
 - [ ] Le clavier, la haute résolution et un lecteur d'écran sont utilisables, sous X11 et Wayland pour Linux.
+
+**Ce qui est vérifié automatiquement :** sandbox active et refus de démarrer sans elle, séparation des contextes, conservation de la session au redémarrage, pop-ups, deuxième instance, port de débogage absent de la version distribuée.
+
+**Ce qui reste à essayer sur un vrai PC :** les 20 sites, la haute résolution, le lecteur d'écran, Wayland.
+
+**Déjà connu :** les vidéos H.264 et le son AAC ne passent pas (voir l'architecture). Les demandes de caméra, micro, position et notifications sont refusées, faute d'écran pour les accorder. Le correcteur orthographique est coupé. La connexion Google marche avec un mot de passe, pas encore avec une passkey.
 
 **Si Google refuse la connexion,** on s'arrête pour en parler avant le proto 2.
 

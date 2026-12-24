@@ -1,6 +1,6 @@
 # Architecture
 
-Synthèse du plan technique du 24 décembre 2026. Rien n'est encore prototypé : ce document décrit une cible. Les contraintes ont été relevées à cette date et sont à revérifier avant de s'appuyer dessus.
+Synthèse du plan technique du 24 décembre 2026. Seul le proto 1 est codé (espace Comptes et espace éphémère, en direct) : le reste décrit une cible. Les contraintes ont été relevées à cette date et sont à revérifier avant de s'appuyer dessus.
 
 ## Les trois espaces
 
@@ -62,9 +62,9 @@ Les processus maison communiquent par canal local (named pipe sous Windows, sock
 
 | Besoin | Choix proposé | Statut |
 |---|---|---|
-| Moteur | CEF, canal Extended | À confirmer au proto 1 |
-| Bindings | [cef-rs](https://github.com/tauri-apps/cef-rs), version figée | À confirmer au proto 1 |
-| Interface | Fenêtre CEF Views, style Chrome, interface maison en page locale | À confirmer au proto 1 |
+| Moteur | CEF, canal Extended (156) | Utilisé au proto 1 |
+| Bindings | [cef-rs](https://github.com/tauri-apps/cef-rs), version figée | Utilisé au proto 1 |
+| Interface | Fenêtre CEF Views, style Alloy, commandes natives. Seul le hub est une page locale, sans script | Utilisé au proto 1 |
 | Stockage | SQLite via rusqlite | Proposé |
 | Blocage | [adblock-rust](https://github.com/brave/adblock-rust) (MPL-2.0) | Proposé, licences des listes à vérifier |
 | Client Tor | [Arti](https://arti.torproject.org/FAQs), C tor en repli | À confirmer au proto 2 |
@@ -80,11 +80,14 @@ Les processus maison communiquent par canal local (named pipe sous Windows, sock
 - Sous Windows, la sandbox impose [une DLL chargée par l'exécutable de CEF](https://chromiumembedded.github.io/cef/sandbox_setup) depuis la version 138.
 - Ubuntu peut bloquer les espaces de noms utilisateur, d'où [un profil AppArmor à livrer](https://ubuntu.com/blog/ubuntu-23-10-restricted-unprivileged-user-namespaces).
 - Deux contextes CEF différents ne partagent pas de processus de rendu ([en-tête CEF](https://github.com/chromiumembedded/cef/blob/master/include/cef_request_context.h)).
-- Codecs H.264/AAC absents des builds officiels de CEF : **non confirmé**.
+- H.264 et AAC sont absents des builds officiels de CEF : mesuré sur la version 156.0.35. VP9, AV1, Opus et MP3 sont présents. Les sites qui ne servent que du H.264 n'afficheront pas leurs vidéos. Les ajouter demande de compiler CEF nous-mêmes et de régler la question des brevets.
+- Le pilote NVIDIA peut limiter les applications en arrière-plan (20 images par seconde dès que l'option est activée). Il compte notre processus graphique parmi elles, car la fenêtre appartient à un autre processus : les vidéos saccadent. Mesuré sur un PC avec une RTX 4060, avec le même défaut dans le `cefclient` officiel. Chrome et Edge y échappent, car le pilote les reconnaît à leur nom. Le réglage `0x1077A11A` à 0 dans une fiche à notre nom lève la limite : `outils/fiche-nvidia.ps1` la crée, une fois, en administrateur. Ce réglage n'est pas documenté par NVIDIA, une mise à jour du pilote peut donc le changer. Mettre le processus graphique dans celui de la fenêtre lève aussi la limite, mais retire sa sandbox : exclu. L'installateur de la V1 créera la fiche et la retirera à la désinstallation.
+- Une fenêtre CEF n'accepte qu'une seule vue de style Chrome. Des onglets dans une même fenêtre imposent donc le style Alloy, sans les écrans de Chrome (permissions, extensions).
 
 **Google**
 - Google a annoncé [bloquer la connexion dans les applications CEF](https://developers.googleblog.com/en/guidance-to-developers-affected-by-our-effort-to-block-less-secure-browsers-and-applications/) à partir de 2021. La situation actuelle pour CEF est **non confirmée**.
 - Avec un autre moteur basé sur Chromium, un développeur rapporte que [l'identité réelle passe et que l'imitation de Chrome est refusée](https://github.com/MasonKimball05/Eclipse/issues/69), avec un blocage ensuite à la passkey.
+- Essai de Guillaume sous Windows 11 : la connexion Google passe avec le mot de passe et survit au redémarrage. Avec une passkey, elle échoue. Cause probable, lue dans le code et pas encore reproduite : Chromium [n'affiche pas sa fenêtre de passkey](https://github.com/chromium/chromium/blob/main/chrome/browser/ui/views/webauthn/authenticator_request_dialog_view_controller_views.cc) (choix du téléphone, code QR) quand la page n'a pas de gestionnaire de boîtes de dialogue, ce qui serait le cas de nos onglets de style Alloy. Les passkeys enregistrées dans Windows Hello seul n'en ont pas besoin et pourraient marcher.
 - Safe Browsing est [réservé à un usage non commercial](https://developers.google.com/safe-browsing/reference/Appropriate.Usage), sauf accord.
 
 **Tor**
@@ -99,6 +102,25 @@ Les processus maison communiquent par canal local (named pipe sous Windows, sock
 
 **IA**
 - Un client du protocole de débogage peut [lire les cookies](https://specterops.io/blog/2026/08/13/chrome-devtools-protocol-cookie-theft/). Playwright sert donc aux tests sur des builds de développement, jamais au pilotage du profil réel.
+
+## Moteur livré
+
+- L'application est compilée avec le crate `cef`, puis livrée avec la libcef épinglée dans `moteur.json`, plus récente et de la même branche. L'API de CEF est versionnée, et le démarrage échoue si elle ne correspond pas.
+- La branche 156 reçoit des correctifs jusqu'au 4 janvier 2027. **Le passage à la 160 est à faire avant cette date.**
+- Les archives de compilation et de livraison sont vérifiées par SHA-256. La première empreinte vient du site de CEF, qui ne signe pas ses fichiers.
+
+## Connexions de fond
+
+Relevées sous Linux avec le journal réseau du moteur, profil neuf, au repos sur le hub. Windows reste à relever.
+
+| Connexion | Décision |
+|---|---|
+| `update.googleapis.com`, `dl.google.com`, `edgedl.me.gvt1.com`, `www.google.com/dl` : composants du moteur | Gardée : elle apporte les listes de certificats révoqués |
+| `redirector.gvt1.com` : dictionnaire orthographique | Correcteur coupé, mais un téléchargement subsiste au premier lancement. À supprimer |
+| `clients2.google.com/time` (heure), `www.google.com/async/folae` (IA) | Coupées |
+| Préchargement des pages et résolutions DNS anticipées | Coupés |
+
+L'espace Tor du proto 2 devra supprimer ou router toutes ces connexions.
 
 ## Modèle de menace
 
@@ -118,9 +140,10 @@ Les processus maison communiquent par canal local (named pipe sous Windows, sock
 
 | Décision | Se tranche |
 |---|---|
-| CEF comme moteur définitif, Views pour l'interface | Proto 1 |
+| CEF comme moteur définitif, selon la connexion Google et les codecs | Fin du proto 1 |
 | Arti ou C tor, Tor par défaut | Proto 2 |
 | Moteur de recherche par défaut (DuckDuckGo proposé) | Avant la V1 |
+| Passkeys, sans doute par une fenêtre de connexion à part, de style Chrome | Avant la V1 |
 | Protection contre l'hameçonnage | Avant la V1 |
 | Licence open source du projet | Avant de rendre le dépôt public |
 | Obligations européennes (CRA), à faire confirmer par un juriste | Avant toute distribution |

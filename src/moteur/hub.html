@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>Hub</title>
+<style>
+  :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
+  body { max-width: 40rem; margin: 12vh auto; padding: 0 1.5rem; }
+  ul { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: .75rem; }
+  li a { display: block; padding: .9rem 1rem; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: .5rem; text-decoration: none; color: inherit; }
+  li a:hover, li a:focus-visible { border-color: currentColor; }
+</style>
+<h1>Hub</h1>
+<p>Onglet <strong>Comptes</strong> : connexion directe, session conservée sur ce PC.</p>
+<p><a href="https://accounts.google.com/">Connecter Google</a> ouvre la vraie page de Google. Le navigateur garde la session, jamais votre mot de passe.</p>
+<h2>Services</h2>
+<ul>
+  <li><a href="https://www.youtube.com/">YouTube</a>
+  <li><a href="https://mail.google.com/">Gmail</a>
+  <li><a href="https://drive.google.com/">Drive</a>
+  <li><a href="https://docs.google.com/document/">Docs</a>
+  <li><a href="https://calendar.google.com/">Agenda</a>
+</ul>
+<p>Tor n'est pas encore intégré : aucune page n'est anonyme dans ce prototype.</p>
+</html>

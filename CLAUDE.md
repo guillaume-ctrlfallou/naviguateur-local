@@ -4,7 +4,7 @@ Navigateur de bureau local (Windows et Linux), gratuit et open source : applicat
 
 ## État
 
-Aucun code pour l'instant. **Le proto 1 ne démarre que lorsque Guillaume le demande.** Mettre cette section à jour à chaque changement d'étape.
+Proto 1 intégré à `main`. YouTube et la connexion Google par mot de passe marchent sur le PC de Guillaume. Il reste des essais sur un vrai PC (voir `docs/roadmap.md`), et la passkey est reportée avant la V1. **Le proto 2 ne démarre que lorsque Guillaume le demande.** Mettre cette section à jour à chaque changement d'étape.
 
 ## À lire avant de travailler
 
@@ -37,12 +37,37 @@ En cas de contradiction, la roadmap et l'architecture l'emportent sur le cahier 
 ## Pièges connus
 
 - **Version de CEF :** ne pas prendre d'office la dernière version du crate `cef`. Elle peut viser une branche qui ne reçoit plus de correctifs. Vérifier d'abord le canal Extended.
+- **Moteur livré :** le crate `cef` fixe l'API de compilation et a souvent des semaines de retard sur les correctifs. Le paquet embarque la libcef de `moteur.json`, plus récente, de la même branche.
+- **Réponses par défaut du crate `cef` :** une méthode non écrite répond 0, même quand CEF répondrait oui. Sans `can_download` ou `can_resize`, les téléchargements sont annulés et la fenêtre est figée.
+- **Chaînes de sortie CEF :** passer `CefString::from("")`. Avec `CefString::default()`, l'appel échoue sans explication.
 - **Sandbox Windows :** depuis la version 138, l'application est une DLL chargée par le `bootstrap.exe` de CEF.
 - **Sandbox Linux :** Ubuntu peut bloquer les espaces de noms utilisateur. Il faut livrer un profil AppArmor.
+- **Vidéos saccadées sous NVIDIA :** la limite d'images en arrière-plan du pilote touche tout exécutable sans fiche à son nom, donc aussi une copie renommée. Voir `outils/fiche-nvidia.ps1`.
 - **Tor :** Chromium ne gère pas l'authentification SOCKS5, et les adresses locales contournent le proxy par défaut.
 
 Les sources sont dans `docs/architecture.md`.
 
 ## Commandes
 
-Aucune pour l'instant. À remplir avec le proto 1 : compiler, lancer, tester, vérifier.
+Prérequis : Rust, CMake, Ninja, Python 3.12 et Node 22. `.github/workflows/ci.yml` est la référence pour Windows (`--lib`, cible `windows64`).
+
+```sh
+export CEF_PATH="$HOME/cef"
+python3 outils/empaqueter.py compilation --cible linux64 --dossier "$CEF_PATH"  # archive vérifiée
+cargo fmt --check && cargo clippy --locked -- -D warnings
+LD_LIBRARY_PATH="$(dirname "$(find "$CEF_PATH" -name libcef.so -print -quit)")" cargo test --locked
+python3 outils/empaqueter.py --test
+
+# Version distribuée
+cargo build --release --locked
+python3 outils/empaqueter.py paquet --cible linux64 --binaires target/release --sortie dist
+
+# Version d'essais : port de débogage, jamais distribuée
+cargo build --release --locked --features essais --target-dir target-essais
+python3 outils/empaqueter.py paquet --cible linux64 --binaires target-essais/release --sortie dist-essais
+
+# Essais de bout en bout, sans être root (la sandbox l'exige)
+xvfb-run -a node tests-e2e/essais.mjs dist-essais/naviguateur-linux64 dist/naviguateur-linux64
+```
+
+Mettre à jour le moteur : `python3 outils/empaqueter.py epingler`, puis relancer les essais.

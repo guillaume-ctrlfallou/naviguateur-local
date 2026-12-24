@@ -1,0 +1,27 @@
+[package]
+name = "naviguateur"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+default-run = "naviguateur"
+
+[lib]
+# cdylib : sous Windows, l'application est une DLL chargée par le bootstrap.exe de CEF.
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# Ouvre un port de débogage local pour les tests. Jamais dans une version distribuée.
+essais = []
+
+[dependencies]
+# Version figée : voir « Version de CEF » dans CLAUDE.md avant d'y toucher.
+cef = { version = "=156.7.0", default-features = false, features = ["sandbox"] }
+url = "2"
+
+[profile.release]
+strip = true
+lto = "thin"
+
+[lints.rust]
+unsafe_code = "deny"

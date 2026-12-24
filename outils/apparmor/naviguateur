@@ -1,0 +1,17 @@
+# Profil AppArmor de naviguateur, sur le modèle de celui de Chrome fourni par Ubuntu :
+# il ne confine rien et autorise seulement les espaces de noms utilisateur, sans
+# lesquels la sandbox Chromium ne démarre pas sur Ubuntu 23.10 et plus.
+#
+# Vaut pour une installation dans /opt/naviguateur (dossier appartenant à root).
+# Depuis le dossier du paquet :
+#   sudo install -m 644 naviguateur.apparmor /etc/apparmor.d/naviguateur
+#   sudo apparmor_parser -r /etc/apparmor.d/naviguateur
+
+abi <abi/4.0>,
+include <tunables/global>
+
+profile naviguateur /opt/naviguateur/naviguateur flags=(unconfined) {
+  userns,
+
+  include if exists <local/naviguateur>
+}
