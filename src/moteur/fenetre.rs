@@ -86,6 +86,8 @@ struct Interface {
     reglage: LabelButton,
     question: Panel,
     texte_question: LabelButton,
+    /// Avec le compte, sous Tor.
+    reponses: [LabelButton; 2],
     toujours: [LabelButton; 2],
     zone: Panel,
     pied: Panel,
@@ -147,6 +149,7 @@ enum Action {
     Favoris,
     Historique,
     Telechargements,
+    Profils,
     Reglages,
     Menu,
     Chercher,
@@ -160,7 +163,7 @@ enum Action {
     AnnulerTelechargement,
 }
 
-const TOUTES: [Action; 31] = [
+const TOUTES: [Action; 32] = [
     Action::NouvelOnglet,
     Action::NouvelEphemere,
     Action::FermerOnglet,
@@ -181,6 +184,7 @@ const TOUTES: [Action; 31] = [
     Action::Favoris,
     Action::Historique,
     Action::Telechargements,
+    Action::Profils,
     Action::Reglages,
     Action::Menu,
     Action::Chercher,
@@ -856,7 +860,10 @@ fn rafraichir() {
         .set_enabled(etat(navigateur.as_ref().map(|n| n.can_go_forward())));
 
     let espace = match contexte {
-        Contexte::Comptes => "Comptes".into(),
+        Contexte::Comptes => match &instance().profil {
+            Some(profil) => format!("Comptes ({profil})"),
+            None => "Comptes".into(),
+        },
         Contexte::Ephemere => "Éphémère".into(),
         Contexte::Tor => match ETAT.with_borrow(|e| e.tor.clone()) {
             Some(EtatTor::Pret) => "Routé par Tor".into(),
@@ -930,7 +937,14 @@ fn de_la_fenetre(action: Action) -> bool {
     use Action::*;
     matches!(
         action,
-        Suivant | Precedent | NouvelEphemere | Favoris | Historique | Telechargements | Reglages
+        Suivant
+            | Precedent
+            | Profils
+            | NouvelEphemere
+            | Favoris
+            | Historique
+            | Telechargements
+            | Reglages
     )
 }
 
@@ -951,11 +965,17 @@ fn agir(action: Action) {
         Action::OngletComptes => nouvel_onglet(Contexte::Comptes, None, String::new()),
         Action::AutreEspace => ouvrir_espace(autre_espace(), None),
         Action::ReglerBascule => {
-            regler_bascule(match reglages::lire(&instance().racine).bascule {
+            let mut reglages = reglages::lire(&instance().racine);
+            reglages.bascule = match reglages.bascule {
                 Bascule::Demander => Bascule::Compte,
                 Bascule::Compte => Bascule::Tor,
                 Bascule::Tor => Bascule::Demander,
-            });
+            };
+            enregistrer(&reglages);
+            if let Some(ui) = interface() {
+                nommer_reglage(&ui.reglage);
+                ui.barre_outils.layout();
+            }
         }
         Action::OuvrirCompte => repondre(true, None),
         Action::ResterTor => repondre(false, None),
@@ -1011,6 +1031,7 @@ fn agir(action: Action) {
         Action::Favoris => page_interne("favoris"),
         Action::Historique => page_interne("historique"),
         Action::Telechargements => page_interne("telechargements"),
+        Action::Profils => page_interne("profils"),
         Action::Reglages => page_interne("reglages"),
         Action::Menu => ouvrir_menu(),
         Action::Chercher => {
@@ -1165,6 +1186,7 @@ fn ouvrir_menu() {
     ajouter("Imprimer", Action::Imprimer);
     if complet {
         menu.add_separator();
+        ajouter("Profils", Action::Profils);
         ajouter("Réglages", Action::Reglages);
     }
     let cadre = ui.menu.bounds_in_screen();
@@ -1205,7 +1227,7 @@ fn valider_adresse() {
     statut("");
     if instance().espace == Espace::Tor
         && bascule::est_service(&url)
-        && reglages::lire(&instance().racine).bascule != Bascule::Tor
+        && bascule::choix(&url, &reglages::lire(&instance().racine)) != Bascule::Tor
     {
         ouvrir_espace(Espace::Comptes, Some(&url));
         return rafraichir();
@@ -1467,13 +1489,37 @@ fn poser(question: Question, toujours: bool) {
             .unwrap_or_default()
     };
     let texte = match &question.site {
-        Some(site) => format!("Connexion Google : rouvrir {site} dans Comptes, sans Tor ?"),
-        None => format!("Ouvrir {} dans Comptes, sans Tor ?", hote(&question.cible)),
+        Some(site) => format!("Connexion Google : rouvrir {site} avec votre compte, sans Tor ?"),
+        None => format!(
+            "Ouvrir {} avec votre compte, sans Tor ?",
+            hote(&question.cible)
+        ),
     };
     // Le nom vient d'un site : la page ne doit pas pouvoir pousser les boutons hors de la fenêtre.
     let texte: CefString = nettoyer(&texte, 100).as_str().into();
     ui.texte_question.set_text(Some(&texte));
     ui.texte_question.set_accessible_name(Some(&texte));
+    // Des couleurs qu'aucune barre n'a, et celles des onglets pour les réponses. Remises à chaque
+    // fois : Chromium reprend celles du thème quand la fenêtre s'affiche.
+    let [compte, tor] = &ui.reponses;
+    for fond in [
+        Some(View::from(&ui.question)),
+        Some(View::from(&ui.texte_question)),
+        compte.parent_view(),
+    ] {
+        fond.inspect(|vue| vue.set_background_color(0xFFFFD866));
+    }
+    ui.texte_question.set_enabled_text_colors(0xFF241F31);
+    let [toujours_compte, toujours_tor] = &ui.toujours;
+    for (bouton, fond, encre) in [
+        (compte, 0xFF1A5FB4, 0xFFFFFFFF),
+        (tor, 0xFF1B6B3A, 0xFFFFFFFF),
+        (toujours_compte, 0xFFFFFFFF, 0xFF1A5FB4),
+        (toujours_tor, 0xFFFFFFFF, 0xFF1B6B3A),
+    ] {
+        bouton.set_background_color(fond);
+        bouton.set_enabled_text_colors(encre);
+    }
     for bouton in &ui.toujours {
         bouton.set_visible(toujours as i32);
     }
@@ -1505,8 +1551,10 @@ fn repondre(compte: bool, toujours: Option<Bascule>) {
         disposer(&ui);
     }
     let Some(question) = question else { return };
-    if let Some(bascule) = toujours {
-        regler_bascule(bascule);
+    if let Some(service) = bascule::maison(&question.cible).filter(|_| toujours.is_some()) {
+        let mut reglages = reglages::lire(&instance().racine);
+        reglages.regler(service, toujours);
+        enregistrer(&reglages);
     }
     if !compte {
         return rester_sous_tor(&question);
@@ -1563,16 +1611,6 @@ fn enregistrer(reglages: &Reglages) -> bool {
     resultat.is_ok()
 }
 
-fn regler_bascule(bascule: Bascule) {
-    let mut reglages = reglages::lire(&instance().racine);
-    reglages.bascule = bascule;
-    enregistrer(&reglages);
-    if let Some(ui) = interface() {
-        nommer_reglage(&ui.reglage);
-        ui.barre_outils.layout();
-    }
-}
-
 fn nommer_reglage(bouton: &LabelButton) {
     let (texte, detail) = match reglages::lire(&instance().racine).bascule {
         Bascule::Demander => (
@@ -1591,14 +1629,15 @@ fn nommer_reglage(bouton: &LabelButton) {
     let texte = format!("Liens vers vos comptes : {texte}");
     bouton.set_text(Some(&texte.as_str().into()));
     bouton.set_accessible_name(Some(&texte.as_str().into()));
-    bouton.set_tooltip_text(Some(&detail.into()));
+    let detail = format!("{detail} Un service peut avoir son propre choix : page Réglages.");
+    bouton.set_tooltip_text(Some(&detail.as_str().into()));
 }
 
 pub fn etat_tor(etat: EtatTor) {
     let ecoute = etat != EtatTor::Arrete;
     if !ecoute {
         statut(
-            "Tor s'est arrêté : plus aucune page ne se charge. Fermez cette fenêtre et rouvrez-la.",
+            "Tor s'est arrêté : plus aucune page ne se charge. Fermez les pages Tor et rouvrez-en une.",
         );
     }
     let premier = ETAT.with_borrow_mut(|e| {
@@ -1842,39 +1881,60 @@ fn construire(fenetre: &Window) -> Option<Interface> {
     }
     recherche.set_visible(0);
 
+    // Le texte a sa propre ligne : même long, il ne pousse pas les réponses hors de la fenêtre.
     let question = panel_create(None)?;
-    rangee(&question)?;
+    question.set_to_box_layout(Some(&BoxLayoutSettings {
+        inside_border_insets: Insets {
+            top: 10,
+            left: 12,
+            bottom: 10,
+            right: 12,
+        },
+        between_child_spacing: 6,
+        cross_axis_alignment: AxisAlignment::START,
+        ..Default::default()
+    }))?;
+    let gras = CefString::from("sans-serif, Bold 17px");
     let texte_question = label_button_create(Some(&mut DelegueBouton::new()), None)?;
+    texte_question.set_font_list(Some(&gras));
     question.add_child_view(Some(&mut View::from(&texte_question)));
-    let toujours = [
+    let reponses = [
         bouton_action(
-            "Toujours Comptes",
-            "Ne plus demander : ouvrir ces liens dans Comptes",
-            Action::ToujoursCompte,
+            "Avec mon compte, sans Tor",
+            "Ouvrir dans un onglet Comptes, en connexion directe",
+            Action::OuvrirCompte,
         )?,
         bouton_action(
-            "Toujours Tor",
-            "Ne plus demander : garder ces liens sous Tor",
-            Action::ToujoursTor,
-        )?,
-    ];
-    let [toujours_compte, toujours_tor] = &toujours;
-    for bouton in [
-        &bouton_action(
             "Rester sous Tor",
             "Continuer sous Tor, sans compte",
             Action::ResterTor,
         )?,
-        &bouton_action(
-            "Ouvrir dans Comptes",
-            "Ouvrir dans la fenêtre Comptes, en connexion directe",
-            Action::OuvrirCompte,
+    ];
+    let toujours = [
+        bouton_action(
+            "Toujours avec mon compte",
+            "Ne plus demander pour ce service : ouvrir dans un onglet Comptes",
+            Action::ToujoursCompte,
         )?,
-        toujours_tor,
-        toujours_compte,
-    ] {
-        question.add_child_view(Some(&mut View::from(bouton)));
+        bouton_action(
+            "Toujours sous Tor",
+            "Ne plus demander pour ce service : rester sous Tor",
+            Action::ToujoursTor,
+        )?,
+    ];
+    let choix = panel_create(None)?;
+    rangee(&choix)?;
+    for bouton in &reponses {
+        bouton.set_font_list(Some(&gras));
     }
+    for bouton in reponses.iter().chain(&toujours) {
+        bouton.set_minimum_size(Some(&Size {
+            width: 0,
+            height: 38,
+        }));
+        choix.add_child_view(Some(&mut View::from(bouton)));
+    }
+    question.add_child_view(Some(&mut View::from(&choix)));
     question.set_visible(0);
 
     let demande = panel_create(None)?;
@@ -1942,6 +2002,7 @@ fn construire(fenetre: &Window) -> Option<Interface> {
         reglage,
         question,
         texte_question,
+        reponses,
         toujours,
         zone,
         pied,
@@ -1986,7 +2047,11 @@ wrap_window_delegate! {
                 Espace::Comptes => "Naviguateur",
                 Espace::Tor => "Naviguateur : Tor",
             };
-            fenetre.set_title(Some(&titre.into()));
+            let titre = match &instance().profil {
+                Some(profil) => format!("{titre} ({profil})"),
+                None => titre.into(),
+            };
+            fenetre.set_title(Some(&titre.as_str().into()));
             let barre_onglets = ui.barre_onglets.clone();
             ETAT.with_borrow_mut(|e| e.interface = Some(ui));
             if instance().greffe {

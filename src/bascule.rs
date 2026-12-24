@@ -21,6 +21,12 @@ const SERVICES_GOOGLE: [&str; 13] = [
     "tasks",
 ];
 
+/// Services réglables un par un : nom interne, nom affiché.
+pub const SERVICES: [(&str, &str); 2] = [
+    ("youtube", "YouTube"),
+    ("google", "Gmail, Drive et autres services Google"),
+];
+
 #[derive(PartialEq, Eq, Debug)]
 pub enum Decision {
     Continuer,
@@ -50,14 +56,21 @@ fn sous_domaine(hote: &str, domaine: &str) -> bool {
         .is_some_and(|debut| debut.is_empty() || debut.ends_with('.'))
 }
 
-/// Regroupe les services d'une même maison : `google`, `youtube`.
-fn maison(url: &str) -> Option<&'static str> {
+/// Regroupe les services d'une même maison, avec les noms de `SERVICES`.
+pub fn maison(url: &str) -> Option<&'static str> {
     let hote = hote(url)?;
     if sous_domaine(&hote, "youtube.com") || hote == "youtu.be" {
         return Some("youtube");
     }
     let nom = hote.strip_suffix(".google.com")?;
     SERVICES_GOOGLE.contains(&nom).then_some("google")
+}
+
+/// Ce que l'utilisateur a choisi pour le service de cette adresse.
+pub fn choix(url: &str, reglages: &Reglages) -> Bascule {
+    maison(url)
+        .and_then(|service| reglages.propre(service))
+        .unwrap_or(reglages.bascule)
 }
 
 /// `accounts.google.com`, `.fr` ou `.co.uk`, mais pas `accounts.google.pirate.fr`.
@@ -112,7 +125,8 @@ pub fn depuis_tor(
     let Some(service) = maison(cible) else {
         return Decision::Continuer;
     };
-    if reglages.bascule == Bascule::Tor
+    let bascule = choix(cible, reglages);
+    if bascule == Bascule::Tor
         || maison(source) == Some(service)
         || accepte.and_then(maison) == Some(service)
     {
@@ -120,7 +134,7 @@ pub fn depuis_tor(
     }
     let connexion = hote(cible).as_deref() == Some("accounts.google.com");
     let site = hote(source).filter(|_| connexion && !chez_comptes(source, reglages));
-    if clic && site.is_none() && reglages.bascule == Bascule::Compte {
+    if clic && site.is_none() && bascule == Bascule::Compte {
         return Decision::Compte;
     }
     Decision::Demander {
@@ -209,6 +223,17 @@ mod tests {
         let gmail = "https://mail.google.com/";
         assert_eq!(depuis_tor(SITE, gmail, true, Some(YT), &r), demander(true));
         assert_eq!(depuis_tor(YT, SITE, true, None, &r), Decision::Continuer);
+    }
+
+    #[test]
+    fn un_service_a_son_propre_reglage() {
+        let gmail = "https://mail.google.com/";
+        let mut r = avec(Bascule::Compte);
+        r.regler("youtube", Some(Bascule::Tor));
+        assert_eq!(depuis_tor(SITE, YT, true, None, &r), Decision::Continuer);
+        assert_eq!(depuis_tor(SITE, gmail, true, None, &r), Decision::Compte);
+        r.regler("youtube", None);
+        assert_eq!(depuis_tor(SITE, YT, true, None, &r), Decision::Compte);
     }
 
     #[test]

@@ -14,12 +14,31 @@ pub enum Bascule {
     Tor,
 }
 
+/// Nom de chaque choix, dans le fichier et dans les formulaires.
+const BASCULES: [(&str, Bascule); 3] = [
+    ("demander", Bascule::Demander),
+    ("compte", Bascule::Compte),
+    ("tor", Bascule::Tor),
+];
+
+impl Bascule {
+    pub fn lire(nom: &str) -> Option<Self> {
+        BASCULES.iter().find(|b| b.0 == nom).map(|b| b.1)
+    }
+
+    pub fn nom(self) -> &'static str {
+        BASCULES[self as usize].0
+    }
+}
+
 /// Durées de mise en veille proposées, en minutes. 0 : jamais.
 pub const VEILLES: [u32; 5] = [0, 15, 30, 60, 120];
 
 #[derive(PartialEq, Eq, Debug)]
 pub struct Reglages {
     pub bascule: Bascule,
+    /// Services qui ne suivent pas `bascule`, nommés comme dans `bascule::SERVICES`.
+    pub services: Vec<(String, Bascule)>,
     /// Minutes avant de mettre en veille un onglet inactif.
     pub veille: u32,
     /// Sites rouverts dans Comptes avec l'accord de l'utilisateur (« Se connecter avec Google »).
@@ -30,9 +49,22 @@ impl Default for Reglages {
     fn default() -> Self {
         Self {
             bascule: Bascule::default(),
+            services: Vec::new(),
             veille: 30,
             autorises: Vec::new(),
         }
+    }
+}
+
+impl Reglages {
+    pub fn propre(&self, service: &str) -> Option<Bascule> {
+        self.services.iter().find(|s| s.0 == service).map(|s| s.1)
+    }
+
+    /// `None` : ce service suit de nouveau le réglage général.
+    pub fn regler(&mut self, service: &str, choix: Option<Bascule>) {
+        self.services.retain(|s| s.0 != service);
+        self.services.extend(choix.map(|c| (service.into(), c)));
     }
 }
 
@@ -46,8 +78,15 @@ pub fn lire(racine: &Path) -> Reglages {
     let mut reglages = Reglages::default();
     for ligne in texte.lines() {
         match ligne.split_once('=') {
-            Some(("bascule", "compte")) => reglages.bascule = Bascule::Compte,
-            Some(("bascule", "tor")) => reglages.bascule = Bascule::Tor,
+            Some(("bascule", choix)) => {
+                reglages.bascule = Bascule::lire(choix).unwrap_or_default();
+            }
+            // Un choix inconnu demande : il ne doit pas suivre un réglage général plus permissif.
+            Some(("service", valeur)) => {
+                if let Some((service, choix)) = valeur.split_once(':') {
+                    reglages.regler(service, Some(Bascule::lire(choix).unwrap_or_default()));
+                }
+            }
             Some(("veille", valeur)) => {
                 reglages.veille = veille_valide(valeur).unwrap_or(reglages.veille);
             }
@@ -59,12 +98,14 @@ pub fn lire(racine: &Path) -> Reglages {
 }
 
 pub fn ecrire(racine: &Path, reglages: &Reglages) -> std::io::Result<()> {
-    let bascule = match reglages.bascule {
-        Bascule::Demander => "demander",
-        Bascule::Compte => "compte",
-        Bascule::Tor => "tor",
-    };
-    let mut texte = format!("bascule={bascule}\nveille={}\n", reglages.veille);
+    let mut texte = format!(
+        "bascule={}\nveille={}\n",
+        reglages.bascule.nom(),
+        reglages.veille
+    );
+    for (service, choix) in &reglages.services {
+        texte.push_str(&format!("service={service}:{}\n", choix.nom()));
+    }
     for site in &reglages.autorises {
         texte.push_str(&format!("autorise={site}\n"));
     }
@@ -85,6 +126,7 @@ mod tests {
         assert_eq!(lire(&dossier), Reglages::default());
         let voulu = Reglages {
             bascule: Bascule::Compte,
+            services: vec![("youtube".into(), Bascule::Tor)],
             veille: 0,
             autorises: vec!["exemple.fr".into()],
         };
@@ -96,6 +138,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(lire(&dossier), Reglages::default());
+        std::fs::write(
+            dossier.join(FICHIER),
+            "bascule=compte\nservice=google:direct",
+        )
+        .unwrap();
+        assert_eq!(lire(&dossier).propre("google"), Some(Bascule::Demander));
         std::fs::remove_dir_all(dossier).unwrap();
     }
 }

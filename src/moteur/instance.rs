@@ -3,6 +3,7 @@
 
 use super::{fenetre, greffe};
 use crate::adresse;
+use crate::profils;
 use cef::*;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -36,6 +37,10 @@ pub struct Instance {
     pub port_tor: u16,
     /// Instance Tor affichée dans la fenêtre de l'instance Comptes qui l'a lancée.
     pub greffe: bool,
+    /// Nom du profil, `None` pour le principal.
+    pub profil: Option<String>,
+    /// Gardé ouvert : signale aux autres profils que celui-ci sert.
+    _verrou: std::fs::File,
 }
 
 static INSTANCE: OnceLock<Instance> = OnceLock::new();
@@ -54,6 +59,8 @@ pub fn fixer(racine: PathBuf) -> std::io::Result<()> {
     };
     let _ = INSTANCE.set(Instance {
         espace,
+        profil: profils::nom(&racine),
+        _verrou: profils::occuper(&racine)?,
         racine,
         port_tor,
         greffe: tor && std::env::args().any(|a| a == greffe::ARGUMENT),
@@ -102,9 +109,9 @@ pub fn adresse_demandee() -> Option<String> {
 }
 
 /// Relance ce programme dans un espace, avec l'adresse à y ouvrir.
-pub fn commande(espace: Espace, url: Option<&str>) -> std::io::Result<Command> {
+pub fn commande(espace: Espace, racine: &Path, url: Option<&str>) -> std::io::Result<Command> {
     let mut donnees = std::ffi::OsString::from("--donnees=");
-    donnees.push(&instance().racine);
+    donnees.push(racine);
     let mut commande = Command::new(std::env::current_exe()?);
     commande.arg(espace.argument()).arg(donnees);
     match url {
@@ -124,15 +131,19 @@ pub fn ouvrir_espace(espace: Espace, url: Option<&str>) {
         return greffe::ouvrir_tor(url.map(String::from));
     }
     // Sans fenêtre commune : si l'autre est déjà ouverte, CEF lui transmet l'adresse.
-    let lancement =
-        commande(espace, url).and_then(|mut commande| commande.stdin(Stdio::null()).spawn());
-    match lancement {
-        // Attendre l'enfant évite un processus zombie sous Linux.
-        Ok(mut enfant) => {
-            std::thread::spawn(move || enfant.wait());
-        }
-        Err(erreur) => fenetre::statut(&format!("Impossible d'ouvrir l'autre fenêtre : {erreur}")),
+    if let Err(erreur) = lancer(espace, &instance().racine, url) {
+        fenetre::statut(&format!("Impossible d'ouvrir l'autre fenêtre : {erreur}"));
     }
+}
+
+/// `racine` : dossier de données du profil à ouvrir.
+pub fn lancer(espace: Espace, racine: &Path, url: Option<&str>) -> std::io::Result<()> {
+    let mut enfant = commande(espace, racine, url)?
+        .stdin(Stdio::null())
+        .spawn()?;
+    // Attendre l'enfant évite un processus zombie sous Linux.
+    std::thread::spawn(move || enfant.wait());
+    Ok(())
 }
 
 /// Ce que dit le service Tor, montré à côté de la barre d'adresse.

@@ -97,7 +97,7 @@ impl Nouvelle {
     }
 
     fn lire(ligne: &str) -> Option<Self> {
-        let (mot, reste) = ligne.split_once('\t')?;
+        let (mot, reste) = ligne.split_once('\t').unwrap_or((ligne, ""));
         Some(match mot {
             "fenetre" => Nouvelle::Fenetre(reste.parse().ok()?),
             "onglet" => {
@@ -143,7 +143,7 @@ pub fn ouvrir_tor(url: Option<String>) {
             }
         });
     }
-    let lancement = commande(Espace::Tor, url.as_deref()).and_then(|mut c| {
+    let lancement = commande(Espace::Tor, &instance().racine, url.as_deref()).and_then(|mut c| {
         c.arg(ARGUMENT)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -592,8 +592,7 @@ mod natif {
         }
     }
 
-    /// Une fenêtre enfant d'un autre processus ne reçoit pas bien le clavier et la souris dans
-    /// Chromium. La fenêtre Tor est donc posée sur la nôtre, qui la possède : elle reste devant
+    /// Dans une fenêtre enfant d'un autre processus, Chromium ne répond plus aux clics. La fenêtre Tor est donc posée sur la nôtre, qui la possède : elle reste devant
     /// elle, se réduit avec elle et n'a pas de bouton dans la barre des tâches.
     pub fn adopter(enfant: u64, parent: u64, cadre: Cadre) {
         let fenetre = poignee(enfant);

@@ -10,7 +10,7 @@ u.SetWindowPos.argtypes = [W.HWND, W.HWND, C.c_int, C.c_int, C.c_int, C.c_int, C
 for f in ("GetWindowRect", "GetClientRect"): getattr(u, f).argtypes = [W.HWND, C.POINTER(W.RECT)]
 u.ShowWindow.argtypes = [W.HWND, C.c_int]; u.SetForegroundWindow.argtypes = [W.HWND]
 u.SendMessageW.argtypes = [W.HWND, C.c_uint, W.WPARAM, W.LPARAM]; u.GetForegroundWindow.restype = W.HWND
-PAGE = b"""<!doctype html><title>Essai</title><body style="font:20px sans-serif;background:#fed"><h1>Page sous Tor</h1><input id=i size=30><select><option>un<option>deux<option>trois</select><button onclick="document.body.style.background='#9f9'">Clic</button>"""
+PAGE = b"""<!doctype html><title>Essai</title><body style="font:20px sans-serif;background:#fed"><h1>Page sous Tor</h1><input id=i size=30><select><option>un<option>deux<option>trois</select><button onclick="document.body.style.background='#9f9'">Clic</button><p><a href="https://www.youtube.com/watch?v=x" style="position:absolute;left:20px;top:200px">YouTube</a>"""
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(s): s.send_response(200); s.send_header("Content-Type", "text/html"); s.end_headers(); s.wfile.write(PAGE)
     def log_message(*a): pass
@@ -20,7 +20,8 @@ def pipe(a, b):
     try:
         while d := a.recv(65536): b.sendall(d)
     except OSError: pass
-    b.close()
+    try: b.shutdown(1)
+    except OSError: pass
 def f(c):
     c.recv(262); c.sendall(b"\5\0"); c.recv(4); c.recv(c.recv(1)[0]); c.recv(2); c.sendall(b"\5\0\0\1" + bytes(6))
     v = socket.create_connection(web.server_address); threading.Thread(target=pipe, args=(c, v), daemon=True).start(); pipe(v, c)
@@ -69,9 +70,10 @@ ox, oy, w, h = client(); u.SetCursorPos(ox + 300, oy - 15); time.sleep(.2); u.mo
 for i in range(6): u.mouse_event(1, 8, 5, 0, 0); time.sleep(.05)
 time.sleep(.3); vue("9 pendant le glisser"); u.mouse_event(4, 0, 0, 0, 0); time.sleep(.5)
 u.ShowWindow(P, 6); time.sleep(1); vue("10 reduite"); u.ShowWindow(P, 9); time.sleep(1); c(100, 199); tape("j"); vue("11 restauree")
+c(50, 297); time.sleep(1); vue("11b question"); c(130, 157); time.sleep(3); vue("11c compte"); c(260, 20); time.sleep(1)
 k(0x12, 0x73); time.sleep(5); print("Alt+F4 : P", u.IsWindow(P), "T", u.IsWindow(T), "code", p.poll()); vue("12 fin")
 l, h = 768, 576
-p = Image.new("RGB", (l * 2, h * 7))
+p = Image.new("RGB", (l * 2, h * 8))
 for i, v in enumerate(vues): p.paste(v.resize((l, h)), (i % 2 * l, i // 2 * h))
 b = io.BytesIO(); p.convert("P", palette=Image.ADAPTIVE, colors=32).save(b, "PNG", optimize=True); t = base64.b64encode(b.getvalue()).decode()
 for i in range(0, len(t), 4000): print("IMG " + t[i:i + 4000])
