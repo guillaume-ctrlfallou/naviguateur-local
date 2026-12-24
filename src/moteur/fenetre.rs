@@ -4,6 +4,7 @@
 //! Règle : ne jamais appeler une méthode CEF qui peut rappeler ce module pendant que `ETAT` est
 //! emprunté. On copie d'abord les poignées (ce sont des références comptées), puis on agit.
 
+use super::permissions::{self, Reponse};
 use super::{Contexte, HUB, HUB_EPHEMERE, PagesInternes, SCHEMA, clients::ClientOnglet};
 use crate::adresse;
 use cef::*;
@@ -26,6 +27,9 @@ struct Interface {
     avance: LabelButton,
     espace: LabelButton,
     adresse: Textfield,
+    /// Demande d'autorisation du site : question et réponses.
+    bandeau: Panel,
+    question: LabelButton,
     zone: Panel,
     statut: LabelButton,
 }
@@ -228,6 +232,7 @@ fn activer(indice: usize) {
     ETAT.with_borrow_mut(|e| e.affichee.clear());
     ui.adresse.set_text(Some(&"".into()));
     rafraichir();
+    permissions::montrer();
 }
 
 /// CEF donne le focus à la page plus tard, après les appels en cours : ne pas demander ensuite
@@ -242,8 +247,27 @@ fn vue_active() -> Option<(BrowserView, Contexte)> {
     ETAT.with_borrow(|e| e.onglets.get(e.actif).map(|o| (o.vue.clone(), o.contexte)))
 }
 
-fn navigateur_actif() -> Option<Browser> {
+pub fn navigateur_actif() -> Option<Browser> {
     vue_active()?.0.browser()
+}
+
+pub fn identifiant_actif() -> Option<i32> {
+    navigateur_actif().map(|n| n.identifier())
+}
+
+pub fn contexte_actif() -> Option<RequestContext> {
+    navigateur_actif()?.host()?.request_context()
+}
+
+/// Affiche la question d'un site au-dessus de la page, ou la retire.
+pub fn bandeau(question: Option<&str>) {
+    let Some(ui) = interface() else { return };
+    if let Some(question) = question {
+        ui.question
+            .set_text(Some(&nettoyer(question, 200).as_str().into()));
+    }
+    ui.bandeau.set_visible(question.is_some() as i32);
+    ui.fenetre.layout();
 }
 
 /// Indice de l'onglet qui affiche ce navigateur.
@@ -653,7 +677,7 @@ fn construire(fenetre: &Window) -> Option<Interface> {
     let retour = bouton_action("Retour", "Page précédente (Alt+Gauche)", Action::Retour)?;
     let avance = bouton_action("Suivant", "Page suivante (Alt+Droite)", Action::Avance)?;
     let recharger = bouton_action("Recharger", "Recharger la page (F5)", Action::Recharger)?;
-    let espace = label_button_create(Some(&mut DelegueBouton::new()), None)?;
+    let espace = label_button_create(Some(&mut BoutonSite::new()), None)?;
     let adresse = textfield_create(Some(&mut DelegueAdresse::new()))?;
     adresse.set_accessible_name(Some(&"Adresse ou recherche".into()));
     adresse.set_placeholder_text(Some(&"Adresse ou recherche DuckDuckGo".into()));
@@ -663,6 +687,22 @@ fn construire(fenetre: &Window) -> Option<Interface> {
     let mut vue_adresse = View::from(&adresse);
     barre_outils.add_child_view(Some(&mut vue_adresse));
     disposition_outils.set_flex_for_view(Some(&mut vue_adresse), 1);
+
+    let bandeau = panel_create(None)?;
+    rangee(&bandeau)?;
+    let question = label_button_create(Some(&mut DelegueBouton::new()), None)?;
+    bandeau.add_child_view(Some(&mut View::from(&question)));
+    for (texte, reponse) in [
+        ("Autoriser", Reponse::Autoriser),
+        ("Bloquer", Reponse::Bloquer),
+        ("Pas maintenant", Reponse::PlusTard),
+    ] {
+        let bouton =
+            label_button_create(Some(&mut BoutonReponse::new(reponse)), Some(&texte.into()))?;
+        bouton.set_focusable(1);
+        bandeau.add_child_view(Some(&mut View::from(&bouton)));
+    }
+    bandeau.set_visible(0);
 
     let zone = panel_create(None)?;
     zone.set_to_fill_layout()?;
@@ -676,6 +716,7 @@ fn construire(fenetre: &Window) -> Option<Interface> {
     let mut vue_zone = View::from(&zone);
     fenetre.add_child_view(Some(&mut View::from(&barre_onglets)));
     fenetre.add_child_view(Some(&mut View::from(&barre_outils)));
+    fenetre.add_child_view(Some(&mut View::from(&bandeau)));
     fenetre.add_child_view(Some(&mut vue_zone));
     fenetre.add_child_view(Some(&mut View::from(&statut)));
     colonne.set_flex_for_view(Some(&mut vue_zone), 1);
@@ -692,6 +733,8 @@ fn construire(fenetre: &Window) -> Option<Interface> {
         avance,
         espace,
         adresse,
+        bandeau,
+        question,
         zone,
         statut,
     })
@@ -836,6 +879,37 @@ wrap_button_delegate! {
             if let Some(indice) = indice {
                 activer(indice);
                 focus_page();
+            }
+        }
+    }
+}
+
+wrap_button_delegate! {
+    struct BoutonReponse {
+        reponse: Reponse,
+    }
+
+    impl ViewDelegate {}
+
+    impl ButtonDelegate {
+        fn on_button_pressed(&self, _bouton: Option<&mut Button>) {
+            permissions::repondre(self.reponse);
+        }
+    }
+}
+
+wrap_button_delegate! {
+    struct BoutonSite {}
+
+    impl ViewDelegate {}
+
+    impl ButtonDelegate {
+        fn on_button_pressed(&self, bouton: Option<&mut Button>) {
+            let (Some(ui), Some(bouton)) = (interface(), bouton) else { return };
+            let cadre = bouton.bounds_in_screen();
+            let coin = Point { x: cadre.x, y: cadre.y + cadre.height };
+            if let Some(mut menu) = permissions::menu_du_site() {
+                ui.fenetre.show_menu(Some(&mut menu), Some(&coin), MenuAnchorPosition::TOPLEFT);
             }
         }
     }

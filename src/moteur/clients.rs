@@ -1,7 +1,7 @@
 //! Réactions aux événements des pages. Les gestionnaires n'ont pas d'état : CEF peut les libérer
 //! sur un autre fil que celui de l'interface.
 
-use super::fenetre;
+use super::{fenetre, permissions};
 use crate::adresse;
 use cef::*;
 
@@ -13,8 +13,6 @@ fn est_principal(cadre: Option<&mut Frame>) -> bool {
     cadre.is_some_and(|cadre| cadre.is_main() == 1)
 }
 
-// Permissions (caméra, micro, position, notifications) : sans gestionnaire, le style Alloy refuse
-// tout. L'interface de permissions arrive en V1.
 wrap_client! {
     pub struct ClientOnglet;
 
@@ -43,6 +41,10 @@ wrap_client! {
             Some(Chargement::new())
         }
 
+        fn permission_handler(&self) -> Option<PermissionHandler> {
+            Some(permissions::Permissions::new())
+        }
+
         fn request_handler(&self) -> Option<RequestHandler> {
             Some(Requetes::new())
         }
@@ -60,7 +62,11 @@ wrap_display_handler! {
             url: Option<&CefString>,
         ) {
             if est_principal(cadre) {
-                fenetre::adresse_changee(navigateur, texte(url));
+                let url = texte(url);
+                if let Some(n) = &navigateur {
+                    permissions::oublier(n.identifier(), Some(&url));
+                }
+                fenetre::adresse_changee(navigateur, url);
             }
         }
 
@@ -174,7 +180,7 @@ wrap_life_span_handler! {
     impl LifeSpanHandler {
         fn on_before_popup(
             &self,
-            _navigateur: Option<&mut Browser>,
+            navigateur: Option<&mut Browser>,
             _cadre: Option<&mut Frame>,
             _id: i32,
             _url: Option<&CefString>,
@@ -188,8 +194,13 @@ wrap_life_span_handler! {
             _extra: Option<&mut Option<DictionaryValue>>,
             _sans_js: Option<&mut i32>,
         ) -> i32 {
-            // Sans clic de l'utilisateur, pas de pop-up. Les autres deviennent des onglets.
-            (geste == 0) as i32
+            // Sans clic de l'utilisateur, pas de pop-up, sauf site autorisé. Les autres deviennent
+            // des onglets.
+            if geste == 1 || permissions::popup_permise(navigateur) {
+                return 0;
+            }
+            fenetre::statut("Pop-up bloquée. Pour l'autoriser, ouvrez le menu à gauche de l'adresse.");
+            1
         }
 
         fn on_after_created(&self, _navigateur: Option<&mut Browser>) {
@@ -201,7 +212,10 @@ wrap_life_span_handler! {
             fenetre::retirer_bientot(navigateur)
         }
 
-        fn on_before_close(&self, _navigateur: Option<&mut Browser>) {
+        fn on_before_close(&self, navigateur: Option<&mut Browser>) {
+            if let Some(navigateur) = navigateur {
+                permissions::oublier(navigateur.identifier(), None);
+            }
             fenetre::navigateur_detruit();
         }
     }

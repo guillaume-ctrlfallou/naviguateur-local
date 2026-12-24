@@ -2,6 +2,7 @@
 
 mod clients;
 mod fenetre;
+mod permissions;
 #[cfg(target_os = "windows")]
 mod windows;
 
