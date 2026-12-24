@@ -9,6 +9,8 @@ struct Telechargement {
     /// Les identifiants de CEF sont propres à chaque espace.
     cle: (Option<Contexte>, u32),
     navigateur: i32,
+    chemin: String,
+    url: String,
     /// `None` quand il est fini : on garde la ligne pour ne pas le noter deux fois.
     en_cours: Option<DownloadItemCallback>,
 }
@@ -33,6 +35,27 @@ pub fn annuler() {
     let suite = LISTE.with_borrow(|l| l.iter().rev().find_map(|t| t.en_cours.clone()));
     if let Some(suite) = suite {
         suite.cancel();
+    }
+}
+
+/// CEF interrompt les téléchargements d'un onglet qui se ferme, sans le signaler.
+pub fn onglet_ferme(navigateur: i32) {
+    let perdus: Vec<_> = LISTE.with_borrow_mut(|l| {
+        l.iter_mut()
+            .filter(|t| t.navigateur == navigateur)
+            .filter_map(|t| {
+                t.en_cours.take()?;
+                Some((t.cle.0, t.chemin.clone(), t.url.clone()))
+            })
+            .collect()
+    });
+    for (contexte, chemin, url) in &perdus {
+        if *contexte == Some(Contexte::Comptes) {
+            donnees::avec(|s| s.noter_telechargement(chemin, url, Etat::Interrompu));
+        }
+    }
+    if !perdus.is_empty() {
+        fenetre::statut("Téléchargement interrompu : son onglet est fermé.");
     }
 }
 
@@ -69,6 +92,8 @@ fn avancement(navigateur: &mut Browser, element: &DownloadItem, suite: &Download
                 l.push(Telechargement {
                     cle,
                     navigateur: id,
+                    chemin: chemin.clone(),
+                    url: CefString::from(&element.url()).to_string(),
                     en_cours: Some(suite.clone()),
                 });
                 l.last_mut().expect("ajouté ci-dessus")
@@ -84,6 +109,9 @@ fn avancement(navigateur: &mut Browser, element: &DownloadItem, suite: &Download
         return;
     }
     let nom = chemin.rsplit(['/', '\\']).next().unwrap_or_default();
+    if !fini && !interrompu && fenetre::fermeture_annoncee() {
+        return;
+    }
     let message = if fini {
         format!("Téléchargé : {chemin}")
     } else if interrompu {

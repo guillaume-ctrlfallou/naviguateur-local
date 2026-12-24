@@ -2,7 +2,7 @@
 //! sur un autre fil que celui de l'interface.
 
 use super::instance::{Espace, instance};
-use super::telechargements::Telechargements;
+use super::telechargements::{self, Telechargements};
 use super::{fenetre, permissions};
 use crate::adresse;
 use cef::*;
@@ -225,6 +225,7 @@ wrap_life_span_handler! {
         fn on_before_close(&self, navigateur: Option<&mut Browser>) {
             if let Some(navigateur) = navigateur {
                 permissions::oublier(navigateur.identifier(), None);
+                telechargements::onglet_ferme(navigateur.identifier());
             }
             fenetre::navigateur_detruit();
         }

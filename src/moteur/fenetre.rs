@@ -62,7 +62,6 @@ struct Question {
 struct Interface {
     fenetre: Window,
     barre_onglets: Panel,
-    disposition_onglets: BoxLayout,
     barre_outils: Panel,
     retour: LabelButton,
     avance: LabelButton,
@@ -105,8 +104,8 @@ struct Etat {
     attendue: Option<String>,
     /// La fenêtre se ferme : ne réveiller aucun onglet.
     fermeture: bool,
-    /// L'utilisateur a été prévenu qu'un téléchargement serait interrompu.
-    prevenu: bool,
+    /// Quand l'utilisateur a été prévenu que fermer interrompt un téléchargement.
+    prevenu: Option<Instant>,
 }
 
 thread_local! {
@@ -260,6 +259,9 @@ fn regler(contexte: Option<RequestContext>, comptes: bool) {
     });
     // Le correcteur télécharge ses dictionnaires chez Google.
     preference(&contexte, "browser.enable_spellchecking", |v| v.set_bool(0));
+    // Safe Browsing ne marche pas sans clé Google. Il enverrait quand même à Google l'adresse et
+    // l'empreinte des fichiers téléchargés.
+    preference(&contexte, "safebrowsing.enabled", |v| v.set_bool(0));
     if instance().espace == Espace::Tor {
         // WebRTC enverrait de l'UDP hors du proxy, avec la vraie adresse IP.
         preference(&contexte, "webrtc.ip_handling_policy", |v| {
@@ -352,7 +354,7 @@ fn interface() -> Option<Interface> {
 fn ajouter(vue: BrowserView, contexte: Contexte, origine: String) {
     let Some(ui) = interface() else { return };
     let construit = (|| {
-        let cadre = panel_create(None)?;
+        let cadre = panel_create(Some(&mut CadreOnglet::new()))?;
         let disposition = cadre.set_to_box_layout(Some(&BoxLayoutSettings {
             horizontal: 1,
             cross_axis_alignment: AxisAlignment::CENTER,
@@ -360,10 +362,6 @@ fn ajouter(vue: BrowserView, contexte: Contexte, origine: String) {
         }))?;
         let bouton = bouton("Chargement…", "Chargement…")?;
         bouton.set_horizontal_alignment(HorizontalAlignment::LEFT);
-        bouton.set_maximum_size(Some(&Size {
-            width: 200,
-            height: 32,
-        }));
         let fermer = bouton_onglet_fermer()?;
         let mut vue_bouton = View::from(&bouton);
         cadre.add_child_view(Some(&mut vue_bouton));
@@ -402,12 +400,20 @@ fn ajouter(vue: BrowserView, contexte: Contexte, origine: String) {
 }
 
 /// Au-delà de quelques onglets, les boutons se partagent la largeur au lieu de déborder.
+/// Entre deux éléments d'une barre.
+const ESPACE: i32 = 4;
+
+/// Largeur des onglets : 200, ou moins pour que tous tiennent à côté du bouton « + ».
+fn largeur_onglet() -> i32 {
+    let (nombre, ui) = ETAT.with_borrow(|e| (e.onglets.len() as i32, e.interface.clone()));
+    let largeur = ui.map_or(0, |ui| ui.fenetre.bounds().width);
+    ((largeur - 60) / nombre.max(1) - ESPACE).clamp(44, 200)
+}
+
 fn ajuster_onglets(ui: &Interface) {
     let cadres: Vec<_> = ETAT.with_borrow(|e| e.onglets.iter().map(|o| o.cadre.clone()).collect());
-    let flex = (cadres.len() > 4) as i32;
     for cadre in &cadres {
-        ui.disposition_onglets
-            .set_flex_for_view(Some(&mut View::from(cadre)), flex);
+        cadre.invalidate_layout();
     }
     ui.fenetre.layout();
 }
@@ -716,8 +722,8 @@ fn agir(action: Action) {
         Action::ToujoursCompte => repondre(true, Some(Bascule::Compte)),
         Action::ToujoursTor => repondre(false, Some(Bascule::Tor)),
         Action::FermerOnglet => {
-            if let Some(hote) = navigateur_actif().and_then(|n| n.host()) {
-                hote.close_browser(0);
+            if let Some(navigateur) = navigateur_actif() {
+                fermer_page(&navigateur);
             }
         }
         Action::Adresse => {
@@ -858,7 +864,8 @@ pub fn resultat_recherche(navigateur: Option<&mut Browser>, rang: i32, total: i3
     }
     let texte = match total {
         0 => "Aucun résultat".into(),
-        _ => format!("{} sur {total}", rang.max(0)),
+        _ if rang < 1 => format!("{total} trouvés"),
+        _ => format!("{rang} sur {total}"),
     };
     ui.resultat.set_text(Some(&texte.as_str().into()));
     ui.recherche.layout();
@@ -1090,6 +1097,33 @@ wrap_task! {
                 statut("");
             }
         }
+    }
+}
+
+/// L'avis qui précède une fermeture vaut dix secondes, et l'avancement ne doit pas le recouvrir.
+pub fn fermeture_annoncee() -> bool {
+    ETAT.with_borrow(|e| {
+        e.prevenu
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(10))
+    })
+}
+
+/// Fermer interrompt un téléchargement : il faut le demander deux fois.
+fn confirmer_fermeture() -> bool {
+    if fermeture_annoncee() {
+        return true;
+    }
+    ETAT.with_borrow_mut(|e| e.prevenu = Some(Instant::now()));
+    statut("Un téléchargement est en cours. Fermez encore une fois pour l'interrompre.");
+    false
+}
+
+fn fermer_page(navigateur: &Browser) {
+    if telechargements::en_cours_dans(navigateur.identifier()) && !confirmer_fermeture() {
+        return;
+    }
+    if let Some(hote) = navigateur.host() {
+        hote.close_browser(0);
     }
 }
 
@@ -1452,7 +1486,7 @@ fn rangee(panneau: &Panel) -> Option<BoxLayout> {
             bottom: 4,
             right: 6,
         },
-        between_child_spacing: 4,
+        between_child_spacing: ESPACE,
         cross_axis_alignment: AxisAlignment::CENTER,
         ..Default::default()
     }))
@@ -1460,7 +1494,7 @@ fn rangee(panneau: &Panel) -> Option<BoxLayout> {
 
 fn construire(fenetre: &Window) -> Option<Interface> {
     let barre_onglets = panel_create(None)?;
-    let disposition_onglets = rangee(&barre_onglets)?;
+    rangee(&barre_onglets)?;
     let tor = instance().espace == Espace::Tor;
     let nouveau = bouton_action(
         "+",
@@ -1619,7 +1653,6 @@ fn construire(fenetre: &Window) -> Option<Interface> {
     Some(Interface {
         fenetre: fenetre.clone(),
         barre_onglets,
-        disposition_onglets,
         barre_outils,
         retour,
         avance,
@@ -1659,6 +1692,16 @@ wrap_window_delegate! {
     impl PanelDelegate {}
 
     impl WindowDelegate {
+        fn on_window_bounds_changed(
+            &self,
+            _fenetre: Option<&mut Window>,
+            _cadre: Option<&Rect>,
+        ) {
+            if let Some(ui) = interface() {
+                ajuster_onglets(&ui);
+            }
+        }
+
         fn on_window_created(&self, fenetre: Option<&mut Window>) {
             let Some(fenetre) = fenetre else { return };
             let Some(ui) = construire(fenetre) else {
@@ -1705,8 +1748,7 @@ wrap_window_delegate! {
         }
 
         fn can_close(&self, _fenetre: Option<&mut Window>) -> i32 {
-            if telechargements::en_cours() && !ETAT.with_borrow_mut(|e| std::mem::replace(&mut e.prevenu, true)) {
-                statut("Un téléchargement est en cours. Fermez encore une fois pour l'interrompre.");
+            if telechargements::en_cours() && !confirmer_fermeture() {
                 return 0;
             }
             // Chaque page peut demander confirmation. La fenêtre se ferme avec le dernier onglet.
@@ -1809,6 +1851,18 @@ wrap_button_delegate! {
     }
 }
 
+wrap_panel_delegate! {
+    struct CadreOnglet {}
+
+    impl ViewDelegate {
+        fn preferred_size(&self, _vue: Option<&mut View>) -> Size {
+            Size { width: largeur_onglet(), height: 32 }
+        }
+    }
+
+    impl PanelDelegate {}
+}
+
 wrap_button_delegate! {
     struct BoutonFermer {}
 
@@ -1823,11 +1877,7 @@ wrap_button_delegate! {
                 Some((indice, e.onglets[indice].navigateur()))
             });
             match trouve {
-                Some((_, Some(navigateur))) => {
-                    if let Some(hote) = navigateur.host() {
-                        hote.close_browser(0);
-                    }
-                }
+                Some((_, Some(navigateur))) => fermer_page(&navigateur),
                 // En veille, il n'y a pas de page à prévenir. Pas tout de suite : ce bouton va
                 // disparaître.
                 Some((indice, None)) => {
@@ -1921,7 +1971,11 @@ wrap_textfield_delegate! {
 wrap_textfield_delegate! {
     struct DelegueRecherche {}
 
-    impl ViewDelegate {}
+    impl ViewDelegate {
+        fn preferred_size(&self, _vue: Option<&mut View>) -> Size {
+            Size { width: 320, height: 32 }
+        }
+    }
 
     impl TextfieldDelegate {
         fn on_key_event(&self, _champ: Option<&mut Textfield>, touche: Option<&KeyEvent>) -> i32 {

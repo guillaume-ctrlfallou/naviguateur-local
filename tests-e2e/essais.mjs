@@ -3,7 +3,9 @@
 //   node tests-e2e/essais.mjs --refus DOSSIER   (sur une machine sans sandbox utilisable)
 // DOSSIER_ESSAIS est un paquet compilé avec `--features essais`, l'autre est la version distribuée.
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import http from "node:http";
+import path from "node:path";
 import { setTimeout as attendre } from "node:timers/promises";
 import { DELAI, Session, WINDOWS, executer, jusqua, lancer, portLibre, portOuvert, rendusConfines, temporaire } from "./outils.mjs";
 
@@ -12,6 +14,7 @@ const essai = (nom, corps) => essais.push([nom, corps]);
 
 const serveur = http.createServer((req, res) => {
   if (req.url === "/pose") res.setHeader("Set-Cookie", "session=oui; Max-Age=3600; SameSite=Lax");
+  if (req.url.startsWith("/fichier")) res.setHeader("Content-Disposition", `attachment; filename=${path.basename(req.url)}.bin`);
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   res.end(`<title>Essai</title><p>${req.headers.cookie ?? "aucun cookie"}`);
 });
@@ -137,6 +140,112 @@ if (premier === "--refus") {
     await s.quitter();
   });
 
+  essai("l'historique garde les pages de Comptes seulement, et s'efface", async () => {
+    const donnees = temporaire();
+    let s = await Session.ouvrir(premier, donnees, `${SITE}/visitee`, `${SITE}/passagere`);
+    await s.page(`${SITE}/passagere`);
+    let page = await s.page(`${SITE}/visitee`);
+    await page.envoyer("Page.navigate", { url: "naviguateur://historique/" });
+    page = await s.page("naviguateur://historique/");
+    let texte = await page.evaluer("document.body.innerText");
+    assert(texte.includes(`${SITE}/visitee`), texte);
+    assert(!texte.includes("passagere"), texte);
+    await s.quitter();
+    // Rien de l'onglet éphémère ne doit rester sur le disque, base comprise.
+    for (const f of fs.readdirSync(donnees, { recursive: true, withFileTypes: true })) {
+      if (!f.isFile()) continue;
+      const chemin = path.join(f.parentPath, f.name);
+      assert(!fs.readFileSync(chemin).includes("/passagere"), `trace de l'onglet éphémère dans ${chemin}`);
+    }
+
+    s = await Session.ouvrir(premier, donnees, "naviguateur://historique/");
+    page = await s.page("naviguateur://");
+    if (!(await page.evaluer("location.href")).includes("historique")) {
+      await page.envoyer("Page.navigate", { url: "naviguateur://historique/" });
+      page = await s.page("naviguateur://historique/");
+    }
+    await page.evaluer("document.querySelector('button[value=tout]').click()", true);
+    await jusqua("historique vide", async () => {
+      page = await s.page("naviguateur://historique/");
+      return !(await page.evaluer("document.body.innerText")).includes("/visitee");
+    });
+    await s.quitter();
+  });
+
+  essai("un site ne peut ni lire ni commander les pages internes", async () => {
+    const s = await Session.ouvrir(premier, temporaire(), `${SITE}/cible`);
+    let page = await s.page(SITE);
+    const lu = await page.evaluer(`fetch("naviguateur://historique/").then((r) => r.text()).catch(() => "refus")`);
+    assert.equal(lu, "refus");
+    await page.evaluer(`document.body.innerHTML = '<iframe src="naviguateur://historique/"></iframe>' +
+      '<iframe name="cadre"></iframe><form method="post" action="naviguateur://historique/">' +
+      '<input name="action" value="effacer"><input name="periode" value="tout"></form>';
+      document.forms[0].target = "cadre"; document.forms[0].submit(); 0`, true);
+    await attendre(1000);
+    await page.evaluer(`document.forms[0].target = ""; document.forms[0].submit(); 0`, true);
+    await attendre(1000);
+    page = await s.page(SITE);
+    await page.envoyer("Page.navigate", { url: "naviguateur://historique/" });
+    page = await s.page("naviguateur://historique/");
+    assert((await page.evaluer("document.body.innerText")).includes(`${SITE}/cible`), "l'historique n'a pas été effacé");
+    await s.quitter();
+  });
+
+  essai("une autorisation est demandée, retenue pour ce site, et jamais accordée d'office", async () => {
+    const donnees = temporaire();
+    const etat = "navigator.permissions.query({ name: 'notifications' }).then((p) => p.state)";
+    for (const [reponse, attendu] of [["bloquer", "denied"], ["autoriser", "granted"]]) {
+      const dossier = path.join(donnees, reponse);
+      let s = await Session.ouvrir(premier, dossier, `${SITE}/`, undefined, { NAVIGUATEUR_ESSAI_AUTORISATION: reponse });
+      let page = await s.page(SITE);
+      assert.equal(await page.evaluer(etat), "prompt");
+      assert.equal(await page.evaluer("Notification.requestPermission()", true), attendu);
+      assert.equal(await page.evaluer("navigator.mediaDevices?.getDisplayMedia({ video: true }).then(() => 'ok', (e) => e.name)", true), "NotAllowedError");
+      await s.quitter();
+      s = await Session.ouvrir(premier, dossier, `${SITE}/`);
+      page = await s.page(SITE);
+      assert.equal(await page.evaluer(etat), attendu);
+      await s.quitter();
+    }
+  });
+
+  essai("un téléchargement est enregistré et listé, sauf depuis un onglet éphémère", async () => {
+    const recus = temporaire();
+    const s = await Session.ouvrir(premier, temporaire(), `${SITE}/comptes`, `${SITE}/ephemere`, { NAVIGUATEUR_ESSAI_TELECHARGEMENTS: recus });
+    let page = await s.page(`${SITE}/comptes`);
+    const prive = await s.page(`${SITE}/ephemere`);
+    await prive.evaluer("location.href = '/fichier-prive'", true);
+    await jusqua("premier fichier", () => fs.readdirSync(recus).length === 1);
+    await page.evaluer("location.href = '/fichier'", true);
+    await jusqua("second fichier", () => fs.readdirSync(recus).filter((f) => f.endsWith(".bin")).length === 2);
+    await attendre(500);
+    await page.envoyer("Page.navigate", { url: "naviguateur://telechargements/" });
+    page = await s.page("naviguateur://telechargements/");
+    assert.equal(await page.evaluer("document.querySelectorAll('ul.liste > li').length"), 1);
+    await s.quitter();
+  });
+
+  essai("un onglet inactif se met en veille, sauf avec une saisie, et se recharge", async () => {
+    const donnees = temporaire();
+    const s = await Session.ouvrir(premier, donnees, `${SITE}/dormeur`, undefined, { NAVIGUATEUR_ESSAI_VEILLE: "2" });
+    const autre = async (chemin) => {
+      await lancer(premier, [`--donnees=${donnees}`, SITE + chemin]).fini;
+      return s.page(SITE + chemin);
+    };
+    const dormeur = await s.page(`${SITE}/dormeur`);
+    const saisie = await autre("/saisie");
+    await saisie.evaluer("document.body.innerHTML = '<input>'; document.querySelector('input').value = 'brouillon'; 0");
+    await autre("/actif");
+    dormeur.fermer();
+    await jusqua("mise en veille", async () => (await s.pages()).length === 2);
+    await attendre(3000);
+    assert.deepEqual((await s.pages()).map((c) => c.url.replace(SITE, "")).sort(), ["/actif", "/saisie"]);
+    // Fermer les deux autres ramène l'onglet endormi au premier plan.
+    for (const c of await s.pages()) await fetch(`http://127.0.0.1:${s.port}/json/close/${c.id}`);
+    await s.page(`${SITE}/dormeur`);
+    await s.quitter();
+  });
+
   essai("une deuxième instance ouvre un onglet dans la première", async () => {
     const donnees = temporaire();
     const s = await Session.ouvrir(premier, donnees, `${SITE}/un`);
@@ -166,4 +275,5 @@ if (premier === "--refus") {
   }
 }
 
-await executer(essais, 3);
+// ESSAI=mot : seulement les essais dont le nom contient ce mot.
+await executer(essais.filter(([nom]) => nom.includes(process.env.ESSAI ?? "")), 3);
