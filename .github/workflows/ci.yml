@@ -115,10 +115,6 @@ jobs:
       - run: |
           Copy-Item target/release/naviguateur-tor.exe target-essais/release/
           python outils/empaqueter.py paquet --cible windows64 --binaires target-essais/release --sortie dist-essais
-      - name: DIAGNOSTIC TEMPORAIRE passkey
-        continue-on-error: true
-        run: node tests-e2e/sonde-passkey.mjs dist-essais/naviguateur-windows64
-        timeout-minutes: 3
       - run: node tests-e2e/essais.mjs dist-essais/naviguateur-windows64 dist/naviguateur-windows64
         timeout-minutes: 8
       - name: Aucune fuite de la fenêtre Tor (journal de Windows)

@@ -1,7 +1,7 @@
 //! La base de l'espace Comptes, partagée entre l'interface et les pages internes. Elle n'est jamais
 //! ouverte dans l'instance Tor : rien de ce qui s'y visite ne peut donc y être écrit.
 
-use super::instance::{Espace, instance};
+use super::instance::{Espace, instance, lancer};
 use super::{HUB, HUB_EPHEMERE, HUB_TOR};
 use crate::pages::{self, Reponse};
 use crate::stockage::Stockage;
@@ -47,23 +47,60 @@ fn corps(requete: &Request) -> Vec<u8> {
     corps
 }
 
-fn reponse(
-    statut: i32,
-    corps: &[u8],
-    entetes: Option<CefStringMultimap>,
-) -> Option<ResourceHandler> {
-    // Un site ne doit pas pouvoir afficher ces pages dans les siennes. Ignoré en balise `meta`.
-    let mut entetes = entetes.unwrap_or_default();
-    entetes.append("Content-Security-Policy", "frame-ancestors 'none'");
+fn reponse(statut: i32, corps: &[u8], vers: Option<String>) -> Option<ResourceHandler> {
     // CEF copie les octets.
     let flux = stream_reader_create_for_data(corps.as_ptr().cast_mut(), corps.len())?;
-    Some(StreamResourceHandler::new(
-        statut,
-        String::new(),
-        "text/html".into(),
-        Some(entetes),
-        Some(flux),
-    ))
+    let page =
+        StreamResourceHandler::new(statut, String::new(), "text/html".into(), None, Some(flux));
+    Some(PageInterne::new(page, vers))
+}
+
+wrap_resource_handler! {
+    // Ajoute les en-têtes : `StreamResourceHandler` les perd, car la table de chaînes du crate
+    // `cef` est vide une fois copiée.
+    struct PageInterne {
+        page: ResourceHandler,
+        vers: Option<String>,
+    }
+
+    impl ResourceHandler {
+        fn open(
+            &self,
+            requete: Option<&mut Request>,
+            repondre: Option<&mut i32>,
+            suite: Option<&mut Callback>,
+        ) -> i32 {
+            self.page.open(requete, repondre, suite)
+        }
+
+        fn response_headers(
+            &self,
+            reponse: Option<&mut Response>,
+            longueur: Option<&mut i64>,
+            redirection: Option<&mut CefString>,
+        ) {
+            let Some(reponse) = reponse else { return };
+            self.page.response_headers(Some(reponse), longueur, redirection);
+            let entete = |nom: &str, valeur: &str| {
+                reponse.set_header_by_name(Some(&nom.into()), Some(&valeur.into()), 1);
+            };
+            // Un site ne doit pas pouvoir afficher ces pages dans les siennes. Ignoré en balise `meta`.
+            entete("Content-Security-Policy", "frame-ancestors 'none'");
+            if let Some(vers) = &self.vers {
+                entete("Location", vers);
+            }
+        }
+
+        fn read(
+            &self,
+            sortie: *mut u8,
+            taille: i32,
+            lus: Option<&mut i32>,
+            suite: Option<&mut ResourceReadCallback>,
+        ) -> i32 {
+            self.page.read(sortie, taille, lus, suite)
+        }
+    }
 }
 
 wrap_scheme_handler_factory! {
@@ -103,14 +140,17 @@ wrap_scheme_handler_factory! {
             }
             let methode = CefString::from(&requete.method()).to_string();
             let corps = corps(requete);
-            match avec(|s| pages::repondre(s, &instance().racine, &methode, &url, &corps))?? {
-                Reponse::Page(html) => reponse(200, html.as_bytes(), None),
-                Reponse::Redirection(vers) => {
-                    let mut entetes = CefStringMultimap::new();
-                    entetes.append("Location", &vers);
-                    reponse(303, b" ", Some(entetes))
+            let vers = match avec(|s| pages::repondre(s, &instance().racine, &methode, &url, &corps))?? {
+                Reponse::Page(html) => return reponse(200, html.as_bytes(), None),
+                Reponse::Redirection(vers) => vers,
+                Reponse::Profil(dossier) => {
+                    if let Err(erreur) = lancer(Espace::Comptes, &dossier, None) {
+                        eprintln!("Profil non ouvert : {erreur}");
+                    }
+                    url
                 }
-            }
+            };
+            reponse(303, b" ", Some(vers))
         }
     }
 }

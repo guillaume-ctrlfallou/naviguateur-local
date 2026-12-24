@@ -3,6 +3,7 @@
 
 use super::fenetre;
 use crate::adresse;
+use crate::profils;
 use cef::*;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -34,6 +35,10 @@ pub struct Instance {
     pub racine: PathBuf,
     /// Port local du proxy Tor, 0 dans l'instance Comptes.
     pub port_tor: u16,
+    /// Nom du profil, `None` pour le principal.
+    pub profil: Option<String>,
+    /// Gardé ouvert : signale aux autres profils que celui-ci sert.
+    _verrou: std::fs::File,
 }
 
 static INSTANCE: OnceLock<Instance> = OnceLock::new();
@@ -52,6 +57,8 @@ pub fn fixer(racine: PathBuf) -> std::io::Result<()> {
     };
     let _ = INSTANCE.set(Instance {
         espace,
+        profil: profils::nom(&racine),
+        _verrou: profils::occuper(&racine)?,
         racine,
         port_tor,
     });
@@ -101,24 +108,25 @@ pub fn adresse_demandee() -> Option<String> {
 /// Ouvre l'autre espace. Si sa fenêtre existe déjà, CEF lui transmet l'adresse : rien d'autre ne
 /// passe d'un espace à l'autre, ni cookie, ni page d'origine.
 pub fn ouvrir_espace(espace: Espace, url: Option<&str>) {
-    let lancement = std::env::current_exe().and_then(|exe| {
-        let mut donnees = std::ffi::OsString::from("--donnees=");
-        donnees.push(&instance().racine);
-        let mut commande = Command::new(exe);
-        commande.arg(espace.argument()).arg(donnees);
-        match url {
-            Some(url) => commande.env(VARIABLE_ADRESSE, url),
-            None => commande.env_remove(VARIABLE_ADRESSE),
-        };
-        commande.stdin(Stdio::null()).spawn()
-    });
-    match lancement {
-        // Attendre l'enfant évite un processus zombie sous Linux.
-        Ok(mut enfant) => {
-            std::thread::spawn(move || enfant.wait());
-        }
-        Err(erreur) => fenetre::statut(&format!("Impossible d'ouvrir l'autre fenêtre : {erreur}")),
+    if let Err(erreur) = lancer(espace, &instance().racine, url) {
+        fenetre::statut(&format!("Impossible d'ouvrir l'autre fenêtre : {erreur}"));
     }
+}
+
+/// `racine` : dossier de données du profil à ouvrir.
+pub fn lancer(espace: Espace, racine: &Path, url: Option<&str>) -> std::io::Result<()> {
+    let mut donnees = std::ffi::OsString::from("--donnees=");
+    donnees.push(racine);
+    let mut commande = Command::new(std::env::current_exe()?);
+    commande.arg(espace.argument()).arg(donnees);
+    match url {
+        Some(url) => commande.env(VARIABLE_ADRESSE, url),
+        None => commande.env_remove(VARIABLE_ADRESSE),
+    };
+    let mut enfant = commande.stdin(Stdio::null()).spawn()?;
+    // Attendre l'enfant évite un processus zombie sous Linux.
+    std::thread::spawn(move || enfant.wait());
+    Ok(())
 }
 
 /// Ce que dit le service Tor, montré à côté de la barre d'adresse.

@@ -79,7 +79,7 @@ pub fn lancer(main_args: &MainArgs, sandbox_info: *mut u8) -> i32 {
         return 1;
     }
     if let Err(erreur) = instance::fixer(racine) {
-        eprintln!("Aucun port local libre pour Tor : {erreur}");
+        eprintln!("Démarrage impossible (dossier de données ou port local) : {erreur}");
         return 1;
     }
     let tor = instance().espace == Espace::Tor;

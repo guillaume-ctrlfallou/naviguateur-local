@@ -48,7 +48,8 @@ Le résultat est comparé à Brave et à Tor Browser, sans promettre leur niveau
 - [x] Interface : onglets avec fermeture et icône, menu, zoom, recherche dans la page.
 - [x] Favoris, historique, téléchargements, permissions par site, pop-ups par site, veille des onglets.
 - [ ] À essayer sur un vrai PC : caméra et micro, notifications Windows, impression, lecteur d'écran.
-- [ ] Profils, réglages par service, mises à jour signées, passkey, Tor par défaut.
+- [x] Profils et réglages par service.
+- [ ] Mises à jour signées, passkey Google sur un vrai PC, protection contre l'hameçonnage, Tor par défaut.
 - [ ] Non prévu pour l'instant, à décider : restauration des onglets au démarrage, suggestions dans la barre d'adresse.
 
 **Sortie quand :** les tests des protos passent à chaque version, après 4 semaines d'usage réel sans perte de données.

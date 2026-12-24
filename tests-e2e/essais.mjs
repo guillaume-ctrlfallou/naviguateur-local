@@ -231,6 +231,46 @@ if (premier === "--refus") {
     }
   });
 
+  essai("deux profils ne partagent rien, et un profil ouvert ne s'efface pas", async () => {
+    const donnees = temporaire();
+    const principal = await Session.ouvrir(premier, donnees, `${SITE}/pose`);
+    await principal.page(SITE);
+    const profils = async () => {
+      await fetch(`http://127.0.0.1:${principal.port}/json/new?naviguateur://profils/`, { method: "PUT" });
+      return principal.page("naviguateur://profils/");
+    };
+    let page = await profils();
+    await page.evaluer("nom.value = 'Travail'; document.querySelector('[value=creer]').click()");
+    const dossier = path.join(donnees, "profils", "1");
+    await jusqua("création du profil", () => fs.existsSync(path.join(dossier, "nom.txt")));
+    // Après un formulaire, la page se réaffiche au lieu de rester blanche.
+    await jusqua("retour à la liste", () => page.evaluer("document.body.innerText.includes('Travail')"));
+
+    const travail = await Session.ouvrir(premier, dossier, `${SITE}/`);
+    const autre = await travail.page(SITE);
+    assert.match(await autre.evaluer("document.body.innerText"), /aucun cookie/);
+    const texte = (p) => p.evaluer("document.querySelector('main')?.innerText");
+    page.fermer();
+    page = await principal.page("naviguateur://profils/");
+    await page.envoyer("Network.enable");
+    await page.evaluer("location.reload()");
+    const recue = await jusqua("rechargement", () => page.evenements.find((e) => e.method === "Network.responseReceived"));
+    assert.equal(recue.params.response.headers["Content-Security-Policy"], "frame-ancestors 'none'");
+    await jusqua("profil vu ouvert", async () => /Ouvert dans une autre fenêtre/.test(await texte(page)));
+    assert.equal(await page.evaluer("document.querySelector('[value=supprimer]')"), null);
+    // Rouvrir un profil déjà ouvert lui ajoute un onglet, sans le relancer.
+    const avant = (await travail.pages()).length;
+    await page.evaluer("[...document.querySelectorAll('[value=ouvrir]')].at(-1).click()");
+    await jusqua("onglet ajouté au profil", async () => (await travail.pages()).length === avant + 1);
+    await travail.quitter();
+
+    await page.evaluer("location.reload()");
+    await jusqua("profil vu fermé", () => page.evaluer("document.querySelector('[value=supprimer]') !== null"));
+    await page.evaluer("document.querySelector('[value=supprimer]').click()");
+    await jusqua("profil effacé", () => fs.readdirSync(path.join(donnees, "profils")).length === 0);
+    await principal.quitter();
+  });
+
   // Authentificateur simulé : ne dit rien de Windows Hello ni du téléphone, à essayer sur un vrai PC.
   essai("une passkey se crée puis sert à se connecter", async () => {
     const s = await Session.ouvrir(premier, temporaire(), `${SITE.replace("127.0.0.1", "localhost")}/`);
@@ -243,10 +283,11 @@ if (premier === "--refus") {
     const creer = `navigator.credentials.create({ publicKey: { ${commun}, rp: { id: "localhost", name: "Essai" },
       user: { id: new Uint8Array(8), name: "essai", displayName: "essai" }, pubKeyCredParams: [{ type: "public-key", alg: -7 }],
       authenticatorSelection: { residentKey: "required", userVerification: "required" } } }).then((c) => c.id)`;
-    const id = await page.evaluer(creer, true);
-    assert.ok(id);
+    // Chromium exige une page au premier plan : la fenêtre d'un autre essai peut la lui prendre.
+    const devant = (js) => jusqua("passkey", async () => (await page.envoyer("Page.bringToFront"), page.evaluer(js, true)));
+    const id = await devant(creer);
     const utiliser = `navigator.credentials.get({ publicKey: { ${commun}, rpId: "localhost" } }).then((c) => c.id)`;
-    assert.equal(await page.evaluer(utiliser, true), id);
+    assert.equal(await devant(utiliser), id);
     await s.quitter();
   });
 

@@ -134,6 +134,7 @@ enum Action {
     Favoris,
     Historique,
     Telechargements,
+    Profils,
     Reglages,
     Menu,
     Chercher,
@@ -147,7 +148,7 @@ enum Action {
     AnnulerTelechargement,
 }
 
-const TOUTES: [Action; 30] = [
+const TOUTES: [Action; 31] = [
     Action::NouvelOnglet,
     Action::NouvelEphemere,
     Action::FermerOnglet,
@@ -167,6 +168,7 @@ const TOUTES: [Action; 30] = [
     Action::Favoris,
     Action::Historique,
     Action::Telechargements,
+    Action::Profils,
     Action::Reglages,
     Action::Menu,
     Action::Chercher,
@@ -661,7 +663,10 @@ fn rafraichir() {
         .set_enabled(etat(navigateur.as_ref().map(|n| n.can_go_forward())));
 
     let espace = match contexte {
-        Contexte::Comptes => "Comptes".into(),
+        Contexte::Comptes => match &instance().profil {
+            Some(profil) => format!("Comptes ({profil})"),
+            None => "Comptes".into(),
+        },
         Contexte::Ephemere => "Éphémère".into(),
         Contexte::Tor => match ETAT.with_borrow(|e| e.tor.clone()) {
             Some(EtatTor::Pret) => "Routé par Tor".into(),
@@ -717,11 +722,17 @@ fn agir(action: Action) {
         },
         Action::AutreEspace => ouvrir_espace(autre_espace(), None),
         Action::ReglerBascule => {
-            regler_bascule(match reglages::lire(&instance().racine).bascule {
+            let mut reglages = reglages::lire(&instance().racine);
+            reglages.bascule = match reglages.bascule {
                 Bascule::Demander => Bascule::Compte,
                 Bascule::Compte => Bascule::Tor,
                 Bascule::Tor => Bascule::Demander,
-            });
+            };
+            enregistrer(&reglages);
+            if let Some(ui) = interface() {
+                nommer_reglage(&ui.reglage);
+                ui.barre_outils.layout();
+            }
         }
         Action::OuvrirCompte => repondre(true, None),
         Action::ResterTor => repondre(false, None),
@@ -777,6 +788,7 @@ fn agir(action: Action) {
         Action::Favoris => page_interne("favoris"),
         Action::Historique => page_interne("historique"),
         Action::Telechargements => page_interne("telechargements"),
+        Action::Profils => page_interne("profils"),
         Action::Reglages => page_interne("reglages"),
         Action::Menu => ouvrir_menu(),
         Action::Chercher => {
@@ -925,6 +937,7 @@ fn ouvrir_menu() {
     ajouter("Imprimer", Action::Imprimer);
     if instance().espace == Espace::Comptes {
         menu.add_separator();
+        ajouter("Profils", Action::Profils);
         ajouter("Réglages", Action::Reglages);
     }
     let cadre = ui.menu.bounds_in_screen();
@@ -965,7 +978,7 @@ fn valider_adresse() {
     statut("");
     if instance().espace == Espace::Tor
         && bascule::est_service(&url)
-        && reglages::lire(&instance().racine).bascule != Bascule::Tor
+        && bascule::choix(&url, &reglages::lire(&instance().racine)) != Bascule::Tor
     {
         ouvrir_espace(Espace::Comptes, Some(&url));
         return rafraichir();
@@ -1255,8 +1268,10 @@ fn repondre(compte: bool, toujours: Option<Bascule>) {
         ui.fenetre.layout();
     }
     let Some(question) = question else { return };
-    if let Some(bascule) = toujours {
-        regler_bascule(bascule);
+    if let Some(service) = bascule::maison(&question.cible).filter(|_| toujours.is_some()) {
+        let mut reglages = reglages::lire(&instance().racine);
+        reglages.regler(service, toujours);
+        enregistrer(&reglages);
     }
     if !compte {
         return rester_sous_tor(&question);
@@ -1313,16 +1328,6 @@ fn enregistrer(reglages: &Reglages) -> bool {
     resultat.is_ok()
 }
 
-fn regler_bascule(bascule: Bascule) {
-    let mut reglages = reglages::lire(&instance().racine);
-    reglages.bascule = bascule;
-    enregistrer(&reglages);
-    if let Some(ui) = interface() {
-        nommer_reglage(&ui.reglage);
-        ui.barre_outils.layout();
-    }
-}
-
 fn nommer_reglage(bouton: &LabelButton) {
     let (texte, detail) = match reglages::lire(&instance().racine).bascule {
         Bascule::Demander => (
@@ -1341,7 +1346,10 @@ fn nommer_reglage(bouton: &LabelButton) {
     let texte = format!("Liens vers vos comptes : {texte}");
     bouton.set_text(Some(&texte.as_str().into()));
     bouton.set_accessible_name(Some(&texte.as_str().into()));
-    bouton.set_tooltip_text(Some(&detail.into()));
+    let detail = format!(
+        "{detail} Un service peut avoir son propre choix : fenêtre Comptes, page Réglages."
+    );
+    bouton.set_tooltip_text(Some(&detail.as_str().into()));
 }
 
 pub fn etat_tor(etat: EtatTor) {
@@ -1720,7 +1728,11 @@ wrap_window_delegate! {
                 Espace::Comptes => "Naviguateur",
                 Espace::Tor => "Naviguateur : Tor",
             };
-            fenetre.set_title(Some(&titre.into()));
+            let titre = match &instance().profil {
+                Some(profil) => format!("{titre} ({profil})"),
+                None => titre.into(),
+            };
+            fenetre.set_title(Some(&titre.as_str().into()));
             ETAT.with_borrow_mut(|e| e.interface = Some(ui));
             fenetre.center_window(Some(&Size { width: 1200, height: 800 }));
             fenetre.show();
