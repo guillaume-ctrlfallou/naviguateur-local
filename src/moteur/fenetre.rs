@@ -4,9 +4,13 @@
 //! Règle : ne jamais appeler une méthode CEF qui peut rappeler ce module pendant que `ETAT` est
 //! emprunté. On copie d'abord les poignées (ce sont des références comptées), puis on agit.
 
+use super::filtre::{self, Filtre};
+use super::instance::{Espace, EtatTor, instance, ouvrir_espace};
 use super::permissions::{self, Reponse};
-use super::{Contexte, HUB, HUB_EPHEMERE, PagesInternes, SCHEMA, clients::ClientOnglet};
+use super::{Contexte, HUB, HUB_EPHEMERE, HUB_TOR, PagesInternes, SCHEMA, clients::ClientOnglet};
 use crate::adresse;
+use crate::bascule::{self, Decision};
+use crate::reglages::{self, Bascule, Reglages};
 use cef::*;
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
@@ -15,6 +19,20 @@ struct Onglet {
     vue: BrowserView,
     bouton: LabelButton,
     contexte: Contexte,
+    /// Page qui a ouvert l'onglet : elle compte comme source tant qu'aucun site n'est affiché.
+    origine: String,
+    /// Adresse voulue par l'utilisateur ici, jusqu'à ce qu'un site s'affiche.
+    voulue: Option<String>,
+}
+
+/// « Ouvrir ce lien dans Comptes ? », en attente de réponse.
+struct Question {
+    cible: String,
+    source: String,
+    /// Site à rouvrir en entier dans Comptes (« Se connecter avec Google »).
+    site: Option<String>,
+    nouvel_onglet: bool,
+    posee: Instant,
 }
 
 #[derive(Clone)]
@@ -28,8 +46,12 @@ struct Interface {
     espace: LabelButton,
     adresse: Textfield,
     /// Demande d'autorisation du site : question et réponses.
-    bandeau: Panel,
-    question: LabelButton,
+    demande: Panel,
+    texte_demande: LabelButton,
+    reglage: LabelButton,
+    question: Panel,
+    texte_question: LabelButton,
+    toujours: [LabelButton; 2],
     zone: Panel,
     statut: LabelButton,
 }
@@ -39,12 +61,18 @@ struct Etat {
     interface: Option<Interface>,
     onglets: Vec<Onglet>,
     actif: usize,
-    ephemere: Option<RequestContext>,
+    comptes: Option<RequestContext>,
+    /// Contexte gardé en mémoire : celui des onglets éphémères, ou de toute la fenêtre Tor.
+    memoire: Option<RequestContext>,
     navigateurs: usize,
     /// Dernière adresse écrite par nous dans la barre : si le texte diffère, l'utilisateur tape.
     affichee: String,
     /// Début de l'avis de plein écran, tant qu'il est visible.
     avis: Option<Instant>,
+    question: Option<Question>,
+    tor: Option<EtatTor>,
+    /// Première adresse de la fenêtre Tor, retenue jusqu'à ce que le proxy écoute.
+    attendue: Option<String>,
 }
 
 thread_local! {
@@ -63,7 +91,31 @@ enum Action {
     Avance,
     Suivant,
     Precedent,
+    AutreEspace,
+    ReglerBascule,
+    OuvrirCompte,
+    ResterTor,
+    ToujoursCompte,
+    ToujoursTor,
 }
+
+const TOUTES: [Action; 15] = [
+    Action::NouvelOnglet,
+    Action::NouvelEphemere,
+    Action::FermerOnglet,
+    Action::Adresse,
+    Action::Recharger,
+    Action::Retour,
+    Action::Avance,
+    Action::Suivant,
+    Action::Precedent,
+    Action::AutreEspace,
+    Action::ReglerBascule,
+    Action::OuvrirCompte,
+    Action::ResterTor,
+    Action::ToujoursCompte,
+    Action::ToujoursTor,
+];
 
 /// (action, touche Windows, maj, ctrl, alt). L'indice sert d'identifiant de commande.
 const RACCOURCIS: [(Action, i32, bool, bool, bool); 11] = [
@@ -87,7 +139,30 @@ pub const ECHAP: i32 = 0x1B;
 pub fn ouvrir(url: Option<String>) {
     regler(request_context_get_global_context());
     window_create_top_level(Some(&mut DelegueFenetre::new()));
-    nouvel_onglet(Contexte::Comptes, url);
+    if let Some(erreur) = filtre::pret() {
+        statut(&format!("Traqueurs non bloqués : {erreur}"));
+    }
+    if instance().espace == Espace::Tor {
+        ETAT.with_borrow_mut(|e| e.attendue = url.and_then(|u| adresse::depuis_lien("", &u)));
+        etat_tor(EtatTor::Connexion(0));
+        return nouvel_onglet(Contexte::Tor, None, String::new());
+    }
+    onglet_externe(url);
+}
+
+/// Onglet demandé par l'autre espace ou par un autre programme, avec ou sans adresse.
+pub fn onglet_externe(url: Option<String>) {
+    // Comme un lien venu d'un autre site, pas comme une adresse tapée. L'adresse est sa propre
+    // origine : un service qui redirige aussitôt vers un site quelconque ne l'ouvre pas en direct.
+    let lien = url.as_deref().and_then(|u| adresse::depuis_lien("", u));
+    let origine = match instance().espace {
+        Espace::Comptes => url.unwrap_or_default(),
+        Espace::Tor => String::new(),
+    };
+    nouvel_onglet(Contexte::principal(), lien, origine);
+    if let Some(ui) = interface() {
+        ui.fenetre.activate();
+    }
 }
 
 /// Réglages communs à tous les contextes.
@@ -104,6 +179,12 @@ fn regler(contexte: Option<RequestContext>) {
     });
     // Le correcteur télécharge ses dictionnaires chez Google.
     preference(&contexte, "browser.enable_spellchecking", |v| v.set_bool(0));
+    if instance().espace == Espace::Tor {
+        // WebRTC enverrait de l'UDP hors du proxy, avec la vraie adresse IP.
+        preference(&contexte, "webrtc.ip_handling_policy", |v| {
+            v.set_string(Some(&"disable_non_proxied_udp".into()))
+        });
+    }
 }
 
 fn preference(contexte: &RequestContext, nom: &str, remplir: impl Fn(&Value) -> i32) {
@@ -118,10 +199,12 @@ fn preference(contexte: &RequestContext, nom: &str, remplir: impl Fn(&Value) -> 
     }
 }
 
-pub fn nouvel_onglet(contexte: Contexte, url: Option<String>) {
-    let mut contexte_cef = match contexte {
-        Contexte::Comptes => request_context_get_global_context(),
-        Contexte::Ephemere => contexte_ephemere(),
+pub fn nouvel_onglet(contexte: Contexte, url: Option<String>, origine: String) {
+    let mut contexte_cef = match (instance().espace, contexte) {
+        (Espace::Comptes, Contexte::Comptes) => contexte_comptes(),
+        // Le contexte global écrit toujours sur le disque : Tor ne s'en sert pas.
+        (Espace::Comptes, Contexte::Ephemere) | (Espace::Tor, Contexte::Tor) => contexte_memoire(),
+        _ => None,
     };
     if contexte_cef.is_none() {
         // Ne jamais ouvrir l'onglet dans un autre contexte que celui demandé.
@@ -132,6 +215,7 @@ pub fn nouvel_onglet(contexte: Contexte, url: Option<String>) {
         let hub = match contexte {
             Contexte::Comptes => HUB,
             Contexte::Ephemere => HUB_EPHEMERE,
+            Contexte::Tor => HUB_TOR,
         };
         hub.into()
     });
@@ -144,7 +228,7 @@ pub fn nouvel_onglet(contexte: Contexte, url: Option<String>) {
         Some(&mut DelegueVue::new()),
     );
     if let Some(vue) = vue {
-        ajouter(vue, contexte);
+        ajouter(vue, contexte, origine);
         if accueil {
             agir(Action::Adresse);
         } else {
@@ -153,14 +237,30 @@ pub fn nouvel_onglet(contexte: Contexte, url: Option<String>) {
     }
 }
 
-fn contexte_ephemere() -> Option<RequestContext> {
-    if let Some(existant) = ETAT.with_borrow(|e| e.ephemere.clone()) {
+/// Même stockage que le contexte global, qui n'accepte pas de filtre lui-même.
+fn contexte_comptes() -> Option<RequestContext> {
+    if let Some(existant) = ETAT.with_borrow(|e| e.comptes.clone()) {
+        return Some(existant);
+    }
+    let nouveau = request_context_cef_create_context_shared(
+        request_context_get_global_context().as_mut(),
+        Some(&mut Filtre::new()),
+    );
+    ETAT.with_borrow_mut(|e| e.comptes = nouveau.clone());
+    nouveau
+}
+
+fn contexte_memoire() -> Option<RequestContext> {
+    if let Some(existant) = ETAT.with_borrow(|e| e.memoire.clone()) {
         return Some(existant);
     }
     // Sans cache_path, tout reste en mémoire.
-    let nouveau = request_context_create_context(Some(&RequestContextSettings::default()), None);
+    let nouveau = request_context_create_context(
+        Some(&RequestContextSettings::default()),
+        Some(&mut Filtre::new()),
+    );
     regler(nouveau.clone());
-    ETAT.with_borrow_mut(|e| e.ephemere = nouveau.clone());
+    ETAT.with_borrow_mut(|e| e.memoire = nouveau.clone());
     nouveau
 }
 
@@ -168,7 +268,7 @@ fn interface() -> Option<Interface> {
     ETAT.with_borrow(|e| e.interface.clone())
 }
 
-fn ajouter(vue: BrowserView, contexte: Contexte) {
+fn ajouter(vue: BrowserView, contexte: Contexte, origine: String) {
     let Some(ui) = interface() else { return };
     let Some(bouton) = bouton("Chargement…", "Chargement…") else {
         return;
@@ -185,6 +285,8 @@ fn ajouter(vue: BrowserView, contexte: Contexte) {
             vue,
             bouton,
             contexte,
+            origine,
+            voulue: None,
         });
         e.onglets.len() - 1
     });
@@ -206,6 +308,7 @@ fn ajuster_onglets(ui: &Interface) {
 
 fn activer(indice: usize) {
     let Some(ui) = interface() else { return };
+    fermer_question();
     let vues: Vec<_> = ETAT.with_borrow_mut(|e| {
         e.actif = indice;
         e.onglets
@@ -260,14 +363,22 @@ pub fn contexte_actif() -> Option<RequestContext> {
 }
 
 /// Affiche la question d'un site au-dessus de la page, ou la retire.
-pub fn bandeau(question: Option<&str>) {
+pub fn montrer_demande(demande: Option<&str>) {
     let Some(ui) = interface() else { return };
-    if let Some(question) = question {
-        ui.question
-            .set_text(Some(&nettoyer(question, 200).as_str().into()));
+    if let Some(demande) = demande {
+        let texte = nettoyer(demande, 200).as_str().into();
+        ui.texte_demande.set_text(Some(&texte));
+        ui.texte_demande.set_accessible_name(Some(&texte));
     }
-    ui.bandeau.set_visible(question.is_some() as i32);
+    ui.demande.set_visible(demande.is_some() as i32);
     ui.fenetre.layout();
+}
+
+fn url_affichee(navigateur: Option<&Browser>) -> String {
+    navigateur
+        .and_then(|n| n.main_frame())
+        .map(|cadre| CefString::from(&cadre.url()).to_string())
+        .unwrap_or_default()
 }
 
 /// Indice de l'onglet qui affiche ce navigateur.
@@ -295,8 +406,10 @@ fn colorer_onglets() {
         let (fond, encre) = match (i == actif, contexte) {
             (true, Contexte::Comptes) => (0xFF1A5FB4, 0xFFFFFFFF),
             (true, Contexte::Ephemere) => (0xFF613583, 0xFFFFFFFF),
+            (true, Contexte::Tor) => (0xFF1B6B3A, 0xFFFFFFFF),
             (false, Contexte::Comptes) => (0xFFDEDDDA, 0xFF241F31),
             (false, Contexte::Ephemere) => (0xFFE0C8EE, 0xFF241F31),
+            (false, Contexte::Tor) => (0xFFCDE8D6, 0xFF241F31),
         };
         bouton.set_background_color(fond);
         bouton.set_enabled_text_colors(encre);
@@ -311,11 +424,7 @@ fn rafraichir() {
         return;
     };
     let navigateur = vue.browser();
-    let url = navigateur
-        .as_ref()
-        .and_then(|n| n.main_frame())
-        .map(|cadre| CefString::from(&cadre.url()).to_string())
-        .unwrap_or_default();
+    let url = url_affichee(navigateur.as_ref());
     let etat = |possible: Option<i32>| (possible == Some(1)) as i32;
     ui.retour
         .set_enabled(etat(navigateur.as_ref().map(|n| n.can_go_back())));
@@ -323,8 +432,13 @@ fn rafraichir() {
         .set_enabled(etat(navigateur.as_ref().map(|n| n.can_go_forward())));
 
     let espace = match contexte {
-        Contexte::Comptes => "Comptes",
-        Contexte::Ephemere => "Éphémère",
+        Contexte::Comptes => "Comptes".into(),
+        Contexte::Ephemere => "Éphémère".into(),
+        Contexte::Tor => match ETAT.with_borrow(|e| e.tor.clone()) {
+            Some(EtatTor::Pret) => "Routé par Tor".into(),
+            Some(EtatTor::Connexion(p)) => format!("Connexion à Tor : {p} %"),
+            Some(EtatTor::Arrete) | None => "Tor arrêté".into(),
+        },
     };
     let securite = if url.starts_with("http://") {
         " · Non sécurisé"
@@ -347,7 +461,7 @@ fn rafraichir() {
 }
 
 fn adresse_affichee(url: &str) -> String {
-    if url == HUB || url == HUB_EPHEMERE {
+    if [HUB, HUB_EPHEMERE, HUB_TOR].contains(&url) {
         String::new()
     } else {
         adresse::sans_identifiants(url)
@@ -356,8 +470,23 @@ fn adresse_affichee(url: &str) -> String {
 
 fn agir(action: Action) {
     match action {
-        Action::NouvelOnglet => nouvel_onglet(Contexte::Comptes, None),
-        Action::NouvelEphemere => nouvel_onglet(Contexte::Ephemere, None),
+        Action::NouvelOnglet => nouvel_onglet(Contexte::principal(), None, String::new()),
+        Action::NouvelEphemere => match instance().espace {
+            Espace::Comptes => nouvel_onglet(Contexte::Ephemere, None, String::new()),
+            Espace::Tor => nouvel_onglet(Contexte::Tor, None, String::new()),
+        },
+        Action::AutreEspace => ouvrir_espace(autre_espace(), None),
+        Action::ReglerBascule => {
+            regler_bascule(match reglages::lire(&instance().racine).bascule {
+                Bascule::Demander => Bascule::Compte,
+                Bascule::Compte => Bascule::Tor,
+                Bascule::Tor => Bascule::Demander,
+            });
+        }
+        Action::OuvrirCompte => repondre(true, None),
+        Action::ResterTor => repondre(false, None),
+        Action::ToujoursCompte => repondre(true, Some(Bascule::Compte)),
+        Action::ToujoursTor => repondre(false, Some(Bascule::Tor)),
         Action::FermerOnglet => {
             if let Some(hote) = navigateur_actif().and_then(|n| n.host()) {
                 hote.close_browser(0);
@@ -376,11 +505,13 @@ fn agir(action: Action) {
         }
         Action::Retour => {
             if let Some(navigateur) = navigateur_actif() {
+                vouloir("");
                 navigateur.go_back();
             }
         }
         Action::Avance => {
             if let Some(navigateur) = navigateur_actif() {
+                vouloir("");
                 navigateur.go_forward();
             }
         }
@@ -406,6 +537,14 @@ fn valider_adresse() {
         return;
     };
     statut("");
+    if instance().espace == Espace::Tor
+        && bascule::est_service(&url)
+        && reglages::lire(&instance().racine).bascule != Bascule::Tor
+    {
+        ouvrir_espace(Espace::Comptes, Some(&url));
+        return rafraichir();
+    }
+    vouloir(&url);
     if let Some((vue, _)) = vue_active() {
         if let Some(cadre) = vue.browser().and_then(|n| n.main_frame()) {
             cadre.load_url(Some(&url.as_str().into()));
@@ -429,8 +568,18 @@ fn nettoyer(texte: &str, max: usize) -> String {
 
 // --- Événements venus des pages ---
 
-pub fn adresse_changee(navigateur: Option<&mut Browser>, _url: String) {
-    chargement_change(navigateur);
+pub fn adresse_changee(navigateur: Option<&mut Browser>, url: String) {
+    let mut navigateur = navigateur.cloned();
+    // La page vide de `depuis_lien` n'est qu'une étape.
+    if let Some(indice) = indice_de(navigateur.as_mut())
+        && adresse::externe(&url).is_some()
+    {
+        ETAT.with_borrow_mut(|e| e.onglets[indice].voulue = None);
+        if ETAT.with_borrow(|e| e.actif) == indice {
+            fermer_question();
+        }
+    }
+    chargement_change(navigateur.as_mut());
     statut("");
 }
 
@@ -532,11 +681,229 @@ pub fn statut(message: &str) {
     ui.fenetre.layout();
 }
 
+/// Décide où va une navigation avant son départ. Rend vrai si elle ne doit pas se faire ici.
+/// `clic` : geste de l'utilisateur, sans redirection.
+pub fn aiguiller(
+    navigateur: Option<&mut Browser>,
+    cible: &str,
+    clic: bool,
+    nouvel_onglet: bool,
+) -> bool {
+    let affichee = url_affichee(navigateur.as_deref());
+    let indice = indice_de(navigateur);
+    let (contexte, origine, voulue) = ETAT.with_borrow(|e| match indice {
+        Some(i) => {
+            let o = &e.onglets[i];
+            (o.contexte, o.origine.clone(), o.voulue.clone())
+        }
+        None => (Contexte::principal(), String::new(), None),
+    });
+    let site_affiche = adresse::externe(&affichee).is_some();
+    let source = if site_affiche { affichee } else { origine };
+    let reglages = reglages::lire(&instance().racine);
+    match contexte {
+        Contexte::Ephemere => false,
+        Contexte::Comptes => {
+            let sort = voulue.is_none()
+                && bascule::quitte_comptes(&source, site_affiche, cible, &reglages);
+            if sort {
+                ouvrir_espace(Espace::Tor, Some(cible));
+            }
+            sort
+        }
+        Contexte::Tor => {
+            match bascule::depuis_tor(&source, cible, clic, voulue.as_deref(), &reglages) {
+                Decision::Continuer => return false,
+                Decision::Refuser => statut("Adresse refusée : elle ne passerait pas par Tor."),
+                Decision::Compte => ouvrir_espace(Espace::Comptes, Some(cible)),
+                Decision::Demander { toujours, site } => {
+                    // Une page en arrière-plan n'interrompt pas celle qu'on regarde.
+                    if indice == Some(ETAT.with_borrow(|e| e.actif)) {
+                        poser(
+                            Question {
+                                cible: cible.into(),
+                                source,
+                                site,
+                                nouvel_onglet,
+                                posee: Instant::now(),
+                            },
+                            toujours,
+                        );
+                    }
+                }
+            }
+            true
+        }
+    }
+}
+
+fn poser(question: Question, toujours: bool) {
+    let Some(ui) = interface() else { return };
+    let hote = |url: &str| {
+        url::Url::parse(url)
+            .ok()
+            .and_then(|u| u.host_str().map(String::from))
+            .unwrap_or_default()
+    };
+    let texte = match &question.site {
+        Some(site) => format!("Connexion Google : rouvrir {site} dans Comptes, sans Tor ?"),
+        None => format!("Ouvrir {} dans Comptes, sans Tor ?", hote(&question.cible)),
+    };
+    // Le nom vient d'un site : la page ne doit pas pouvoir pousser les boutons hors de la fenêtre.
+    let texte: CefString = nettoyer(&texte, 100).as_str().into();
+    ui.texte_question.set_text(Some(&texte));
+    ui.texte_question.set_accessible_name(Some(&texte));
+    for bouton in &ui.toujours {
+        bouton.set_visible(toujours as i32);
+    }
+    ui.question.set_visible(1);
+    ui.fenetre.layout();
+    ETAT.with_borrow_mut(|e| e.question = Some(question));
+}
+
+fn fermer_question() {
+    if ETAT.with_borrow_mut(|e| e.question.take()).is_some()
+        && let Some(ui) = interface()
+    {
+        ui.question.set_visible(0);
+        ui.fenetre.layout();
+    }
+}
+
+/// Un clic destiné à la page ne doit pas répondre à une question qui vient d'apparaître dessous.
+const DELAI_REPONSE: Duration = Duration::from_millis(500);
+
+fn repondre(compte: bool, toujours: Option<Bascule>) {
+    let trop_tot = |q: &Question| q.posee.elapsed() < DELAI_REPONSE;
+    if ETAT.with_borrow(|e| e.question.as_ref().is_none_or(trop_tot)) {
+        return;
+    }
+    let question = ETAT.with_borrow_mut(|e| e.question.take());
+    if let Some(ui) = interface() {
+        ui.question.set_visible(0);
+        ui.fenetre.layout();
+    }
+    let Some(question) = question else { return };
+    if let Some(bascule) = toujours {
+        regler_bascule(bascule);
+    }
+    if !compte {
+        return rester_sous_tor(&question);
+    }
+    let Some(site) = question.site else {
+        return ouvrir_espace(Espace::Comptes, Some(&question.cible));
+    };
+    let mut reglages = reglages::lire(&instance().racine);
+    if !reglages.autorises.contains(&site) {
+        reglages.autorises.push(site);
+        if !enregistrer(&reglages) {
+            return;
+        }
+    }
+    ouvrir_espace(Espace::Comptes, Some(&question.source));
+}
+
+fn rester_sous_tor(question: &Question) {
+    let Some(url) = adresse::depuis_lien(&question.source, &question.cible) else {
+        return;
+    };
+    if question.nouvel_onglet {
+        nouvel_onglet(Contexte::Tor, None, String::new());
+    }
+    vouloir(&question.cible);
+    if let Some(cadre) = navigateur_actif().and_then(|n| n.main_frame()) {
+        cadre.load_url(Some(&url.as_str().into()));
+    }
+    focus_page();
+}
+
+/// Retient que l'utilisateur veut cette adresse dans l'onglet actif, quel que soit le site affiché.
+fn vouloir(url: &str) {
+    ETAT.with_borrow_mut(|e| {
+        let actif = e.actif;
+        if let Some(onglet) = e.onglets.get_mut(actif) {
+            onglet.voulue = Some(url.into());
+        }
+    });
+}
+
+fn autre_espace() -> Espace {
+    match instance().espace {
+        Espace::Comptes => Espace::Tor,
+        Espace::Tor => Espace::Comptes,
+    }
+}
+
+fn enregistrer(reglages: &Reglages) -> bool {
+    let resultat = reglages::ecrire(&instance().racine, reglages);
+    if let Err(erreur) = &resultat {
+        statut(&format!("Réglage non enregistré : {erreur}"));
+    }
+    resultat.is_ok()
+}
+
+fn regler_bascule(bascule: Bascule) {
+    let mut reglages = reglages::lire(&instance().racine);
+    reglages.bascule = bascule;
+    enregistrer(&reglages);
+    if let Some(ui) = interface() {
+        nommer_reglage(&ui.reglage);
+        ui.barre_outils.layout();
+    }
+}
+
+fn nommer_reglage(bouton: &LabelButton) {
+    let (texte, detail) = match reglages::lire(&instance().racine).bascule {
+        Bascule::Demander => (
+            "demander",
+            "Chaque lien vers un service Google demande où l'ouvrir.",
+        ),
+        Bascule::Compte => (
+            "ouvrir dans Comptes",
+            "Un clic vers un service Google sort de Tor sans demander. Le site d'où vient le lien peut vous reconnaître grâce à une adresse fabriquée pour vous.",
+        ),
+        Bascule::Tor => (
+            "rester sous Tor",
+            "Les services Google s'ouvrent sous Tor, sans votre compte.",
+        ),
+    };
+    let texte = format!("Liens vers vos comptes : {texte}");
+    bouton.set_text(Some(&texte.as_str().into()));
+    bouton.set_accessible_name(Some(&texte.as_str().into()));
+    bouton.set_tooltip_text(Some(&detail.into()));
+}
+
+pub fn etat_tor(etat: EtatTor) {
+    let ecoute = etat != EtatTor::Arrete;
+    if !ecoute {
+        statut(
+            "Tor s'est arrêté : plus aucune page ne se charge. Fermez cette fenêtre et rouvrez-la.",
+        );
+    }
+    let premier = ETAT.with_borrow_mut(|e| {
+        e.tor = Some(etat);
+        // Tant qu'il n'y a pas d'onglet, c'est l'appel de `ouvrir` : le proxy n'écoute pas encore.
+        if ecoute && !e.onglets.is_empty() {
+            e.attendue.take()
+        } else {
+            None
+        }
+    });
+    if let Some(url) = premier {
+        if let Some(cadre) = navigateur_actif().and_then(|n| n.main_frame()) {
+            cadre.load_url(Some(&url.as_str().into()));
+        }
+        focus_page();
+    }
+    rafraichir();
+}
+
 pub fn onglet_depuis(navigateur: Option<&mut Browser>, url: String) {
+    let origine = url_affichee(navigateur.as_deref());
     let contexte = indice_de(navigateur)
         .and_then(|i| ETAT.with_borrow(|e| e.onglets.get(i).map(|o| o.contexte)));
     if let Some(contexte) = contexte {
-        nouvel_onglet(contexte, Some(url));
+        nouvel_onglet(contexte, Some(url), origine);
     }
 }
 
@@ -595,8 +962,8 @@ fn retirer(indice: usize) {
             e.actif.min(dernier)
         };
         e.actif = actif;
-        let garder = e.onglets.iter().any(|o| o.contexte == Contexte::Ephemere);
-        let contexte = if garder { None } else { e.ephemere.take() };
+        let garder = e.onglets.iter().any(|o| o.contexte != Contexte::Comptes);
+        let contexte = if garder { None } else { e.memoire.take() };
         (onglet, actif, e.onglets.is_empty(), contexte)
     });
     ui.barre_onglets
@@ -652,16 +1019,37 @@ fn construire(fenetre: &Window) -> Option<Interface> {
     rangee(&haut)?;
     let barre_onglets = panel_create(None)?;
     let disposition_onglets = rangee(&barre_onglets)?;
+    let tor = instance().espace == Espace::Tor;
+    let ephemere = bouton_action(
+        "+ Éphémère",
+        "Nouvel onglet éphémère (Ctrl+Maj+N)",
+        Action::NouvelEphemere,
+    )?;
+    // Il est en connexion directe.
+    ephemere.set_visible(!tor as i32);
     for bouton in [
         bouton_action(
             "+ Onglet",
-            "Nouvel onglet Comptes (Ctrl+T)",
+            if tor {
+                "Nouvel onglet Tor (Ctrl+T)"
+            } else {
+                "Nouvel onglet Comptes (Ctrl+T)"
+            },
             Action::NouvelOnglet,
         )?,
+        ephemere,
         bouton_action(
-            "+ Éphémère",
-            "Nouvel onglet éphémère (Ctrl+Maj+N)",
-            Action::NouvelEphemere,
+            if tor {
+                "Fenêtre Comptes"
+            } else {
+                "Fenêtre Tor"
+            },
+            if tor {
+                "Ouvrir la fenêtre Comptes, en connexion directe"
+            } else {
+                "Ouvrir la fenêtre Tor"
+            },
+            Action::AutreEspace,
         )?,
         bouton_action(
             "Fermer",
@@ -687,11 +1075,50 @@ fn construire(fenetre: &Window) -> Option<Interface> {
     let mut vue_adresse = View::from(&adresse);
     barre_outils.add_child_view(Some(&mut vue_adresse));
     disposition_outils.set_flex_for_view(Some(&mut vue_adresse), 1);
+    let reglage = bouton_action("", "", Action::ReglerBascule)?;
+    nommer_reglage(&reglage);
+    reglage.set_visible(tor as i32);
+    barre_outils.add_child_view(Some(&mut View::from(&reglage)));
 
-    let bandeau = panel_create(None)?;
-    rangee(&bandeau)?;
-    let question = label_button_create(Some(&mut DelegueBouton::new()), None)?;
-    bandeau.add_child_view(Some(&mut View::from(&question)));
+    let question = panel_create(None)?;
+    rangee(&question)?;
+    let texte_question = label_button_create(Some(&mut DelegueBouton::new()), None)?;
+    question.add_child_view(Some(&mut View::from(&texte_question)));
+    let toujours = [
+        bouton_action(
+            "Toujours Comptes",
+            "Ne plus demander : ouvrir ces liens dans Comptes",
+            Action::ToujoursCompte,
+        )?,
+        bouton_action(
+            "Toujours Tor",
+            "Ne plus demander : garder ces liens sous Tor",
+            Action::ToujoursTor,
+        )?,
+    ];
+    let [toujours_compte, toujours_tor] = &toujours;
+    for bouton in [
+        &bouton_action(
+            "Rester sous Tor",
+            "Continuer sous Tor, sans compte",
+            Action::ResterTor,
+        )?,
+        &bouton_action(
+            "Ouvrir dans Comptes",
+            "Ouvrir dans la fenêtre Comptes, en connexion directe",
+            Action::OuvrirCompte,
+        )?,
+        toujours_tor,
+        toujours_compte,
+    ] {
+        question.add_child_view(Some(&mut View::from(bouton)));
+    }
+    question.set_visible(0);
+
+    let demande = panel_create(None)?;
+    rangee(&demande)?;
+    let texte_demande = label_button_create(Some(&mut DelegueBouton::new()), None)?;
+    demande.add_child_view(Some(&mut View::from(&texte_demande)));
     for (texte, reponse) in [
         ("Autoriser", Reponse::Autoriser),
         ("Bloquer", Reponse::Bloquer),
@@ -700,9 +1127,9 @@ fn construire(fenetre: &Window) -> Option<Interface> {
         let bouton =
             label_button_create(Some(&mut BoutonReponse::new(reponse)), Some(&texte.into()))?;
         bouton.set_focusable(1);
-        bandeau.add_child_view(Some(&mut View::from(&bouton)));
+        demande.add_child_view(Some(&mut View::from(&bouton)));
     }
-    bandeau.set_visible(0);
+    demande.set_visible(0);
 
     let zone = panel_create(None)?;
     zone.set_to_fill_layout()?;
@@ -716,7 +1143,8 @@ fn construire(fenetre: &Window) -> Option<Interface> {
     let mut vue_zone = View::from(&zone);
     fenetre.add_child_view(Some(&mut View::from(&barre_onglets)));
     fenetre.add_child_view(Some(&mut View::from(&barre_outils)));
-    fenetre.add_child_view(Some(&mut View::from(&bandeau)));
+    fenetre.add_child_view(Some(&mut View::from(&demande)));
+    fenetre.add_child_view(Some(&mut View::from(&question)));
     fenetre.add_child_view(Some(&mut vue_zone));
     fenetre.add_child_view(Some(&mut View::from(&statut)));
     colonne.set_flex_for_view(Some(&mut vue_zone), 1);
@@ -733,8 +1161,12 @@ fn construire(fenetre: &Window) -> Option<Interface> {
         avance,
         espace,
         adresse,
-        bandeau,
+        demande,
+        texte_demande,
+        reglage,
         question,
+        texte_question,
+        toujours,
         zone,
         statut,
     })
@@ -762,7 +1194,11 @@ wrap_window_delegate! {
                 eprintln!("Impossible de construire l'interface.");
                 std::process::exit(1);
             };
-            fenetre.set_title(Some(&"Naviguateur".into()));
+            let titre = match instance().espace {
+                Espace::Comptes => "Naviguateur",
+                Espace::Tor => "Naviguateur : Tor",
+            };
+            fenetre.set_title(Some(&titre.into()));
             ETAT.with_borrow_mut(|e| e.interface = Some(ui));
             fenetre.center_window(Some(&Size { width: 1200, height: 800 }));
             fenetre.show();
@@ -845,10 +1281,11 @@ wrap_browser_view_delegate! {
             // on abandonne la vue, ce qui ferme la pop-up.
             let (Some(parent), Some(popup)) = (parent, popup) else { return 1 };
             let mut navigateur = parent.browser();
+            let origine = url_affichee(navigateur.as_ref());
             let contexte = indice_de(navigateur.as_mut())
                 .and_then(|i| ETAT.with_borrow(|e| e.onglets.get(i).map(|o| o.contexte)));
             let Some(contexte) = contexte else { return 1 };
-            ajouter(popup.clone(), contexte);
+            ajouter(popup.clone(), contexte, origine);
             focus_page();
             1
         }
@@ -869,7 +1306,7 @@ wrap_button_delegate! {
         fn on_button_pressed(&self, bouton: Option<&mut Button>) {
             let Some(bouton) = bouton else { return };
             let id = bouton.id();
-            if let Some((action, ..)) = RACCOURCIS.iter().find(|(a, ..)| *a as i32 + 1 == id) {
+            if let Some(action) = TOUTES.iter().find(|a| **a as i32 + 1 == id) {
                 return agir(*action);
             }
             let mut vue = View::from(&*bouton);

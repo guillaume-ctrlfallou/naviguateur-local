@@ -135,7 +135,7 @@ pub fn montrer() {
             .map(Demande::question)
     });
     AFFICHEE.replace(texte.as_ref().map(|_| Instant::now()));
-    fenetre::bandeau(texte.as_deref());
+    fenetre::montrer_demande(texte.as_deref());
     #[cfg(feature = "essais")]
     if texte.is_some()
         && let Ok(reponse) = std::env::var("NAVIGUATEUR_ESSAI_AUTORISATION")

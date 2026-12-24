@@ -1,6 +1,6 @@
 # Roadmap
 
-Étape en cours : **proto 1**. Le code est intégré à `main`, une partie des essais sur un vrai PC reste à faire.
+Étape en cours : **proto 2**. Le code du proto 1 est intégré à `main`, une partie de ses essais sur un vrai PC reste à faire.
 
 L'ordre et le contenu général des étapes viennent de Guillaume. Les critères de réussite et les chiffres sont des propositions à ajuster.
 

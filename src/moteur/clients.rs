@@ -183,7 +183,7 @@ wrap_life_span_handler! {
             navigateur: Option<&mut Browser>,
             _cadre: Option<&mut Frame>,
             _id: i32,
-            _url: Option<&CefString>,
+            url: Option<&CefString>,
             _nom: Option<&CefString>,
             _disposition: WindowOpenDisposition,
             geste: i32,
@@ -195,12 +195,14 @@ wrap_life_span_handler! {
             _sans_js: Option<&mut i32>,
         ) -> i32 {
             // Sans clic de l'utilisateur, pas de pop-up, sauf site autorisé. Les autres deviennent
-            // des onglets.
-            if geste == 1 || permissions::popup_permise(navigateur) {
-                return 0;
+            // des onglets. Celle qui doit s'ouvrir dans l'autre espace ne s'ouvre pas ici.
+            let mut navigateur = navigateur.cloned();
+            let clic = geste == 1;
+            if !clic && !permissions::popup_permise(navigateur.as_mut()) {
+                fenetre::statut("Pop-up bloquée. Pour l'autoriser, ouvrez le menu à gauche de l'adresse.");
+                return 1;
             }
-            fenetre::statut("Pop-up bloquée. Pour l'autoriser, ouvrez le menu à gauche de l'adresse.");
-            1
+            fenetre::aiguiller(navigateur.as_mut(), &texte(url), clic, true) as i32
         }
 
         fn on_after_created(&self, _navigateur: Option<&mut Browser>) {
@@ -241,6 +243,22 @@ wrap_request_handler! {
     struct Requetes;
 
     impl RequestHandler {
+        fn on_before_browse(
+            &self,
+            navigateur: Option<&mut Browser>,
+            cadre: Option<&mut Frame>,
+            requete: Option<&mut Request>,
+            geste: i32,
+            redirection: i32,
+        ) -> i32 {
+            let Some(requete) = requete else { return 0 };
+            if !est_principal(cadre) {
+                return 0;
+            }
+            let cible = CefString::from(&requete.url()).to_string();
+            fenetre::aiguiller(navigateur, &cible, geste == 1 && redirection == 0, false) as i32
+        }
+
         fn on_open_urlfrom_tab(
             &self,
             navigateur: Option<&mut Browser>,
@@ -251,8 +269,13 @@ wrap_request_handler! {
         ) -> i32 {
             // Ctrl+clic ou clic du milieu : nouvel onglet dans le même contexte.
             let source = cadre.map(|c| CefString::from(&c.url()).to_string()).unwrap_or_default();
-            if let (1, Some(url)) = (geste, adresse::depuis_lien(&source, &texte(url))) {
-                fenetre::onglet_depuis(navigateur, url);
+            let cible = texte(url);
+            let mut navigateur = navigateur.cloned();
+            if geste == 1
+                && !fenetre::aiguiller(navigateur.as_mut(), &cible, true, true)
+                && let Some(url) = adresse::depuis_lien(&source, &cible)
+            {
+                fenetre::onglet_depuis(navigateur.as_mut(), url);
             }
             1
         }

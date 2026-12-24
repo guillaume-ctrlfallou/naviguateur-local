@@ -4,7 +4,7 @@ Navigateur de bureau local (Windows et Linux), gratuit et open source : applicat
 
 ## État
 
-Proto 1 intégré à `main`. YouTube et la connexion Google par mot de passe marchent sur le PC de Guillaume. Il reste des essais sur un vrai PC (voir `docs/roadmap.md`), et la passkey est reportée avant la V1. **Le proto 2 ne démarre que lorsque Guillaume le demande.** Mettre cette section à jour à chaque changement d'étape.
+Proto 1 intégré à `main`. YouTube et la connexion Google par mot de passe marchent sur le PC de Guillaume. Il reste des essais sur un vrai PC (voir `docs/roadmap.md`), et la passkey est reportée avant la V1. Proto 2 demandé par Guillaume et en cours (Tor, blocage, bascule vers Comptes). **La V1 ne démarre que lorsque Guillaume le demande.** Mettre cette section à jour à chaque changement d'étape.
 
 ## À lire avant de travailler
 
@@ -44,6 +44,8 @@ En cas de contradiction, la roadmap et l'architecture l'emportent sur le cahier 
 - **Sandbox Linux :** Ubuntu peut bloquer les espaces de noms utilisateur. Il faut livrer un profil AppArmor.
 - **Vidéos saccadées sous NVIDIA :** la limite d'images en arrière-plan du pilote touche tout exécutable sans fiche à son nom, donc aussi une copie renommée. Voir `outils/fiche-nvidia.ps1`.
 - **Tor :** Chromium ne gère pas l'authentification SOCKS5, et les adresses locales contournent le proxy par défaut.
+- **Filtre de requêtes :** le contexte global de CEF n'accepte pas de `RequestContextHandler`, et il écrit sur le disque même sans `cache_path`. Passer par un contexte partagé (Comptes) ou en mémoire (Tor).
+- **`transition_type()` du crate `cef` :** ne pas l'appeler. CEF y ajoute des drapeaux que l'énumération Rust ne connaît pas, ce qui est un comportement indéfini.
 
 Les sources sont dans `docs/architecture.md`.
 
@@ -54,20 +56,24 @@ Prérequis : Rust, CMake, Ninja, Python 3.12 et Node 22. `.github/workflows/ci.y
 ```sh
 export CEF_PATH="$HOME/cef"
 python3 outils/empaqueter.py compilation --cible linux64 --dossier "$CEF_PATH"  # archive vérifiée
-cargo fmt --check && cargo clippy --locked -- -D warnings
-LD_LIBRARY_PATH="$(dirname "$(find "$CEF_PATH" -name libcef.so -print -quit)")" cargo test --locked
+cargo fmt --all --check && cargo clippy --locked --workspace --all-targets -- -D warnings
+LD_LIBRARY_PATH="$(dirname "$(find "$CEF_PATH" -name libcef.so -print -quit)")" cargo test --locked --workspace
 python3 outils/empaqueter.py --test
 
 # Version distribuée
-cargo build --release --locked
+cargo build --release --locked && cargo build --release --locked -p naviguateur-tor
 python3 outils/empaqueter.py paquet --cible linux64 --binaires target/release --sortie dist
 
 # Version d'essais : port de débogage, jamais distribuée
 cargo build --release --locked --features essais --target-dir target-essais
+cp target/release/naviguateur-tor target-essais/release/
 python3 outils/empaqueter.py paquet --cible linux64 --binaires target-essais/release --sortie dist-essais
 
 # Essais de bout en bout, sans être root (la sandbox l'exige)
 xvfb-run -a node tests-e2e/essais.mjs dist-essais/naviguateur-linux64 dist/naviguateur-linux64
+
+# Fuites de la fenêtre Tor, en root (paquets iproute2, nftables et xvfb). Le navigateur tourne sous « nobody »
+tests-e2e/fuites.sh dist-essais/naviguateur-linux64
 ```
 
-Mettre à jour le moteur : `python3 outils/empaqueter.py epingler`, puis relancer les essais.
+Mettre à jour le moteur : `python3 outils/empaqueter.py epingler`, puis relancer les essais, fuites comprises. Mettre à jour les listes de blocage : `python3 outils/empaqueter.py listes`.
