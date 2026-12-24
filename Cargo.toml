@@ -1,3 +1,10 @@
+[workspace]
+# Sans `-p naviguateur-tor`, cargo ne construit que le navigateur, donc sans compiler Arti.
+members = ["tor"]
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
 [package]
 name = "naviguateur"
 version = "0.1.0"
@@ -23,5 +30,5 @@ url = "2"
 strip = true
 lto = "thin"
 
-[lints.rust]
-unsafe_code = "deny"
+[lints]
+workspace = true

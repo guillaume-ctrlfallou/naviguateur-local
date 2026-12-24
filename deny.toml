@@ -22,6 +22,9 @@ allow = [
     "CDLA-Permissive-2.0",
     "Unicode-3.0",
     "MPL-2.0",
+    # Domaine public : async_executors et notify, tirées par Arti (service Tor).
+    "Unlicense",
+    "CC0-1.0",
 ]
 # Le projet n'a pas encore de licence (décision ouverte) et n'est pas publié sur crates.io.
 private = { ignore = true }
