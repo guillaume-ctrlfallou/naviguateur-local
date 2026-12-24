@@ -49,10 +49,10 @@ La règle est dans `src/bascule.rs`, sans dépendance au moteur. L'adresse passe
 | Instance Tor (proto 2) | Navigation routée par Tor | Profils directs |
 | Service Tor (proto 2) | Client Tor, mis à jour à part | Contenu du navigateur |
 | Mise à jour | Télécharge, vérifie, installe | Données de navigation |
-| Coffre (V3) | Chiffrement, déverrouillage | Réseau |
+| Coffre (V3, expérimental) | Chiffrement, déverrouillage, contrôle de l'origine | Réseau |
 | Passerelle MCP (V3) | Traduit MCP en actions autorisées | Cookies, coffre, protocole de débogage |
 
-Le service Tor est un enfant de l'instance Tor : il dit son état sur sa sortie standard et s'arrête quand son entrée se ferme, donc aussi si le navigateur plante. Les futurs processus (coffre, MCP) communiqueront par canal local (named pipe sous Windows, socket Unix sous Linux), avec messages typés, vérification de l'appelant et taille limitée.
+Le service Tor est un enfant de l'instance Tor : il dit son état sur sa sortie standard et s'arrête quand son entrée se ferme, donc aussi si le navigateur plante. Le coffre fait de même, avec des messages typés et de taille limitée : ses entrée et sortie standard ne sont reliées qu'au navigateur, donc aucun autre programme ne peut s'y connecter. Un canal nommé aurait demandé de vérifier l'appelant. La passerelle MCP, lancée par une autre application, en aura besoin.
 
 ## Une fenêtre, deux moteurs
 
@@ -91,7 +91,7 @@ L'instance Comptes tient la fenêtre et la barre d'onglets. Elle lance l'instanc
 | Mises à jour | [tough](https://github.com/awslabs/tough) 0.24, client TUF (MIT ou Apache-2.0) | Vérification écrite et testée (`maj/`), pas encore branchée |
 | Licence du projet | GPL 3 ou ultérieure : les versions modifiées et distribuées restent libres, et elle va avec les licences de nos bibliothèques (MIT, Apache-2.0, BSD, MPL-2.0) | Proposée, modifiable par Guillaume tant que le dépôt est privé |
 | Dépendances | cargo-deny, cargo-audit | Dès le premier code |
-| Coffre | Format KeePass (KDBX 4) plutôt que maison | À étudier en V3 |
+| Coffre | Format KeePass (KDBX 4), avec [keepass-rs](https://github.com/sseemayer/keepass-rs), dans un programme à part, `coffre/` | Branché, expérimental |
 | IA | SDK MCP officiel en Rust, transport stdio | V3 |
 
 ## Contraintes vérifiées
@@ -180,6 +180,25 @@ Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mise
 - **À faire :** le brancher au démarrage du navigateur, quand aucune autre fenêtre n'est ouverte, retenir une version refusée pour ne pas la réessayer, et l'afficher dans l'interface. Si une nouvelle version a déjà converti la base de données avant d'échouer, l'ancienne devra savoir la lire. Pour publier, l'outil `tuftool` du même projet crée les clés et signe : nous n'écrivons pas cette partie.
 - **Il faut Guillaume pour :** garder la clé de signature hors ligne, et choisir une adresse publique, car le dépôt est privé.
 
+## Coffre (V3, expérimental)
+
+Le programme `coffre/` est livré à côté du navigateur, qui le lance au premier besoin (`src/coffre.rs`, `src/moteur/coffre.rs`). Il n'a pas été audité, et l'interface le dit.
+
+- **Fichier :** KDBX 4.1, clé dérivée par Argon2id (256 Mio, 4 passages). Ouverture en 0,4 s et enregistrement en 0,8 s environ, mesurés sur une machine Linux à 4 cœurs. L'échange avec KeePassXC 2.7.6 a été essayé dans les deux sens. Les formats KeePass plus anciens que KDBX 4 sont refusés.
+- **Enregistrement :** l'écriture de `keepass-rs` est annoncée comme expérimentale. Le coffre relit donc et compare ce qu'il va écrire avant de remplacer l'ancien fichier, en une seule opération. Si un autre programme a changé le fichier entre-temps, il refuse d'enregistrer. Un fichier dont les réglages de clé demanderaient plus de 1 Gio ou un temps démesuré est refusé avant tout calcul.
+- **Suppression :** le compte va dans la corbeille du fichier, visible dans KeePassXC.
+- **Origine :** un mot de passe ne sort que pour le schéma, l'hôte et le port exacts de son entrée, en HTTPS. Un sous-domaine est un autre site. Le coffre refait ce contrôle lui-même.
+- **Verrouillage :** après dix minutes sans action de l'utilisateur, et à la fin du navigateur. Les demandes automatiques d'une page ne prolongent pas ce délai.
+- **Limites :** ouvert, le coffre garde le mot de passe maître en mémoire, car chaque enregistrement dérive une nouvelle clé. L'effacement de la mémoire est fait au mieux : les bibliothèques gardent des copies. Sous Linux, les autres programmes de l'utilisateur ne peuvent pas lire cette mémoire. Windows n'a pas encore d'équivalent. L'absence de réseau tient au code, pas à une barrière du système.
+
+Dans le navigateur :
+- Un mot de passe ne sort que sur un geste (menu ou Ctrl+Maj+L), pour l'origine que donne le moteur. Le script de remplissage revérifie l'origine dans la page, qui a pu changer entre-temps.
+- Onglets Comptes seulement : rien sous Tor ni dans les onglets éphémères.
+- Les secrets se tapent dans une fenêtre native, jamais dans une page. Ils traversent le processus principal, qui efface ses copies au mieux : le moteur garde les siennes.
+- Sans mot de passe tapé, le coffre en crée un de 20 caractères et la page le reçoit.
+- La page « Mots de passe » liste les comptes sans leurs mots de passe. Pour en lire un ou changer le mot de passe maître, il faut KeePassXC.
+- **Pas encore fait :** verrouiller à la mise en veille et au verrouillage de la session (sous Linux, le délai s'arrête pendant la veille), proposer d'enregistrer ce qu'on vient de taper, importer depuis un autre navigateur.
+
 ## Modèle de menace
 
 **Couvert :** site malveillant, traqueur, hameçonnage, extension abusive, page qui manipule l'assistant IA, vol du fichier de coffre, mise à jour falsifiée.
@@ -207,5 +226,4 @@ Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mise
 | Adresse publique des mises à jour et garde de la clé de signature | Avant la première version publiée |
 | Joindre au paquet les licences des bibliothèques Rust (celles de Chromium y sont déjà) | Avant toute distribution |
 | Obligations européennes (CRA), à faire confirmer par un juriste | Avant toute distribution |
-| Format du coffre | V3 |
 | Extensions tierces | Après la V3 |

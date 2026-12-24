@@ -245,13 +245,13 @@ def assembler(cible, cef, binaires, dossier):
     shutil.copy2(RACINE / "LICENSE", dossier / "LICENSE-naviguateur.txt")
 
     if cible == "linux64":
-        for nom in ("naviguateur", "naviguateur-tor"):
+        for nom in ("naviguateur", "naviguateur-tor", "naviguateur-coffre"):
             shutil.copy2(exiger(binaires / nom), dossier / nom)
             (dossier / nom).chmod(0o755)
         shutil.copy2(exiger(RACINE / "outils" / "apparmor" / "naviguateur"),
                      dossier / "naviguateur.apparmor")
     else:
-        for nom in ("naviguateur.dll", "naviguateur-tor.exe"):
+        for nom in ("naviguateur.dll", "naviguateur-tor.exe", "naviguateur-coffre.exe"):
             shutil.copy2(exiger(binaires / nom), dossier / nom)
         shutil.copy2(exiger(cef / "Release" / "bootstrap.exe"), dossier / "naviguateur.exe")
         shutil.copy2(exiger(RACINE / "outils" / "naviguateur.exe.manifest"),

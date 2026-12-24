@@ -1,6 +1,7 @@
 //! Seul point de contact avec CEF.
 
 mod clients;
+mod coffre;
 mod danger;
 mod donnees;
 mod fenetre;

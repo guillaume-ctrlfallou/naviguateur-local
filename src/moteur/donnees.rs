@@ -2,7 +2,7 @@
 //! ouverte dans l'instance Tor : rien de ce qui s'y visite ne peut donc y être écrit.
 
 use super::instance::{Espace, instance, lancer};
-use super::{HUB, HUB_EPHEMERE, HUB_TOR, danger};
+use super::{HUB, HUB_EPHEMERE, HUB_TOR, coffre, danger};
 use crate::pages::{self, Reponse};
 use crate::stockage::Stockage;
 use cef::*;
@@ -151,6 +151,10 @@ wrap_scheme_handler_factory! {
             let vers = match avec(|s| pages::repondre(s, &instance().racine, &methode, &url, &corps))?? {
                 Reponse::Page(html) => return reponse(200, html.as_bytes(), None),
                 Reponse::Redirection(vers) => vers,
+                Reponse::Coffre(demande) => {
+                    coffre::traiter(demande);
+                    url
+                }
                 Reponse::Profil(dossier) => {
                     if let Err(erreur) = lancer(Espace::Comptes, &dossier, None) {
                         eprintln!("Profil non ouvert : {erreur}");

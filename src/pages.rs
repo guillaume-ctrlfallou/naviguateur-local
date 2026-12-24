@@ -11,6 +11,7 @@ use url::form_urlencoded::{Serializer, parse};
 
 use crate::adresse::{self, nettoyer};
 use crate::bascule::SERVICES;
+use crate::coffre;
 use crate::profils;
 use crate::reglages::{self, Bascule};
 use crate::stockage::{Etat, Stockage};
@@ -20,12 +21,15 @@ pub enum Reponse {
     Redirection(String),
     /// Ouvrir le profil de ce dossier, puis revenir à la page des profils.
     Profil(PathBuf),
+    /// À faire par le coffre, puis revenir à la page des mots de passe.
+    Coffre(coffre::Demande),
 }
 
-const PAGES: [(&str, &str); 5] = [
+const PAGES: [(&str, &str); 6] = [
     ("favoris", "Favoris"),
     ("historique", "Historique"),
     ("telechargements", "Téléchargements"),
+    ("motsdepasse", "Mots de passe"),
     ("profils", "Profils"),
     ("reglages", "Réglages"),
 ];
@@ -94,6 +98,11 @@ pub fn repondre(
         {
             return Ok(Some(Reponse::Profil(dossier)));
         }
+        if page == "motsdepasse"
+            && let Some(demande) = coffre::lire_formulaire(corps)
+        {
+            return Ok(Some(Reponse::Coffre(demande)));
+        }
         let efface = agir(stockage, racine, page, corps)?;
         let mut suite = Serializer::new(String::new());
         if !recherche.is_empty() {
@@ -113,6 +122,7 @@ pub fn repondre(
         "favoris" => favoris(stockage)?,
         "historique" => historique(stockage, &recherche, avant)?,
         "telechargements" => telechargements(stockage)?,
+        "motsdepasse" => coffre::page(racine),
         "profils" => page_profils(racine),
         _ => page_reglages(racine),
     };
@@ -259,7 +269,7 @@ fn agir_profils(racine: &Path, corps: &[u8]) -> Option<PathBuf> {
     None
 }
 
-fn echapper(texte: &str) -> String {
+pub fn echapper(texte: &str) -> String {
     texte
         .replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -427,7 +437,7 @@ fn page_profils(racine: &Path) -> String {
             if p.numero != 0 {
                 let _ = write!(
                     html,
-                    r#"<details><summary>Supprimer<span class="cache"> {nom}</span></summary><p>Ses connexions, favoris, historique et réglages seront effacés pour de bon.</p>{}</details>"#,
+                    r#"<details><summary>Supprimer<span class="cache"> {nom}</span></summary><p>Ses connexions, favoris, historique, réglages et mots de passe seront effacés pour de bon.</p>{}</details>"#,
                     bouton("supprimer", id, "Effacer définitivement", &nom)
                 );
             }

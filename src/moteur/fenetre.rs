@@ -9,7 +9,7 @@ use super::greffe::{self, Cadre, Nouvelle, Ordre};
 use super::instance::{Espace, EtatTor, instance, ouvrir_espace};
 use super::permissions::{self, Reponse};
 use super::{
-    Contexte, HUB, HUB_EPHEMERE, HUB_TOR, SCHEMA, clients::ClientOnglet, donnees,
+    Contexte, HUB, HUB_EPHEMERE, HUB_TOR, SCHEMA, clients::ClientOnglet, coffre, donnees,
     donnees::PagesInternes, telechargements, veille,
 };
 use crate::adresse::{self, nettoyer};
@@ -153,6 +153,9 @@ enum Action {
     Favoris,
     Historique,
     Telechargements,
+    MotsDePasse,
+    EnregistrerMotDePasse,
+    RemplirMotDePasse,
     Profils,
     Reglages,
     Menu,
@@ -167,7 +170,7 @@ enum Action {
     AnnulerTelechargement,
 }
 
-const TOUTES: [Action; 32] = [
+const TOUTES: [Action; 35] = [
     Action::NouvelOnglet,
     Action::NouvelEphemere,
     Action::FermerOnglet,
@@ -188,6 +191,9 @@ const TOUTES: [Action; 32] = [
     Action::Favoris,
     Action::Historique,
     Action::Telechargements,
+    Action::MotsDePasse,
+    Action::EnregistrerMotDePasse,
+    Action::RemplirMotDePasse,
     Action::Profils,
     Action::Reglages,
     Action::Menu,
@@ -203,7 +209,7 @@ const TOUTES: [Action; 32] = [
 ];
 
 /// (action, touche Windows, maj, ctrl, alt). L'indice sert d'identifiant de commande.
-const RACCOURCIS: [(Action, i32, bool, bool, bool); 23] = [
+const RACCOURCIS: [(Action, i32, bool, bool, bool); 25] = [
     (Action::NouvelOnglet, b'T' as i32, false, true, false),
     (Action::NouvelEphemere, b'N' as i32, true, true, false),
     (Action::FermerOnglet, b'W' as i32, false, true, false),
@@ -218,6 +224,14 @@ const RACCOURCIS: [(Action, i32, bool, bool, bool); 23] = [
     (Action::Favori, b'D' as i32, false, true, false),
     (Action::Historique, b'H' as i32, false, true, false),
     (Action::Telechargements, b'J' as i32, false, true, false),
+    (Action::RemplirMotDePasse, b'L' as i32, true, true, false),
+    (
+        Action::EnregistrerMotDePasse,
+        b'S' as i32,
+        true,
+        true,
+        false,
+    ),
     (Action::Chercher, b'F' as i32, false, true, false),
     (Action::ChercherSuivant, 0x72, false, false, false),
     (Action::ChercherPrecedent, 0x72, true, false, false),
@@ -233,7 +247,7 @@ const RACCOURCIS: [(Action, i32, bool, bool, bool); 23] = [
 /// Numéro du raccourci qui ferme la fenêtre, après ceux de `RACCOURCIS`.
 const ALT_F4: i32 = RACCOURCIS.len() as i32;
 
-const ENTREE: i32 = 0x0D;
+pub const ENTREE: i32 = 0x0D;
 pub const ECHAP: i32 = 0x1B;
 
 /// Ouvre la fenêtre principale avec un premier onglet.
@@ -782,6 +796,10 @@ pub fn endormir(id: i32) {
     etiqueter(indice);
 }
 
+pub fn principale() -> Option<Window> {
+    Some(interface()?.fenetre)
+}
+
 pub fn fermee() -> bool {
     interface().is_none()
 }
@@ -1003,6 +1021,9 @@ fn de_la_fenetre(action: Action) -> bool {
             | Favoris
             | Historique
             | Telechargements
+            | MotsDePasse
+            | EnregistrerMotDePasse
+            | RemplirMotDePasse
             | Reglages
     )
 }
@@ -1093,6 +1114,9 @@ fn agir(action: Action) {
         Action::Favoris => page_interne("favoris"),
         Action::Historique => page_interne("historique"),
         Action::Telechargements => page_interne("telechargements"),
+        Action::MotsDePasse => page_interne("motsdepasse"),
+        Action::EnregistrerMotDePasse => coffre::demander(false),
+        Action::RemplirMotDePasse => coffre::demander(true),
         Action::Profils => page_interne("profils"),
         Action::Reglages => page_interne("reglages"),
         Action::Menu => ouvrir_menu(),
@@ -1242,6 +1266,13 @@ fn ouvrir_menu() {
         ajouter("Favoris", Action::Favoris);
         ajouter("Historique", Action::Historique);
         ajouter("Téléchargements", Action::Telechargements);
+        menu.add_separator();
+        ajouter("Mots de passe (expérimental)", Action::MotsDePasse);
+        ajouter(
+            "Enregistrer un mot de passe pour ce site",
+            Action::EnregistrerMotDePasse,
+        );
+        ajouter("Remplir le mot de passe", Action::RemplirMotDePasse);
     }
     menu.add_separator();
     ajouter("Rechercher dans la page", Action::Chercher);
@@ -2154,6 +2185,7 @@ wrap_window_delegate! {
             });
             let vide = ancien.navigateurs == 0;
             drop(ancien);
+            coffre::arreter();
             permissions::arreter();
             telechargements::arreter();
             veille::arreter();

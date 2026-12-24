@@ -1,6 +1,6 @@
 [workspace]
-# Sans `-p naviguateur-tor`, cargo ne construit que le navigateur, donc sans compiler Arti.
-members = ["maj", "tor"]
+# Sans `-p`, cargo ne construit que le navigateur, donc sans compiler Arti.
+members = ["coffre", "maj", "tor"]
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -28,6 +28,10 @@ adblock = { version = "=0.14.0", default-features = false, features = ["embedded
 # Version figée : voir « Version de CEF » dans CLAUDE.md avant d'y toucher.
 cef = { version = "=156.7.0", default-features = false, features = ["sandbox"] }
 url = "2"
+# Messages échangés avec le processus du coffre.
+naviguateur-coffre = { path = "coffre" }
+serde_json = "1"
+zeroize = "1"
 # SQLite compilé avec l'application. Même version que celle d'Arti : le dépôt ne peut en lier qu'une.
 rusqlite = { version = "=0.42.0", default-features = false, features = ["bundled"] }
 
@@ -44,3 +48,9 @@ lto = "thin"
 
 [lints]
 workspace = true
+
+# Dérivation de clé du coffre : plusieurs dizaines de secondes par essai sans optimisation.
+[profile.dev.package.rust-argon2]
+opt-level = 3
+[profile.dev.package.blake2b_simd]
+opt-level = 3

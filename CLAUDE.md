@@ -4,7 +4,7 @@ Navigateur de bureau local (Windows et Linux), gratuit et open source : applicat
 
 ## État
 
-Proto 1 intégré à `main`. YouTube et la connexion Google par mot de passe marchent sur le PC de Guillaume. Il reste des essais sur un vrai PC (voir `docs/roadmap.md`), et la passkey est reportée avant la V1. Proto 2 demandé par Guillaume et en cours (Tor, blocage, bascule vers Comptes). Tor par défaut fait. V1 démarrée le 24 décembre 2026 à sa demande : ce qui est fait et ce qui reste est dans la roadmap. Mettre cette section à jour à chaque changement d'étape.
+Proto 1 intégré à `main`. YouTube et la connexion Google par mot de passe marchent sur le PC de Guillaume. Il reste des essais sur un vrai PC (voir `docs/roadmap.md`), et la passkey est reportée avant la V1. Proto 2 demandé par Guillaume et en cours (Tor, blocage, bascule vers Comptes). Tor par défaut fait. V1 démarrée le 24 décembre 2026 à sa demande : ce qui est fait et ce qui reste est dans la roadmap. V3 : le coffre de mots de passe (`coffre/`) est branché dans l'espace Comptes et marqué expérimental. Mettre cette section à jour à chaque changement d'étape.
 
 ## À lire avant de travailler
 
@@ -65,15 +65,15 @@ LD_LIBRARY_PATH="$(dirname "$(find "$CEF_PATH" -name libcef.so -print -quit)")" 
 python3 outils/empaqueter.py --test
 
 # Version distribuée
-cargo build --release --locked && cargo build --release --locked -p naviguateur-tor
+cargo build --release --locked && cargo build --release --locked -p naviguateur-tor -p naviguateur-coffre
 python3 outils/empaqueter.py paquet --cible linux64 --binaires target/release --sortie dist
 
 # Version d'essais : port de débogage, jamais distribuée
 cargo build --release --locked --features essais --target-dir target-essais
-cp target/release/naviguateur-tor target-essais/release/
+cp target/release/naviguateur-{tor,coffre} target-essais/release/
 python3 outils/empaqueter.py paquet --cible linux64 --binaires target-essais/release --sortie dist-essais
 
-# Essais de bout en bout, sans être root (la sandbox l'exige)
+# Essais de bout en bout, sans être root (la sandbox l'exige). Paquets xvfb et xdotool
 xvfb-run -a node tests-e2e/essais.mjs dist-essais/naviguateur-linux64 dist/naviguateur-linux64
 
 # Fuites de la fenêtre Tor, en root (paquets iproute2, nftables et xvfb). Le navigateur tourne sous « nobody »
