@@ -226,6 +226,9 @@ const RACCOURCIS: [(Action, i32, bool, bool, bool); 23] = [
     (Action::TailleNormale, b'0' as i32, false, true, false),
 ];
 
+/// Numéro du raccourci qui ferme la fenêtre, après ceux de `RACCOURCIS`.
+const ALT_F4: i32 = RACCOURCIS.len() as i32;
+
 const ENTREE: i32 = 0x0D;
 pub const ECHAP: i32 = 0x1B;
 
@@ -1984,6 +1987,8 @@ fn construire(fenetre: &Window) -> Option<Interface> {
     for (id, (_, touche, maj, ctrl, alt)) in RACCOURCIS.into_iter().enumerate() {
         fenetre.set_accelerator(id as i32, touche, maj as i32, ctrl as i32, alt as i32, 1);
     }
+    // Sous Windows, le moteur ne ferme pas la fenêtre quand la page a le clavier.
+    fenetre.set_accelerator(ALT_F4, 0x73, 0, 0, 1, 1);
     Some(Interface {
         fenetre: fenetre.clone(),
         barre_onglets,
@@ -2133,7 +2138,13 @@ wrap_window_delegate! {
             }
         }
 
-        fn on_accelerator(&self, _fenetre: Option<&mut Window>, id: i32) -> i32 {
+        fn on_accelerator(&self, fenetre: Option<&mut Window>, id: i32) -> i32 {
+            if id == ALT_F4 {
+                if let Some(fenetre) = fenetre {
+                    fenetre.close();
+                }
+                return 1;
+            }
             let Some((action, ..)) = RACCOURCIS.get(id as usize) else { return 0 };
             agir(*action);
             1
