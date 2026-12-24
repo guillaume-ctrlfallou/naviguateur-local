@@ -29,12 +29,14 @@ L'ordre et le contenu général des étapes viennent de Guillaume. Les critères
 **Contenu :** espace Tor dans une instance séparée, blocage des traqueurs, passage entre les espaces Tor et Comptes avec trois réglages (demander, compte, Tor).
 
 **Critères de réussite**
-- [ ] Aucune connexion directe ne sort de l'espace Tor : DNS, WebRTC, adresses locales, trafic de fond. La preuve est faite au niveau du système.
-- [ ] Quand Tor est coupé en pleine navigation, la page affiche une erreur et rien ne part en direct.
-- [ ] YouTube s'ouvre connecté depuis le hub. Une redirection venue d'une page Tor demande toujours l'accord.
-- [ ] Aucun cookie ne passe d'un espace à l'autre.
-- [ ] Le blocage couvre toutes les requêtes, y compris celles des service workers, et ne fait aucune requête DNS lui-même.
-- [ ] La mémoire des deux instances est mesurée. L'objectif de performance de la V1 est fixé à partir de là.
+- [ ] Aucune connexion directe ne sort de l'espace Tor : DNS, WebRTC, adresses locales, trafic de fond. La preuve est faite au niveau du système. *Sur le moteur 156 et Linux, avec un faux proxy : aucun paquet hors du proxy. À refaire sur la branche 160.*
+- [x] Quand Tor est coupé en pleine navigation, la page affiche une erreur et rien ne part en direct.
+- [ ] YouTube s'ouvre connecté depuis le hub (à essayer avec un vrai compte). Une redirection venue d'une page Tor demande toujours l'accord (fait).
+- [x] Aucun cookie ne passe d'un espace à l'autre.
+- [ ] Le blocage couvre toutes les requêtes, y compris celles des service workers, et ne fait aucune requête DNS lui-même. *Fait, sauf les WebSockets : CEF ne les montre pas au filtre.*
+- [x] La mémoire des deux instances est mesurée. L'objectif de performance de la V1 est fixé à partir de là.
+
+**Mémoire mesurée** sous Linux, au repos sur l'accueil, sans carte graphique (mémoire partagée répartie entre les processus, deux passages) : 388 Mo avec Comptes seule, 519 Mo avec les deux fenêtres, sans compter le service Tor. Windows reste à mesurer.
 
 Le résultat est comparé à Brave et à Tor Browser, sans promettre leur niveau. **Si le test de fuite échoue,** on en parle. La solution de repli proposée est d'ouvrir Tor Browser à part.
 
