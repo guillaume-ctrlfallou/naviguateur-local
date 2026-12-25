@@ -870,7 +870,7 @@ if (premier === "--refus") {
     await attendu(`${sousTor}, ${direct}`);
     // La page Tor affichée ne gêne pas le glissement.
     await cliquer(200, 22);
-    await glisser(200, 560);
+    await glisser(200, 440);
     await attendu(`${direct}, ${sousTor}`);
     s.processus.kill();
     await s.processus.fini;

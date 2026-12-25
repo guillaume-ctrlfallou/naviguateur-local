@@ -2287,12 +2287,11 @@ pub fn adresse_changee(navigateur: Option<&mut Browser>, url: String) {
     if let Some(indice) = indice_de(navigateur.as_mut())
         && adresse::externe(&url).is_some()
     {
-        let (contexte, numero) = ETAT.with_borrow_mut(|e| {
+        let contexte = ETAT.with_borrow_mut(|e| {
             let onglet = &mut e.onglets[indice];
             onglet.voulue = None;
-            (onglet.contexte, onglet.numero)
+            onglet.contexte
         });
-        greffe::dire(Nouvelle::Adresse(numero, url.clone()));
         if contexte == Contexte::Comptes {
             donnees::avec(|s| s.visiter(&url, ""));
             compte::adresse_changee(&url);
@@ -2315,6 +2314,9 @@ pub fn chargement_change(navigateur: Option<&mut Browser>) {
     if let (Some(url), Some(navigateur)) = (url, &navigateur)
         && navigateur.is_loading() == 0
     {
+        // Ici plutôt que dans `adresse_changee` : CEF n'y donne pas l'adresse d'une page en erreur.
+        let numero = ETAT.with_borrow(|e| e.onglets[indice].numero);
+        greffe::dire(Nouvelle::Adresse(numero, url.clone()));
         // Une seule fois, et pas sur une autre page, comme celle d'une session expirée.
         let position = ETAT.with_borrow_mut(|e| {
             let onglet = &mut e.onglets[indice];
