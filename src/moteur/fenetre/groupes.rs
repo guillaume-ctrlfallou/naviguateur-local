@@ -10,8 +10,8 @@ use super::*;
 use crate::stockage::{GroupeGarde, OngletGarde};
 
 const HAUTEUR: i32 = 26;
-/// Bouts de la puce : celui de droite porte les trois points du menu.
-const BOUTS: [i32; 2] = [10, 24];
+/// Bouts de la puce : arrondi de gauche, trois points du menu, croix.
+const BOUTS: [i32; 3] = [10, 18, 22];
 const NOM: &str = "Groupe";
 
 /// Copie des contrôles d'un groupe, pour s'en servir sans emprunter l'état.
@@ -20,7 +20,7 @@ pub struct Poignees {
     id: i32,
     couleur: usize,
     puce: Panel,
-    bouts: [LabelButton; 2],
+    bouts: [LabelButton; 3],
     bouton: LabelButton,
 }
 
@@ -80,6 +80,7 @@ impl Poignees {
             self.bouton.clone(),
             self.bouts[0].clone(),
             self.bouts[1].clone(),
+            self.bouts[2].clone(),
         ];
         let peinture = move |survol, appui| poignees.peindre(survol, appui);
         habillage::animer(&parties, Rc::new(peinture));
@@ -93,10 +94,17 @@ impl Poignees {
         self.bouton.set_enabled_text_colors(encre);
         for (i, bout) in self.bouts.iter().enumerate() {
             let l = BOUTS[i];
-            let mut formes = vec![(dessin::bout(i == 0, l, HAUTEUR, 9.), plein)];
+            let fond = match i {
+                1 => dessin::Forme::Rond(0., 0., l as f32, HAUTEUR as f32, 0.),
+                _ => dessin::bout(i == 0, l, HAUTEUR, 9.),
+            };
+            let mut formes = vec![(fond, plein)];
             if i == 1 {
                 let point = |y: f32| dessin::Forme::Rond(8.5, y - 1.5, 3., 3., 1.5);
                 formes.extend([8., 13., 18.].map(|y| (point(y), encre)));
+            } else if i == 2 {
+                let trait_de = |a, b| dessin::Forme::Trait(vec![(5., a), (13., b)], 1.6);
+                formes.extend([(9., 17.), (17., 9.)].map(|(a, b)| (trait_de(a, b), encre)));
             }
             habillage::peindre(bout, l, HAUTEUR, THEME[Teinte::Cadre as usize], &formes);
         }
@@ -116,13 +124,15 @@ fn creer(ui: &Interface, nom: String, couleur: usize, replie: bool) -> Option<i3
     let bouts = [
         embout(DelegueBouton::new(), "", 0)?,
         embout(DelegueBouton::new(), "", 0)?,
+        embout(DelegueBouton::new(), "", 0)?,
     ];
-    // Le menu doit aussi s'ouvrir au clavier.
+    // Le menu et la croix servent aussi au clavier.
     bouts[1].set_focusable(1);
+    bouts[2].set_focusable(1);
     for (bout, largeur) in bouts.iter().zip(BOUTS) {
         habillage::dimensionner(bout, largeur, HAUTEUR);
     }
-    for vue in [&bouts[0], &bouton, &bouts[1]] {
+    for vue in [&bouts[0], &bouton, &bouts[1], &bouts[2]] {
         puce.add_child_view(Some(&mut View::from(vue)));
     }
     ui.onglets
@@ -191,6 +201,10 @@ fn nommer(id: i32) {
     let menu: CefString = format!("Options du groupe {nom}").as_str().into();
     poignees.bouts[1].set_accessible_name(Some(&menu));
     poignees.bouts[1].set_tooltip_text(Some(&menu));
+    let fermer = format!("Fermer le groupe {nom} et le garder");
+    let fermer: CefString = fermer.as_str().into();
+    poignees.bouts[2].set_accessible_name(Some(&fermer));
+    poignees.bouts[2].set_tooltip_text(Some(&fermer));
 }
 
 /// Réunit les onglets de chaque groupe derrière sa puce, et oublie les groupes vides.
@@ -305,7 +319,7 @@ fn quitter(id: i32) {
     }
 }
 
-/// Groupe dont ce bouton est la puce, sauf ses trois points.
+/// Groupe dont ce bouton est la puce, sauf ses trois points et sa croix.
 pub fn du_bouton(vue: &mut View) -> Option<i32> {
     let mut groupes = ETAT.with_borrow(|e| e.groupes.poignees()).into_iter();
     let est = |bouton: &LabelButton, vue: &mut View| bouton.is_same(Some(vue)) == 1;
@@ -331,6 +345,10 @@ pub fn clic(vue: &mut View) -> bool {
             ouvrir_menu_du_groupe(&ui, &groupe);
             return true;
         }
+        if est(&groupe.bouts[2]) {
+            mettre_de_cote(groupe.id);
+            return true;
+        }
         if est(&groupe.bouts[0]) || est(&groupe.bouton) {
             basculer(groupe.id);
             return true;
@@ -343,12 +361,18 @@ pub fn clic(vue: &mut View) -> bool {
 
 const NOUVEAU: i32 = 1;
 const RETIRER: i32 = 2;
+/// Plus le rang du groupe fermé dans `MenuGroupes`.
+const ROUVRIR: i32 = 100;
 /// Plus le numéro du groupe.
 const AJOUTER: i32 = 1000;
 
 pub fn ouvrir_menu() {
     let Some(ui) = interface() else { return };
-    let Some(menu) = habillage::menu(&mut MenuGroupes::new()) else {
+    let mut fermes = donnees::avec(|s| s.groupes_fermes()).unwrap_or_default();
+    // Le hub montre les autres.
+    fermes.truncate(10);
+    let ids = fermes.iter().map(|g| g.0).collect();
+    let Some(menu) = habillage::menu(&mut MenuGroupes::new(ids)) else {
         return;
     };
     menu.add_item(NOUVEAU, Some(&"Nouveau groupe avec cet onglet".into()));
@@ -371,6 +395,13 @@ pub fn ouvrir_menu() {
         menu.add_separator();
         menu.add_item(RETIRER, Some(&"Retirer cet onglet de son groupe".into()));
     }
+    if !fermes.is_empty() {
+        menu.add_separator();
+    }
+    for (rang, (_, groupe)) in fermes.iter().enumerate() {
+        let nom = format!("Rouvrir « {} »", nettoyer(&groupe.nom, 40));
+        menu.add_item(ROUVRIR + rang as i32, Some(&nom.as_str().into()));
+    }
     let bouton = ui.barre_onglets.view_for_id(Action::Groupes as i32 + 1);
     if let Some(bouton) = bouton {
         deplier_menu(&ui, menu, &bouton, false);
@@ -378,7 +409,9 @@ pub fn ouvrir_menu() {
 }
 
 wrap_menu_model_delegate! {
-    struct MenuGroupes {}
+    struct MenuGroupes {
+        fermes: Vec<i64>,
+    }
 
     impl MenuModelDelegate {
         fn menu_closed(&self, _menu: Option<&mut MenuModel>) {
@@ -402,6 +435,15 @@ wrap_menu_model_delegate! {
                     id
                 }
                 RETIRER => None,
+                ROUVRIR..AJOUTER => {
+                    let ferme = self.fermes.get((commande - ROUVRIR) as usize);
+                    let groupe = ferme.and_then(|id| donnees::avec(|s| s.reprendre_groupe(*id)));
+                    if let Some(groupe) = groupe.flatten() {
+                        rouvrir_groupe(groupe);
+                        recharger_hub();
+                    }
+                    return;
+                }
                 _ => Some(commande - AJOUTER),
             };
             ETAT.with_borrow_mut(|e| {
@@ -501,6 +543,14 @@ fn fermer(id: i32) {
 fn mettre_de_cote(id: i32) {
     finir_edition();
     let Some(groupe) = contenu(id) else {
+        // Rien que des hubs : il n'y a rien à perdre.
+        let vide = ETAT.with_borrow(|e| {
+            let mut dedans = e.onglets.iter().filter(|o| o.groupe == Some(id));
+            dedans.all(|o| o.contexte == Contexte::Comptes)
+        });
+        if vide {
+            return fermer(id);
+        }
         return statut("Aucune page à garder dans ce groupe.");
     };
     // Rien ne se ferme si rien n'a pu être écrit.
@@ -509,7 +559,7 @@ fn mettre_de_cote(id: i32) {
     }
     fermer(id);
     recharger_hub();
-    statut("Groupe gardé dans le hub.");
+    statut("Groupe gardé : rouvrez-le avec le bouton des groupes, ou depuis le hub.");
 }
 
 /// Un hub déjà ouvert ne montre pas encore le groupe.
