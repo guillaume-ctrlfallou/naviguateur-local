@@ -37,6 +37,7 @@ pub enum Reponse {
 
 /// L'accès de Claude est ouvert.
 pub static ACCES_ASSISTANT: AtomicBool = AtomicBool::new(false);
+pub static COMPTE_CONNECTE: AtomicBool = AtomicBool::new(false);
 
 /// Adresse, titre et tracé de l'icône (20x20).
 const PAGES: [(&str, &str, &str); 7] = [
