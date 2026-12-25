@@ -51,6 +51,15 @@ for (const clair of [true, false]) {
       photo(`youtube-${t}`);
       return `comptes ${await urls(s)} | tor ${await urls(T)}`;
     });
+    await pas(`${t}, Netflix tapé`, async () => {
+      clavier("-Titre", "Naviguateur", "-Touches", "^l,www.netflix.com,{ENTER}");
+      await attendre(3000);
+      photo(`netflix-avis-${t}`);
+      const p = await s.page("naviguateur://edge");
+      await p.evaluer("[...document.querySelectorAll('main a, a')].find((a) => a.href.includes('jeton')).click()", true);
+      await attendre(15_000);
+      photo(`netflix-${t}`);
+    });
     for (const nom of ["motsdepasse", "reglages", "assistant"]) {
       await pas(`${t}, page ${nom}`, async () => {
         clavier("-Titre", "Naviguateur", "-Touches", `^l,naviguateur://${nom}/,{ENTER}`);

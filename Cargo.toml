@@ -1,6 +1,6 @@
 [workspace]
 # Sans `-p`, cargo ne construit que le navigateur, donc sans compiler Arti.
-members = ["coffre", "maj", "mcp", "tor"]
+members = ["coffre", "edge", "maj", "mcp", "tor"]
 
 [workspace.lints.rust]
 unsafe_code = "deny"

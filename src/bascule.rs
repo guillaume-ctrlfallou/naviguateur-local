@@ -22,9 +22,10 @@ const SERVICES_GOOGLE: [&str; 13] = [
 ];
 
 /// Services réglables un par un : nom interne, nom affiché.
-pub const SERVICES: [(&str, &str); 2] = [
+pub const SERVICES: [(&str, &str); 3] = [
     ("youtube", "YouTube"),
     ("google", "Gmail, Drive et autres services Google"),
+    ("netflix", "Netflix"),
 ];
 
 #[derive(PartialEq, Eq, Debug)]
@@ -61,6 +62,9 @@ pub fn maison(url: &str) -> Option<&'static str> {
     let hote = hote(url)?;
     if sous_domaine(&hote, "youtube.com") || hote == "youtu.be" {
         return Some("youtube");
+    }
+    if sous_domaine(&hote, "netflix.com") {
+        return Some("netflix");
     }
     let nom = hote.strip_suffix(".google.com")?;
     SERVICES_GOOGLE.contains(&nom).then_some("google")
@@ -199,12 +203,14 @@ mod tests {
             "https://youtu.be/1",
             "https://mail.google.com/",
             "https://music.youtube.com./",
+            "https://www.netflix.com/browse",
         ] {
             assert!(est_service(oui), "{oui}");
         }
         for non in [
             "https://www.google.com/search?q=a",
             "https://faux-youtube.com/",
+            "https://fauxnetflix.com/",
             "https://youtube.com.pirate.fr/",
             "https://mail.google.com.pirate.fr/",
             "https://youtube.com@pirate.fr/",

@@ -22,7 +22,7 @@ En cas de contradiction, la roadmap et l'architecture l'emportent sur le cahier 
 - Un contexte ne change jamais de réseau ni d'identité. On en ouvre un autre, sans transférer cookies, stockage ni page d'origine.
 - L'identité du navigateur est honnête : ne pas se faire passer pour Chrome.
 - Aucun port de débogage ouvert dans une version distribuée.
-- Aucune télémétrie. Toute connexion de fond du moteur est inventoriée et justifiée.
+- Aucune télémétrie. Toute connexion de fond du moteur est inventoriée et justifiée. Seule exception, acceptée par Guillaume : le moteur d'Edge pour Netflix, qui ne démarre qu'après l'accord de l'utilisateur.
 - Ne pas écrire de cryptographie maison.
 - Une mise à jour n'est publiée qu'avec l'accord de Guillaume.
 
@@ -46,6 +46,7 @@ En cas de contradiction, la roadmap et l'architecture l'emportent sur le cahier 
 - **Tor :** Chromium ne gère pas l'authentification SOCKS5, et les adresses locales contournent le proxy par défaut.
 - **Filtre de requêtes :** le contexte global de CEF n'accepte pas de `RequestContextHandler`, et il écrit sur le disque même sans `cache_path`. Passer par un contexte partagé (Comptes) ou en mémoire (Tor).
 - **Fenêtre commune :** la fenêtre Tor appartient à un autre processus. Toute action de `fenetre.rs` doit dire de quel côté elle s'exécute (`de_la_page`, `de_la_fenetre`). Sous Linux, elle impose X11.
+- **Netflix :** l'onglet est affiché par un autre processus, avec le moteur d'Edge (`edge/`). Sous l'onglet, la page CEF existe encore : pour l'adresse affichée, utiliser `url_active()`.
 - **Couleurs de la fenêtre :** Chromium remet les siennes à l'affichage et à chaque changement de thème. Passer par `Habillage`, que `colorer` applique de nouveau.
 - **rusqlite et Arti :** les deux lient la même bibliothèque SQLite, et Cargo n'en accepte qu'une. Monter rusqlite seulement avec Arti.
 - **Pages internes :** une redirection 307 permet à un site d'y envoyer un formulaire, avec une origine nulle. Tout formulaire doit porter le jeton de `stockage.jeton()`.

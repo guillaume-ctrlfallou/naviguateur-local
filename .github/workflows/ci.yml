@@ -115,18 +115,27 @@ jobs:
       - run: python outils/empaqueter.py compilation --cible windows64 --dossier .cache/cef-build
       - run: cargo test --locked -p naviguateur-coffre
       - run: cargo build --release --lib --locked
-      - run: cargo build --release --locked -p naviguateur-tor -p naviguateur-maj -p naviguateur-mcp -p naviguateur-coffre
+      - run: cargo build --release --locked -p naviguateur-tor -p naviguateur-maj -p naviguateur-mcp -p naviguateur-coffre -p naviguateur-edge
       # Windows ne déplace pas un dossier ouvert : l'installation s'y essaie pour de vrai.
       - run: cargo test --release --locked -p naviguateur-maj
       - run: python outils/empaqueter.py paquet --cible windows64 --binaires target/release --sortie dist
       - run: cargo build --release --lib --locked --features essais --target-dir target-essais
       - run: |
-          Copy-Item target/release/naviguateur-tor.exe, target/release/naviguateur-maj.exe, target/release/naviguateur-mcp.exe, target/release/naviguateur-coffre.exe target-essais/release/
+          Copy-Item target/release/naviguateur-tor.exe, target/release/naviguateur-maj.exe, target/release/naviguateur-mcp.exe, target/release/naviguateur-coffre.exe, target/release/naviguateur-edge.exe target-essais/release/
           python outils/empaqueter.py paquet --cible windows64 --binaires target-essais/release --sortie dist-essais
       - run: node tests-e2e/essais.mjs dist-essais/naviguateur-windows64 dist/naviguateur-windows64
         timeout-minutes: 8
       - run: node tests-e2e/assistant.mjs dist-essais/naviguateur-windows64
         timeout-minutes: 5
+      - name: Netflix dans le moteur d'Edge
+        run: |
+          node tests-e2e/edge.mjs target/release/naviguateur-edge.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pip install --only-binary :all: pillow==13.0.0 websocket-client==1.9.2
+          python tests-e2e/edge_win.py dist-essais/naviguateur-windows64
+        env:
+          PYTHONIOENCODING: utf-8
+        timeout-minutes: 6
       - name: TEMPORAIRE visite de la version
         if: always()
         continue-on-error: true
