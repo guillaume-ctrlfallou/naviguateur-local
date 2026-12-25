@@ -373,11 +373,8 @@ impl Stockage {
         self.vider_journal()
     }
 
-    /// Met un groupe de côté, pour le hub. Sans effet si aucun onglet n'est une page web.
+    /// Met un groupe de côté, pour le hub. Un onglet qui n'est pas une page web est laissé de côté.
     pub fn fermer_groupe(&self, groupe: &GroupeGarde) -> rusqlite::Result<()> {
-        if groupe.onglets.iter().all(|o| adresse_web(&o.url).is_none()) {
-            return Ok(());
-        }
         let transaction = self.0.unchecked_transaction()?;
         self.inserer_groupe(groupe, true)?;
         transaction.commit()
@@ -698,6 +695,9 @@ pub(crate) mod tests {
         let mut interne = groupe("x");
         interne.onglets[0].url = "naviguateur://hub/".into();
         s.fermer_groupe(&interne).unwrap();
+        let (id_vide, vide) = s.groupes_fermes().unwrap().remove(0);
+        assert!(vide.nom == "x" && vide.onglets.is_empty());
+        s.oublier_groupe(id_vide).unwrap();
 
         // Garder les ouverts ne touche pas aux fermés.
         s.garder_groupes(std::slice::from_ref(&a)).unwrap();

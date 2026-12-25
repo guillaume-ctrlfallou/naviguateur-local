@@ -26,6 +26,8 @@ pub struct Glisse {
     /// Entre le bord gauche de l'objet et la souris.
     prise: i32,
     bouge: bool,
+    /// Relâché : il glisse jusqu'à sa place, puis `fini`.
+    lache: bool,
     fini: bool,
     /// Groupe replié sous la souris : lâcher l'onglet ici l'y range.
     vise: Option<i32>,
@@ -194,7 +196,7 @@ pub fn enfonce(bouton: &Button) {
     };
     // Au clavier aussi, un bouton est « enfoncé ».
     let Some((x, true)) = souris(&ui) else { return };
-    let Some(debut) = vues(objet).first().map(|v| v.bounds().x) else {
+    let Some((debut, _)) = emprise(&barre().0, objet) else {
         return;
     };
     let nouveau = Glisse {
@@ -203,6 +205,7 @@ pub fn enfonce(bouton: &Button) {
         souris: x,
         prise: x - debut,
         bouge: false,
+        lache: false,
         fini: false,
         vise: None,
     };
@@ -241,36 +244,26 @@ fn suivre() -> Option<i64> {
         ETAT.with_borrow_mut(|e| e.glisse = None);
         return None;
     };
-    let immobile = x == glisse.souris;
-    glisse.souris = x;
-    glisse.bouge |= (x - glisse.depart).abs() > SEUIL;
-    if glisse.bouge && !immobile {
-        glisse.vise = deplacer(&ui, &glisse);
-    }
-    if !enfonce {
-        if !glisse.bouge {
-            ETAT.with_borrow_mut(|e| e.glisse = None);
-            return None;
+    if !glisse.lache {
+        let immobile = x == glisse.souris;
+        glisse.souris = x;
+        glisse.bouge |= (x - glisse.depart).abs() > SEUIL;
+        if glisse.bouge && !immobile {
+            glisse.vise = deplacer(&ui, &glisse);
         }
+        glisse.lache = !enfonce;
+    }
+    if glisse.lache && !glisse.bouge {
+        ETAT.with_borrow_mut(|e| e.glisse = None);
+        return None;
+    }
+    let arrive = !glisse.bouge || avancer(&ui, &glisse);
+    if glisse.lache && (arrive || glisse.vise.is_some()) {
         glisse.fini = true;
         poser_ici(&ui, &glisse);
     }
     ETAT.with_borrow_mut(|e| e.glisse = Some(glisse));
     Some(if glisse.fini { APRES } else { PERIODE })
-}
-
-/// Ce que la souris emmène : le cadre de l'onglet, ou la puce et tous les onglets du groupe.
-fn vues(objet: Objet) -> Vec<View> {
-    ETAT.with_borrow(|e| {
-        let puce = match objet {
-            Objet::Groupe(id) => e.groupes.puce(id),
-            Objet::Onglet(..) => None,
-        };
-        let onglets = tires(e, objet).into_iter().map(|i| &e.onglets[i]);
-        let visibles = onglets.filter(|o| e.dans_la_barre(o));
-        let onglets = visibles.map(|o| View::from(&o.cadre));
-        puce.iter().map(View::from).chain(onglets).collect()
-    })
 }
 
 /// Un onglet emmène ceux qu'il recouvre.
@@ -291,10 +284,10 @@ fn tires(e: &Etat, objet: Objet) -> Vec<usize> {
     tires
 }
 
-/// Lit la barre telle qu'elle est disposée. Les vues d'abord : l'état ne reste pas emprunté.
-fn barre() -> (Vec<Element>, Vec<Option<i32>>) {
-    let (vues, groupes) = ETAT.with_borrow(|e| {
-        let mut vues = Vec::new();
+/// La barre telle qu'elle sera quand plus rien ne bougera, avec la vue de chaque élément.
+fn barre() -> (Vec<Element>, Vec<View>, Vec<Option<i32>>) {
+    let (vus, groupes) = ETAT.with_borrow(|e| {
+        let mut vus = Vec::new();
         let mut dernier = None;
         let visibles = e.onglets.iter().enumerate().filter(|(_, o)| !o.cache);
         for (i, onglet) in visibles {
@@ -302,28 +295,50 @@ fn barre() -> (Vec<Element>, Vec<Option<i32>>) {
             if onglet.groupe != dernier
                 && let Some(puce) = onglet.groupe.and_then(|id| e.groupes.puce(id))
             {
-                vues.push((Quoi::Puce { replie }, onglet.groupe, puce));
+                vus.push((Quoi::Puce { replie }, onglet.groupe, View::from(&puce)));
             }
             dernier = onglet.groupe;
             if !replie {
-                vues.push((Quoi::Onglet(i), onglet.groupe, onglet.cadre.clone()));
+                vus.push((Quoi::Onglet(i), onglet.groupe, View::from(&onglet.cadre)));
             }
         }
-        (vues, e.onglets.iter().map(|o| o.groupe).collect())
+        (vus, e.onglets.iter().map(|o| o.groupe).collect())
     });
-    let elements = vues.into_iter().map(|(quoi, groupe, vue)| {
-        let place = vue.bounds();
-        Element {
-            quoi,
-            groupe,
-            debut: place.x,
-            fin: place.x + place.width,
-        }
-    });
-    (elements.collect(), groupes)
+    let mut debut = 0;
+    let (elements, vues) = vus
+        .into_iter()
+        .map(|(quoi, groupe, vue)| {
+            let fin = debut + vue.bounds().width;
+            let element = Element {
+                quoi,
+                groupe,
+                debut,
+                fin,
+            };
+            debut = fin + ESPACE;
+            (element, vue)
+        })
+        .unzip();
+    (elements, vues, groupes)
 }
 
-/// Range l'objet à la place que montre la souris, puis le dessine sous elle. Rend le groupe visé.
+fn est_tire(element: &Element, objet: Objet, tires: &[usize]) -> bool {
+    match (objet, element.quoi) {
+        (Objet::Groupe(id), _) => element.groupe == Some(id),
+        (_, Quoi::Onglet(i)) => tires.first() == Some(&i),
+        _ => false,
+    }
+}
+
+/// Bords de la place que l'objet occupe.
+fn emprise(barre: &[Element], objet: Objet) -> Option<(i32, i32)> {
+    let tires = ETAT.with_borrow(|e| tires(e, objet));
+    let mut siens = barre.iter().filter(|e| est_tire(e, objet, &tires));
+    let premier = siens.next()?;
+    Some((premier.debut, siens.next_back().unwrap_or(premier).fin))
+}
+
+/// Range l'objet à la place que montre la souris. Rend le groupe visé.
 fn deplacer(ui: &Interface, glisse: &Glisse) -> Option<i32> {
     let objet = glisse.objet;
     let gauche = glisse.souris - glisse.prise;
@@ -331,15 +346,9 @@ fn deplacer(ui: &Interface, glisse: &Glisse) -> Option<i32> {
     let total = ETAT.with_borrow(|e| e.onglets.len());
     // Un mouvement rapide passe plusieurs onglets d'un coup.
     for _ in 0..=total {
-        ui.onglets.invalidate_layout();
-        ui.fenetre.layout();
-        let vues = vues(objet);
-        let (Some(debut), Some(fin)) = (vues.first(), vues.last()) else {
-            return None;
-        };
-        let fin = fin.bounds();
-        let bords = (gauche, gauche + fin.x + fin.width - debut.bounds().x);
-        let (barre, groupes) = barre();
+        let (barre, vues, groupes) = barre();
+        let (debut, fin) = emprise(&barre, objet)?;
+        let bords = (gauche, gauche + fin - debut);
         let tires = ETAT.with_borrow(|e| tires(e, objet));
         let pas = match (objet, tires.first()) {
             (Objet::Groupe(id), _) => pas_de_groupe(&barre, &groupes, id, bords),
@@ -364,10 +373,11 @@ fn deplacer(ui: &Interface, glisse: &Glisse) -> Option<i32> {
             let mut anciens: Vec<_> = e.onglets.drain(..).map(Some).collect();
             e.onglets = ordre.iter().filter_map(|i| anciens[*i].take()).collect();
         });
-        groupes::replacer(ui);
-        colorer_onglets();
+        sans_bouger(ui, &vues, || {
+            groupes::replacer(ui);
+            colorer_onglets();
+        });
     }
-    suivre_des_yeux(objet, gauche);
     if vise != glisse.vise
         && let Objet::Onglet(..) = objet
     {
@@ -383,23 +393,73 @@ fn deplacer(ui: &Interface, glisse: &Glisse) -> Option<i32> {
     vise
 }
 
-/// L'objet reste sous la souris, sans passer sur les boutons après le dernier onglet.
-fn suivre_des_yeux(objet: Objet, gauche: i32) {
-    let vues = vues(objet);
-    let (Some(debut), Some(fin)) = (vues.first(), vues.last()) else {
-        return;
-    };
-    let (debut, fin) = (debut.bounds(), fin.bounds());
-    let largeur = fin.x + fin.width - debut.x;
-    let limite = barre().0.last().map_or(0, |e| e.fin);
-    let place = gauche.min(limite - largeur).max(0);
-    for vue in vues {
-        let position = vue.position();
-        vue.set_position(Some(&Point {
-            x: position.x + place - debut.x,
-            y: position.y,
-        }));
+fn mettre_a(vue: &View, x: i32) {
+    let y = vue.position().y;
+    vue.set_position(Some(&Point { x, y }));
+}
+
+/// CEF remet chaque vue à sa place dès que la barre change : ici, elles restent où l'œil les a vues.
+fn sans_bouger(ui: &Interface, vues: &[View], changer: impl FnOnce()) {
+    let places: Vec<_> = vues.iter().map(|v| v.position().x).collect();
+    changer();
+    ui.onglets.invalidate_layout();
+    ui.fenetre.layout();
+    for (vue, x) in vues.iter().zip(places) {
+        mettre_a(vue, x);
     }
+}
+
+/// Une image du mouvement : l'objet suit la souris, au-dessus des autres, qui glissent vers leur
+/// place. Rend vrai quand tout est arrivé.
+fn avancer(ui: &Interface, glisse: &Glisse) -> bool {
+    let (barre, mut vues, _) = barre();
+    let Some((debut, fin)) = emprise(&barre, glisse.objet) else {
+        return true;
+    };
+    let tires = ETAT.with_borrow(|e| tires(e, glisse.objet));
+    let est_tire: Vec<_> = barre
+        .iter()
+        .map(|e| est_tire(e, glisse.objet, &tires))
+        .collect();
+    // Chromium dessine les vues dans leur ordre. Celles des boutons « + » et « groupes » suivent.
+    let dernier = ETAT.with_borrow(|e| e.onglets.len() + e.groupes.len()) as i32 - 1;
+    let dessus = est_tire.iter().rposition(|t| *t);
+    let leve = dessus.is_some_and(|i| {
+        let haut = ui.onglets.child_view_at(dernier);
+        haut.is_some_and(|v| v.is_same(Some(&mut vues[i])) == 1)
+    });
+    if !leve {
+        let a_lever = vues.iter().zip(&est_tire).filter(|(_, tire)| **tire);
+        let a_lever: Vec<_> = a_lever.map(|(vue, _)| vue.clone()).collect();
+        sans_bouger(ui, &vues, || {
+            for mut vue in a_lever {
+                ui.onglets.reorder_child_view(Some(&mut vue), dernier);
+            }
+        });
+    }
+    // Sans passer sur les boutons après le dernier onglet.
+    let limite = barre.last().map_or(0, |e| e.fin) - (fin - debut);
+    let gauche = (glisse.souris - glisse.prise).min(limite).max(0);
+    let mut arrive = true;
+    for ((element, vue), tire) in barre.iter().zip(&vues).zip(est_tire) {
+        let x = vue.position().x;
+        let suivant = if tire && !glisse.lache {
+            element.debut - debut + gauche
+        } else {
+            approcher(x, element.debut)
+        };
+        arrive &= suivant == element.debut;
+        if suivant != x {
+            mettre_a(vue, suivant);
+        }
+    }
+    arrive
+}
+
+/// Un quart du chemin à chaque image : vite d'abord, puis en douceur. Environ deux dixièmes de seconde.
+fn approcher(x: i32, cible: i32) -> i32 {
+    let reste = cible - x;
+    x + reste / 4 + if reste % 4 == 0 { 0 } else { reste.signum() }
 }
 
 /// La souris est relâchée : l'onglet se cale à sa place et s'affiche.
@@ -527,6 +587,19 @@ mod tests {
                 .collect();
         }
         unreachable!()
+    }
+
+    #[test]
+    fn un_onglet_glisse_jusqu_a_sa_place() {
+        for (depart, cible) in [(0, 236), (236, 0), (5, 6), (7, 7)] {
+            let mut x = depart;
+            for _ in 0..20 {
+                let suivant = approcher(x, cible);
+                assert!((cible - suivant).abs() <= (cible - x).abs());
+                x = suivant;
+            }
+            assert_eq!(x, cible);
+        }
     }
 
     #[test]

@@ -759,8 +759,7 @@ if (premier === "--refus") {
     const fichier = path.join(donnees, "navigation.sqlite");
     let base = new DatabaseSync(fichier);
     base.exec(`INSERT INTO groupes (id, nom, couleur) VALUES (1, 'Essai', 0);
-      INSERT INTO groupes (id, nom, couleur, ferme) VALUES (2, 'Autre', 1, 1);
-      INSERT INTO onglets_groupes (id, groupe, url, titre, direct) VALUES (1, 1, '${SITE}/un', 'Un', 1), (2, 1, '${SITE}/deux', 'Deux', 1), (3, 2, '${SITE}/quatre', 'Quatre', 1);`);
+      INSERT INTO onglets_groupes (id, groupe, url, titre, direct) VALUES (1, 1, '${SITE}/un', 'Un', 1), (2, 1, '${SITE}/deux', 'Deux', 1);`);
     base.close();
     s = await Session.ouvrir(premier, donnees, `${SITE}/trois`, undefined, { DISPLAY });
     await s.page(`${SITE}/trois`);
@@ -793,26 +792,42 @@ if (premier === "--refus") {
 
     // La croix de la puce ferme le groupe et le garde. L'écran de la CI Windows, plus étroit, serre les onglets.
     await cliquer(WINDOWS ? 292 : 315, 22);
-    await attendu(1, "quatre deux un");
+    await attendu(1, "deux un");
     // Ses onglets se ferment l'un après l'autre.
     await attendu(0, "");
     await jusqua("onglets du groupe fermés", async () => (await s.pages()).every((c) => c.url === `${SITE}/trois`));
     await lancer(premier, [`--donnees=${donnees}`]).fini;
-    // Le bouton des groupes, après « trois » et le hub : « Rouvrir « Autre » », sous « Rouvrir « Essai » ».
-    let hub = await s.page("naviguateur://hub/");
-    await cliquer(528, 22, "Down", "Down", "Down", "Return");
-    await s.page(`${SITE}/quatre`);
-    await attendu(0, "quatre");
-    hub = await s.page("naviguateur://hub/");
+    const hub = await s.page("naviguateur://hub/");
     await attendre(1000);
     await hub.evaluer(`document.querySelector("button[value=rouvrir]").click(); 0`, true);
     await s.page(`${SITE}/deux`);
-    await attendu(0, "quatre deux un");
+    await attendu(0, "deux un");
     assert.equal(garde(1), "");
     assert(!(await s.pages()).some((c) => c.url === `${SITE}/un`), "les autres onglets du groupe dorment");
     base.close();
     s.processus.kill();
     await s.processus.fini;
+  });
+
+  auClavier("un groupe sans page quitte aussi la barre, et se rouvre depuis le hub", async ({ DISPLAY, cliquer }) => {
+    const s = await Session.ouvrir(premier, temporaire(), undefined, undefined, { DISPLAY });
+    await s.page("naviguateur://hub/");
+    const hubs = async (nombre, groupes) => {
+      const pages = await jusqua(`${nombre} hub`, async () => {
+        const pages = await s.pages();
+        return pages.length === nombre && pages;
+      });
+      const hub = await relier(pages[0]);
+      await jusqua(`${groupes} groupe`, () => hub.evaluer(`document.querySelectorAll("button[value=rouvrir]").length === ${groupes}`));
+      return hub;
+    };
+    await cliquer(298, 22, "Down", "Return", "=Voyage", "Return");
+    await cliquer(92, 22);
+    // L'onglet du groupe est fermé, un autre hub le remplace.
+    const hub = await hubs(1, 1);
+    await hub.evaluer(`document.querySelector("button[value=rouvrir]").click(); 0`, true);
+    await hubs(2, 0);
+    await s.quitter();
   });
 
   auClavier("un lien Tor vers un site de la liste passe en direct sur place, et « Retour » y revient", async ({ DISPLAY, taper }) => {

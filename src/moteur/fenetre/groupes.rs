@@ -361,18 +361,12 @@ pub fn clic(vue: &mut View) -> bool {
 
 const NOUVEAU: i32 = 1;
 const RETIRER: i32 = 2;
-/// Plus le rang du groupe fermé dans `MenuGroupes`.
-const ROUVRIR: i32 = 100;
 /// Plus le numéro du groupe.
 const AJOUTER: i32 = 1000;
 
 pub fn ouvrir_menu() {
     let Some(ui) = interface() else { return };
-    let mut fermes = donnees::avec(|s| s.groupes_fermes()).unwrap_or_default();
-    // Le hub montre les autres.
-    fermes.truncate(10);
-    let ids = fermes.iter().map(|g| g.0).collect();
-    let Some(menu) = habillage::menu(&mut MenuGroupes::new(ids)) else {
+    let Some(menu) = habillage::menu(&mut MenuGroupes::new()) else {
         return;
     };
     menu.add_item(NOUVEAU, Some(&"Nouveau groupe avec cet onglet".into()));
@@ -395,13 +389,6 @@ pub fn ouvrir_menu() {
         menu.add_separator();
         menu.add_item(RETIRER, Some(&"Retirer cet onglet de son groupe".into()));
     }
-    if !fermes.is_empty() {
-        menu.add_separator();
-    }
-    for (rang, (_, groupe)) in fermes.iter().enumerate() {
-        let nom = format!("Rouvrir « {} »", nettoyer(&groupe.nom, 40));
-        menu.add_item(ROUVRIR + rang as i32, Some(&nom.as_str().into()));
-    }
     let bouton = ui.barre_onglets.view_for_id(Action::Groupes as i32 + 1);
     if let Some(bouton) = bouton {
         deplier_menu(&ui, menu, &bouton, false);
@@ -409,9 +396,7 @@ pub fn ouvrir_menu() {
 }
 
 wrap_menu_model_delegate! {
-    struct MenuGroupes {
-        fermes: Vec<i64>,
-    }
+    struct MenuGroupes {}
 
     impl MenuModelDelegate {
         fn menu_closed(&self, _menu: Option<&mut MenuModel>) {
@@ -435,15 +420,6 @@ wrap_menu_model_delegate! {
                     id
                 }
                 RETIRER => None,
-                ROUVRIR..AJOUTER => {
-                    let ferme = self.fermes.get((commande - ROUVRIR) as usize);
-                    let groupe = ferme.and_then(|id| donnees::avec(|s| s.reprendre_groupe(*id)));
-                    if let Some(groupe) = groupe.flatten() {
-                        rouvrir_groupe(groupe);
-                        recharger_hub();
-                    }
-                    return;
-                }
                 _ => Some(commande - AJOUTER),
             };
             ETAT.with_borrow_mut(|e| {
@@ -542,24 +518,24 @@ fn fermer(id: i32) {
 /// Ferme le groupe, que le hub pourra rouvrir.
 fn mettre_de_cote(id: i32) {
     finir_edition();
-    let Some(groupe) = contenu(id) else {
-        // Rien que des hubs : il n'y a rien à perdre.
-        let vide = ETAT.with_borrow(|e| {
-            let mut dedans = e.onglets.iter().filter(|o| o.groupe == Some(id));
-            dedans.all(|o| o.contexte == Contexte::Comptes)
-        });
-        if vide {
-            return fermer(id);
-        }
-        return statut("Aucune page à garder dans ce groupe.");
-    };
+    let Some(groupe) = contenu(id) else { return };
+    // Un groupe fait seulement de nouveaux onglets garde son nom et sa couleur.
+    let perdu = ETAT.with_borrow(|e| {
+        let mut dedans = e.onglets.iter().filter(|o| o.groupe == Some(id));
+        dedans.any(|o| matches!(o.contexte, Contexte::Ephemere | Contexte::Assistant))
+    });
+    if groupe.onglets.is_empty() && perdu {
+        return statut(
+            "Ce groupe n'a que des onglets éphémères ou de Claude : ils ne se gardent pas.",
+        );
+    }
     // Rien ne se ferme si rien n'a pu être écrit.
     if donnees::avec(|s| s.fermer_groupe(&groupe)).is_none() {
         return statut("Groupe non gardé : la base est indisponible.");
     }
     fermer(id);
     recharger_hub();
-    statut("Groupe gardé : rouvrez-le avec le bouton des groupes, ou depuis le hub.");
+    statut("Groupe gardé : rouvrez-le depuis le hub.");
 }
 
 /// Un hub déjà ouvert ne montre pas encore le groupe.
@@ -710,7 +686,7 @@ wrap_textfield_delegate! {
 
 // --- D'un démarrage à l'autre ---
 
-/// Ce qui est gardé d'un groupe : jamais ses onglets éphémères. `None` s'il n'en reste rien.
+/// Ce qui est gardé d'un groupe : jamais ses onglets éphémères.
 fn contenu(id: i32) -> Option<GroupeGarde> {
     let (nom, couleur, onglets) = ETAT.with_borrow(|e| {
         let groupe = e.groupes.trouver(Some(id))?;
@@ -746,7 +722,7 @@ fn contenu(id: i32) -> Option<GroupeGarde> {
             })
         })
         .collect();
-    (!onglets.is_empty()).then_some(GroupeGarde {
+    Some(GroupeGarde {
         nom,
         couleur,
         onglets,
@@ -759,7 +735,8 @@ pub fn garder() {
         return;
     }
     let ids: Vec<_> = ETAT.with_borrow(|e| e.groupes.liste.iter().map(|g| g.poignees.id).collect());
-    let gardes: Vec<_> = ids.into_iter().filter_map(contenu).collect();
+    let mut gardes: Vec<_> = ids.into_iter().filter_map(contenu).collect();
+    gardes.retain(|g| !g.onglets.is_empty());
     if ETAT.with_borrow(|e| e.groupes.gardes == gardes) {
         return;
     }
@@ -824,7 +801,16 @@ wrap_task! {
     impl Task {
         fn execute(&self) {
             let Some(ui) = interface() else { return };
-            let id = poser(&ui, self.groupe.clone(), false);
+            let mut groupe = self.groupe.clone();
+            if groupe.onglets.is_empty() {
+                groupe.onglets.push(OngletGarde {
+                    url: HUB.into(),
+                    titre: "Hub".into(),
+                    direct: false,
+                    tor: false,
+                });
+            }
+            let id = poser(&ui, groupe, false);
             ajuster_onglets(&ui);
             let premier = ETAT.with_borrow(|e| e.onglets.iter().position(|o| o.groupe == id));
             if let Some(premier) = premier.filter(|_| id.is_some()) {
