@@ -1,4 +1,4 @@
-//! Base `navigation.sqlite` de l'espace Comptes : historique, favoris, téléchargements.
+//! Base `navigation.sqlite` de l'espace Comptes : historique, favoris, téléchargements, groupes.
 //!
 //! Les autres espaces n'écrivent jamais dedans. C'est à l'appelant d'y veiller : rien ici ne
 //! connaît l'espace d'où vient une page.
@@ -7,11 +7,13 @@ use std::path::Path;
 use std::time::Duration;
 
 use rusqlite::{Connection, Row, ffi, params};
+use url::Url;
 
 use crate::adresse;
 
 /// Un script par version du schéma. On ajoute à la fin, on ne modifie jamais un script publié.
-const MIGRATIONS: [&str; 1] = ["
+const MIGRATIONS: [&str; 2] = [
+    "
     CREATE TABLE visites (
         id INTEGER PRIMARY KEY, url TEXT NOT NULL, titre TEXT NOT NULL, date INTEGER NOT NULL);
     CREATE INDEX visites_url ON visites (url);
@@ -20,7 +22,21 @@ const MIGRATIONS: [&str; 1] = ["
     CREATE TABLE telechargements (
         id INTEGER PRIMARY KEY, chemin TEXT NOT NULL, url TEXT NOT NULL, date INTEGER NOT NULL,
         interrompu INTEGER NOT NULL);
-"];
+",
+    "
+    ALTER TABLE favoris ADD COLUMN rang INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE favoris ADD COLUMN tor INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE favoris ADD COLUMN icone BLOB;
+    UPDATE favoris SET rang = id;
+    CREATE TABLE groupes (
+        id INTEGER PRIMARY KEY, nom TEXT NOT NULL, couleur INTEGER NOT NULL);
+    CREATE TABLE onglets_groupes (
+        id INTEGER PRIMARY KEY, groupe INTEGER NOT NULL, url TEXT NOT NULL, titre TEXT NOT NULL,
+        direct INTEGER NOT NULL);
+",
+];
+/// Une icône de site n'en approche jamais.
+const ICONE_MAX: usize = 64 << 10;
 
 /// Colonne `date` (secondes Unix) en heure locale : SQLite évite une crate de dates.
 const DATE: &str = "strftime('%d/%m/%Y %H:%M', date, 'unixepoch', 'localtime')";
@@ -34,10 +50,27 @@ pub struct Visite {
     pub date: String,
 }
 
+/// Un site du tableau de bord.
 pub struct Favori {
     pub id: i64,
     pub url: String,
     pub titre: String,
+    pub tor: bool,
+    pub icone: Option<Vec<u8>>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GroupeGarde {
+    pub nom: String,
+    pub couleur: usize,
+    pub onglets: Vec<OngletGarde>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct OngletGarde {
+    pub url: String,
+    pub titre: String,
+    pub direct: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,6 +126,10 @@ impl Stockage {
     /// Suppression, puis journal WAL vidé pour que l'effacé n'y subsiste pas.
     fn effacer(&self, sql: &str, valeurs: impl rusqlite::Params) -> rusqlite::Result<()> {
         self.0.execute(sql, valeurs)?;
+        self.vider_journal()
+    }
+
+    fn vider_journal(&self) -> rusqlite::Result<()> {
         self.0
             .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
     }
@@ -197,40 +234,174 @@ impl Stockage {
         let Some(url) = adresse_web(url) else {
             return Ok(false);
         };
-        if self
-            .0
-            .execute("DELETE FROM favoris WHERE url = ?1", [&url])?
-            > 0
-        {
+        if self.est_favori(&url)? {
+            self.effacer("DELETE FROM favoris WHERE url = ?1", [&url])?;
             return Ok(false);
         }
-        self.0.execute(
-            "INSERT INTO favoris (url, titre) VALUES (?1, ?2)",
-            [url.as_str(), titre],
-        )?;
+        self.ajouter_favori(&url, titre, false)?;
         Ok(true)
     }
 
-    pub fn favoris(&self) -> rusqlite::Result<Vec<Favori>> {
-        self.lignes("SELECT id, url, titre FROM favoris ORDER BY id", [], |l| {
-            Ok(Favori {
-                id: l.get(0)?,
-                url: l.get(1)?,
-                titre: l.get(2)?,
-            })
-        })
+    /// À la fin. Une adresse déjà présente garde sa place et son icône.
+    pub fn ajouter_favori(&self, url: &str, titre: &str, tor: bool) -> rusqlite::Result<()> {
+        if let Some(url) = adresse_web(url) {
+            self.0.execute(
+                "INSERT INTO favoris (url, titre, tor, rang)
+                 VALUES (?1, ?2, ?3, (SELECT coalesce(max(rang), 0) + 1 FROM favoris))
+                 ON CONFLICT (url) DO UPDATE SET titre = excluded.titre, tor = excluded.tor",
+                params![url, titre, tor],
+            )?;
+        }
+        Ok(())
     }
 
-    pub fn renommer_favori(&self, id: i64, titre: &str) -> rusqlite::Result<()> {
-        self.0.execute(
-            "UPDATE favoris SET titre = ?2 WHERE id = ?1",
-            params![id, titre],
-        )?;
+    /// Sans effet si un autre favori a déjà cette adresse.
+    pub fn modifier_favori(
+        &self,
+        id: i64,
+        url: &str,
+        titre: &str,
+        tor: bool,
+    ) -> rusqlite::Result<()> {
+        let Some(url) = adresse_web(url) else {
+            return Ok(());
+        };
+        // L'ancienne adresse ne doit pas rester lisible non plus.
+        self.effacer(
+            "UPDATE OR IGNORE favoris
+             SET url = ?2, titre = ?3, tor = ?4, icone = CASE WHEN url = ?2 THEN icone END
+             WHERE id = ?1",
+            params![id, url, titre, tor],
+        )
+    }
+
+    /// Échange sa place avec le favori d'avant ou d'après, s'il y en a un.
+    pub fn deplacer_favori(&self, id: i64, avant: bool) -> rusqlite::Result<()> {
+        let ordre: Vec<(i64, i64)> =
+            self.lignes("SELECT id, rang FROM favoris ORDER BY rang", [], |l| {
+                Ok((l.get(0)?, l.get(1)?))
+            })?;
+        let echange = ordre.windows(2).find(|p| p[usize::from(avant)].0 == id);
+        if let Some(&[(a, rang_a), (b, rang_b)]) = echange {
+            self.0.execute(
+                "UPDATE favoris SET rang = CASE id WHEN ?1 THEN ?4 ELSE ?2 END WHERE id IN (?1, ?3)",
+                params![a, rang_a, b, rang_b],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn favoris(&self) -> rusqlite::Result<Vec<Favori>> {
+        self.lignes(
+            "SELECT id, url, titre, tor, icone FROM favoris ORDER BY rang",
+            [],
+            |l| {
+                Ok(Favori {
+                    id: l.get(0)?,
+                    url: l.get(1)?,
+                    titre: l.get(2)?,
+                    tor: l.get(3)?,
+                    icone: l.get(4)?,
+                })
+            },
+        )
+    }
+
+    /// Ce favori s'ouvre sous Tor. Faux pour une adresse inconnue.
+    pub fn sous_tor(&self, url: &str) -> rusqlite::Result<bool> {
+        self.0.query_row(
+            "SELECT EXISTS (SELECT 1 FROM favoris WHERE url = ?1 AND tor)",
+            [adresse_web(url)],
+            |l| l.get(0),
+        )
+    }
+
+    fn favoris_sans_icone(&self, url: &str) -> rusqlite::Result<Vec<i64>> {
+        let hote = |url: &str| Url::parse(url).ok()?.host_str().map(String::from);
+        let Some(voulu) = hote(url) else {
+            return Ok(Vec::new());
+        };
+        let mut favoris: Vec<(i64, String)> =
+            self.lignes("SELECT id, url FROM favoris WHERE icone IS NULL", [], |l| {
+                Ok((l.get(0)?, l.get(1)?))
+            })?;
+        favoris.retain(|f| hote(&f.1).as_ref() == Some(&voulu));
+        Ok(favoris.into_iter().map(|f| f.0).collect())
+    }
+
+    /// Vrai si un favori du même hôte attend son icône.
+    pub fn sans_icone(&self, url: &str) -> rusqlite::Result<bool> {
+        Ok(!self.favoris_sans_icone(url)?.is_empty())
+    }
+
+    pub fn garder_icone(&self, url: &str, png: &[u8]) -> rusqlite::Result<()> {
+        if png.len() > ICONE_MAX || !png.starts_with(b"\x89PNG") {
+            return Ok(());
+        }
+        for id in self.favoris_sans_icone(url)? {
+            self.0.execute(
+                "UPDATE favoris SET icone = ?2 WHERE id = ?1",
+                params![id, png],
+            )?;
+        }
         Ok(())
     }
 
     pub fn retirer_favori(&self, id: i64) -> rusqlite::Result<()> {
         self.effacer("DELETE FROM favoris WHERE id = ?1", [id])
+    }
+
+    // --- Groupes d'onglets ---
+
+    /// Remplace tous les groupes gardés. Un onglet qui n'est pas une page web est laissé de côté.
+    pub fn garder_groupes(&self, groupes: &[GroupeGarde]) -> rusqlite::Result<()> {
+        let transaction = self.0.unchecked_transaction()?;
+        transaction.execute_batch("DELETE FROM onglets_groupes; DELETE FROM groupes;")?;
+        for groupe in groupes {
+            transaction.execute(
+                "INSERT INTO groupes (nom, couleur) VALUES (?1, ?2)",
+                params![groupe.nom, groupe.couleur as i64],
+            )?;
+            let id = transaction.last_insert_rowid();
+            for onglet in &groupe.onglets {
+                if let Some(url) = adresse_web(&onglet.url) {
+                    transaction.execute(
+                        "INSERT INTO onglets_groupes (groupe, url, titre, direct)
+                         VALUES (?1, ?2, ?3, ?4)",
+                        params![id, url, onglet.titre, onglet.direct],
+                    )?;
+                }
+            }
+        }
+        transaction.commit()?;
+        self.vider_journal()
+    }
+
+    pub fn groupes(&self) -> rusqlite::Result<Vec<GroupeGarde>> {
+        let groupes: Vec<(i64, String, i64)> = self.lignes(
+            "SELECT id, nom, couleur FROM groupes ORDER BY id",
+            [],
+            |l| Ok((l.get(0)?, l.get(1)?, l.get(2)?)),
+        )?;
+        let garde = |(id, nom, couleur): (i64, String, i64)| {
+            let onglets = self.lignes(
+                "SELECT url, titre, direct FROM onglets_groupes WHERE groupe = ?1 ORDER BY id",
+                [id],
+                |l| {
+                    Ok(OngletGarde {
+                        url: l.get(0)?,
+                        titre: l.get(1)?,
+                        direct: l.get(2)?,
+                    })
+                },
+            )?;
+            Ok(GroupeGarde {
+                nom,
+                couleur: usize::try_from(couleur).unwrap_or_default(),
+                onglets,
+            })
+        };
+        groupes.into_iter().map(garde).collect()
     }
 
     // --- Téléchargements ---
@@ -301,6 +472,121 @@ pub(crate) mod tests {
         dossier
     }
 
+    /// Vrai si la base ou son journal contient ce texte.
+    fn present(dossier: &Path, texte: &str) -> bool {
+        std::fs::read_dir(dossier).unwrap().any(|fichier| {
+            let contenu = std::fs::read(fichier.unwrap().path()).unwrap();
+            contenu.windows(texte.len()).any(|f| f == texte.as_bytes())
+        })
+    }
+
+    #[test]
+    fn migration_depuis_la_version_1() {
+        let d = dossier("version1");
+        let base = Connection::open(d.join("navigation.sqlite")).unwrap();
+        base.execute_batch(MIGRATIONS[0]).unwrap();
+        base.execute_batch(
+            "INSERT INTO favoris (url, titre) VALUES ('https://a.fr/', 'A'), ('https://b.fr/', 'B');
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+        drop(base);
+        let s = Stockage::ouvrir(&d).unwrap();
+        s.basculer_favori("https://c.fr/", "C").unwrap();
+        assert_eq!(titres(&s), ["A", "B", "C"]);
+        assert!(!s.sous_tor("https://a.fr/").unwrap());
+        assert!(s.groupes().unwrap().is_empty());
+    }
+
+    fn titres(s: &Stockage) -> Vec<String> {
+        s.favoris().unwrap().into_iter().map(|f| f.titre).collect()
+    }
+
+    #[test]
+    fn tableau_de_bord() {
+        let d = dossier("tableau");
+        let s = Stockage::ouvrir(&d).unwrap();
+        s.ajouter_favori("https://moi:secret@a.fr", "A", true)
+            .unwrap();
+        s.ajouter_favori("https://b.fr/", "B", false).unwrap();
+        s.ajouter_favori("https://c.fr/", "C", false).unwrap();
+        s.ajouter_favori("file:///etc/passwd", "non", false)
+            .unwrap();
+        assert!(s.sous_tor("https://a.fr/").unwrap());
+        assert!(!s.sous_tor("https://b.fr/").unwrap() && !s.sous_tor("https://z.fr/").unwrap());
+
+        let id = |titre: &str| {
+            let favoris = s.favoris().unwrap();
+            favoris.iter().find(|f| f.titre == titre).unwrap().id
+        };
+        let (a, b, c) = (id("A"), id("B"), id("C"));
+        s.deplacer_favori(c, true).unwrap();
+        s.deplacer_favori(a, false).unwrap();
+        assert_eq!(titres(&s), ["C", "A", "B"]);
+        for (id, avant) in [(c, true), (b, false), (99, true)] {
+            s.deplacer_favori(id, avant).unwrap();
+        }
+        assert_eq!(titres(&s), ["C", "A", "B"]);
+
+        // Adresse déjà prise : l'ajout met à jour, la modification est ignorée.
+        s.ajouter_favori("https://a.fr/", "A2", false).unwrap();
+        s.modifier_favori(b, "https://a.fr/", "B2", true).unwrap();
+        assert_eq!(titres(&s), ["C", "A2", "B"]);
+
+        let png = b"\x89PNG...";
+        s.garder_icone("https://a.fr/x", b"<svg>").unwrap();
+        s.garder_icone("https://a.fr/x", &[&png[..], &[0; ICONE_MAX]].concat())
+            .unwrap();
+        assert!(s.sans_icone("https://a.fr/page").unwrap());
+        s.garder_icone("https://a.fr/x", png).unwrap();
+        assert!(!s.sans_icone("https://a.fr/").unwrap());
+        assert!(s.sans_icone("https://b.fr/").unwrap() && !s.sans_icone("https://z.fr/").unwrap());
+        s.modifier_favori(a, "https://a.fr/", "A3", true).unwrap();
+        assert_eq!(s.favoris().unwrap()[1].icone.as_deref(), Some(&png[..]));
+        s.modifier_favori(a, "https://d.fr/", "A3", true).unwrap();
+        assert!(s.favoris().unwrap()[1].icone.is_none());
+        assert!(!present(&d, "a.fr"));
+
+        s.retirer_favori(a).unwrap();
+        s.basculer_favori("https://b.fr/", "").unwrap();
+        assert_eq!(titres(&s), ["C"]);
+        assert!(!present(&d, "d.fr") && !present(&d, "b.fr"));
+    }
+
+    #[test]
+    fn groupes_gardes() {
+        let d = dossier("groupes");
+        let s = Stockage::ouvrir(&d).unwrap();
+        let onglet = |url: &str, direct| OngletGarde {
+            url: url.into(),
+            titre: "T".into(),
+            direct,
+        };
+        let groupe = |nom: &str, onglets| GroupeGarde {
+            nom: nom.into(),
+            couleur: 3,
+            onglets,
+        };
+        let mut groupes = vec![
+            groupe(
+                "Zèbre",
+                vec![
+                    onglet("https://b.fr/", true),
+                    onglet("https://a.fr/", false),
+                ],
+            ),
+            groupe("Achats", vec![onglet("https://c.fr/", false)]),
+        ];
+        s.garder_groupes(&groupes).unwrap();
+        assert_eq!(s.groupes().unwrap(), groupes);
+        groupes.remove(0);
+        groupes[0].onglets.push(onglet("naviguateur://hub/", true));
+        s.garder_groupes(&groupes).unwrap();
+        groupes[0].onglets.pop();
+        assert_eq!(s.groupes().unwrap(), groupes);
+        assert!(!present(&d, "a.fr"));
+    }
+
     #[test]
     fn migrations() {
         let d = dossier("migrations");
@@ -351,10 +637,7 @@ pub(crate) mod tests {
         s.oublier_historique(None).unwrap();
         assert!(urls("", None).is_empty());
         // Ni la base ni son journal ne gardent l'adresse effacée.
-        for fichier in std::fs::read_dir(&d).unwrap() {
-            let contenu = std::fs::read(fichier.unwrap().path()).unwrap();
-            assert!(!contenu.windows(4).any(|f| f == b"b.fr" || f == b"a.fr"));
-        }
+        assert!(!present(&d, "a.fr") && !present(&d, "b.fr"));
     }
 
     #[test]

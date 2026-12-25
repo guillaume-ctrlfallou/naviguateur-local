@@ -1,10 +1,11 @@
 //! Applique les couleurs et les images de `dessin` aux contrôles. Tout est gardé dans une liste,
-//! parce que Chromium remet ses propres couleurs quand la fenêtre s'affiche ou que le thème change.
+//! parce que Chromium remet ses propres couleurs quand la fenêtre s'affiche ou que le système change
+//! de thème.
 
-use super::dessin::{self, Forme, Icone, Teinte, Theme};
+use super::dessin::{self, Forme, Icone, THEME, Teinte};
 use cef::*;
 
-type Dessin = Box<dyn Fn(&Theme) -> Vec<(Forme, u32)>>;
+type Dessin = Box<dyn Fn() -> Vec<(Forme, u32)>>;
 
 enum Couche {
     Fond(Panel, Teinte),
@@ -36,7 +37,7 @@ impl Habillage {
         bouton: &LabelButton,
         taille: (i32, i32),
         fond: Teinte,
-        dessin: impl Fn(&Theme) -> Vec<(Forme, u32)> + 'static,
+        dessin: impl Fn() -> Vec<(Forme, u32)> + 'static,
     ) {
         dimensionner(bouton, taille.0, taille.1);
         self.0.push(Couche::Image(
@@ -57,28 +58,28 @@ impl Habillage {
         fond: Teinte,
     ) {
         let rayon = (taille.1 as f32 / 2.).min(taille.0 as f32);
-        self.image(bouton, taille, fond, move |t| {
+        self.image(bouton, taille, fond, move || {
             let forme = dessin::bout(gauche, taille.0, taille.1, rayon);
-            vec![(forme, t[plein as usize])]
+            vec![(forme, THEME[plein as usize])]
         });
     }
 
-    pub fn appliquer(&self, theme: &Theme) {
+    pub fn appliquer(&self) {
         for couche in &self.0 {
             match couche {
                 Couche::Fond(panneau, teinte) => {
-                    panneau.set_background_color(theme[*teinte as usize]);
+                    panneau.set_background_color(THEME[*teinte as usize]);
                 }
                 Couche::Texte(bouton, fond, encre) => {
-                    bouton.set_background_color(theme[*fond as usize]);
-                    bouton.set_enabled_text_colors(theme[*encre as usize]);
+                    bouton.set_background_color(THEME[*fond as usize]);
+                    bouton.set_enabled_text_colors(THEME[*encre as usize]);
                 }
                 Couche::Icone(bouton, icone, taille, fond) => {
-                    peindre_icone(bouton, *icone, *taille, *fond, Teinte::Encre, theme);
+                    peindre_icone(bouton, *icone, *taille, *fond, Teinte::Encre);
                 }
                 Couche::Image(bouton, (l, h), fond, dessin) => {
-                    let fond = theme[*fond as usize];
-                    peindre(bouton, *l, *h, fond, &dessin(theme));
+                    let fond = THEME[*fond as usize];
+                    peindre(bouton, *l, *h, fond, &dessin());
                 }
             }
         }
@@ -112,9 +113,8 @@ pub fn peindre_icone(
     (l, h): (i32, i32),
     fond: Teinte,
     encre: Teinte,
-    theme: &Theme,
 ) {
-    let (fond, encre) = (theme[fond as usize], theme[encre as usize]);
+    let (fond, encre) = (THEME[fond as usize], THEME[encre as usize]);
     let centre = (l as f32 / 2., h as f32 / 2.);
     let taille = 20_f32.min(l as f32 - 6.);
     let icone = |encre| dessin::icone(icone, centre, taille, encre);
@@ -123,7 +123,7 @@ pub fn peindre_icone(
     let (x, y) = (centre.0 - rond / 2., centre.1 - rond / 2.);
     let mut survol = vec![(
         Forme::Rond(x, y, rond, rond, rond / 2.),
-        theme[Teinte::Survol as usize],
+        THEME[Teinte::Survol as usize],
     )];
     survol.extend(icone(encre));
     let mut survol = dessin::image(l, h, fond, &survol);
@@ -143,4 +143,25 @@ pub fn police(gras: bool, taille: i32) -> CefString {
     format!("Segoe UI, sans-serif, {style}{taille}px")
         .as_str()
         .into()
+}
+
+pub fn menu(delegue: &mut MenuModelDelegate) -> Option<MenuModel> {
+    let menu = menu_model_create(Some(delegue))?;
+    colorer_menu(&menu);
+    Some(menu)
+}
+
+/// Sans cela, un menu suivrait le thème du système. À appeler aussi pour chaque sous-menu.
+pub fn colorer_menu(menu: &MenuModel) {
+    for (genre, teinte) in [
+        (MenuColorType::TEXT, Teinte::Encre),
+        (MenuColorType::TEXT_HOVERED, Teinte::Encre),
+        (MenuColorType::TEXT_ACCELERATOR, Teinte::Discret),
+        (MenuColorType::TEXT_ACCELERATOR_HOVERED, Teinte::Discret),
+        (MenuColorType::BACKGROUND, Teinte::Barre),
+        (MenuColorType::BACKGROUND_HOVERED, Teinte::Survol),
+    ] {
+        // -1 : tous les éléments.
+        menu.set_color_at(-1, genre, THEME[teinte as usize]);
+    }
 }

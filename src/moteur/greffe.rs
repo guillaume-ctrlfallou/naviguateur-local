@@ -183,6 +183,16 @@ pub fn montrer(oui: bool) {
     }
 }
 
+/// Un onglet demandé ici n'est pas encore arrivé.
+pub fn attendu() -> bool {
+    LIEN.with_borrow(|l| l.as_ref().is_some_and(|l| l.attendu.is_some()))
+}
+
+/// Garde le clavier dans la fenêtre commune, alors qu'une page Tor est affichée.
+pub fn lacher_clavier() {
+    natif::rendre_clavier(None);
+}
+
 /// Redonne le clavier à la page Tor affichée.
 pub fn rendre_clavier() {
     if let Some(enfant) = LIEN.with_borrow(|l| l.as_ref()?.fenetre) {
@@ -318,7 +328,7 @@ wrap_task! {
 
 // --- Fenêtres du système ---
 
-pub use natif::{activite, numero, possible};
+pub use natif::{activite, clic_en_cours, numero, possible};
 
 /// En pixels, dans la fenêtre commune.
 #[derive(Clone, Copy, Debug)]
@@ -558,6 +568,10 @@ pub mod natif {
 
     pub fn activite(_soi: u64, _active: bool) {}
 
+    pub fn clic_en_cours() -> bool {
+        false
+    }
+
     /// L'instance Tor se montre elle-même, et le moteur d'Edge n'existe que sous Windows.
     pub fn montrer(_enfant: u64, _oui: bool) {}
 }
@@ -569,6 +583,9 @@ pub mod natif {
     use cef::{ImplWindow, Window};
     use windows_sys::Win32::Foundation::{HWND, POINT};
     use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, GetKeyState, VK_LBUTTON,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
     pub fn possible() -> bool {
@@ -635,6 +652,12 @@ pub mod natif {
         unsafe {
             SetForegroundWindow(poignee(soi));
         }
+    }
+
+    /// Bouton de la souris enfoncé, ou relâché sans que la fenêtre l'ait encore appris.
+    pub fn clic_en_cours() -> bool {
+        // SAFETY : ces fonctions lisent un état, sans condition.
+        unsafe { GetAsyncKeyState(VK_LBUTTON as i32) < 0 || GetKeyState(VK_LBUTTON as i32) < 0 }
     }
 
     /// Pour le moteur d'Edge, qui ne se montre pas lui-même.

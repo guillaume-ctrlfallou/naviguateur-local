@@ -99,10 +99,9 @@ wrap_display_handler! {
             icones: Option<&mut CefStringList>,
         ) {
             let url = icones.and_then(|i| std::mem::take(i).into_iter().next());
-            let Some(navigateur) = navigateur else { return };
-            let (Some(url), Some(hote)) = (url, navigateur.host()) else { return };
-            let mut suite = Icone::new(navigateur.identifier());
-            hote.download_image(Some(&url.as_str().into()), 1, 16, 0, Some(&mut suite));
+            let (Some(url), Some(navigateur)) = (url, navigateur) else { return };
+            telecharger_icone(navigateur, &url, false);
+            fenetre::icone_annoncee(navigateur, url);
         }
 
         fn on_media_access_change(
@@ -120,9 +119,19 @@ wrap_display_handler! {
     }
 }
 
+/// `site` : en plus grand, pour le tableau de bord, plutôt que pour l'onglet.
+pub fn telecharger_icone(navigateur: &Browser, url: &str, site: bool) {
+    if let Some(hote) = navigateur.host() {
+        let taille = if site { 64 } else { 16 };
+        let mut suite = Icone::new(navigateur.identifier(), site);
+        hote.download_image(Some(&url.into()), 1, taille, 0, Some(&mut suite));
+    }
+}
+
 wrap_download_image_callback! {
     struct Icone {
         navigateur: i32,
+        site: bool,
     }
 
     impl DownloadImageCallback {
@@ -132,7 +141,11 @@ wrap_download_image_callback! {
             _statut: i32,
             image: Option<&mut Image>,
         ) {
-            fenetre::icone(self.navigateur, image);
+            if self.site {
+                fenetre::icone_du_site(self.navigateur, image);
+            } else {
+                fenetre::icone(self.navigateur, image);
+            }
         }
     }
 }

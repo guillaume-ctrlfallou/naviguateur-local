@@ -5,7 +5,7 @@ use cef::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-/// Rang de chaque couleur dans `SOMBRE` et `CLAIR`.
+/// Rang de chaque couleur dans `THEME`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Teinte {
     Cadre,
@@ -29,27 +29,26 @@ pub enum Teinte {
 
 pub type Theme = [u32; 17];
 
+/// Toujours sombre : un noir violacé, un rouge vif pour ce qui est direct, un violet pour Tor.
 /// Contrastes d'au moins 4,5:1 entre chaque encre et ses fonds : vérifiés par un test.
-const SOMBRE: Theme = [
-    0xFF1A1822, 0xFF2B2935, 0xFF3A2C5C, 0xFF1A1822, 0xFF231A3B, 0xFFF1EFF6, 0xFFB8B3C6, 0xFF24222D,
-    0xFF2A2142, 0xFF211F2A, 0xFFC3AEFF, 0xFF1E1238, 0xFFF5BF5A, 0xFF2B1C00, 0xFF33274F, 0xFF3C3220,
-    0xFF454154,
-];
-const CLAIR: Theme = [
-    0xFFDDD9E6, 0xFFFFFFFF, 0xFFE9E0FF, 0xFFF0EEF5, 0xFFFFFFFF, 0xFF1D1A27, 0xFF575266, 0xFFEAE7F0,
-    0xFFD8CBFA, 0xFFF7F6FA, 0xFF5633C0, 0xFFFFFFFF, 0xFF8A5200, 0xFFFFFFFF, 0xFFEEE7FF, 0xFFFCEFD6,
-    0xFFCFC9DC,
+pub const THEME: Theme = [
+    0xFF0D0A13, 0xFF1C1626, 0xFF271B45, 0xFF0D0A13, 0xFF150E29, 0xFFF5F2F9, 0xFFB0A7C0, 0xFF17121F,
+    0xFF1E1536, 0xFF120E19, 0xFFB99CFF, 0xFF1A0F33, 0xFFFF4D6D, 0xFF22040C, 0xFF2B1F4D, 0xFF35131F,
+    0xFF3A2F4D,
 ];
 
-/// Le thème suit celui du système, que Chromium connaît par la couleur de fond de ses fenêtres.
-pub fn theme(fond_du_systeme: u32) -> &'static Theme {
-    let [_, r, v, b] = fond_du_systeme.to_be_bytes().map(u32::from);
-    if r * 3 + v * 6 + b < 1280 {
-        &SOMBRE
-    } else {
-        &CLAIR
-    }
-}
+/// Couleurs des groupes d'onglets, toutes lisibles sous `SUR_GROUPE`.
+pub const GROUPES: [(&str, u32); 8] = [
+    ("Rouge", 0xFFFF5C7A),
+    ("Orange", 0xFFFF9F45),
+    ("Jaune", 0xFFFFD84D),
+    ("Vert", 0xFF4ADE80),
+    ("Turquoise", 0xFF2DD4BF),
+    ("Bleu", 0xFF5CB3FF),
+    ("Violet", 0xFFB99CFF),
+    ("Gris", 0xFFB0A7C0),
+];
+pub const SUR_GROUPE: u32 = 0xFF120E19;
 
 pub fn melanger(encre: u32, fond: u32, part_du_fond: f32) -> u32 {
     let (encre, fond) = (encre.to_le_bytes(), fond.to_le_bytes());
@@ -197,6 +196,15 @@ pub fn trajet(tor: bool, x: f32, milieu: f32, largeur: f32, encre: u32) -> Vec<(
     formes
 }
 
+/// Une personne, dans un rond de 28 au centre d'un carré de 36.
+pub fn personne(rond: u32, encre: u32) -> Vec<(Forme, u32)> {
+    vec![
+        (Forme::Rond(4., 4., 28., 28., 14.), rond),
+        (Forme::Rond(13.5, 10., 9., 9., 4.5), encre),
+        (Forme::Rond(10.5, 20.5, 15., 7., 3.5), encre),
+    ]
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Icone {
     Retour,
@@ -214,6 +222,7 @@ pub enum Icone {
     Haut,
     Bas,
     Coche,
+    Groupe,
 }
 
 /// Dessinée dans un carré de 20, puis placée à ce centre.
@@ -271,6 +280,12 @@ pub fn icone(icone: Icone, centre: Point, taille: f32, encre: u32) -> Vec<(Forme
         Icone::Haut => vec![vec![(5., 12.5), (10., 7.5), (15., 12.5)]],
         Icone::Bas => vec![vec![(5., 7.5), (10., 12.5), (15., 7.5)]],
         Icone::Coche => vec![vec![(4.5, 10.5), (8.5, 14.5), (15.5, 6.)]],
+        // Des onglets réunis sous un trait.
+        Icone::Groupe => vec![
+            vec![(3.5, 4.5), (16.5, 4.5)],
+            vec![(3.5, 8.), (8.5, 8.), (8.5, 15.), (3.5, 15.), (3.5, 8.)],
+            vec![(11.5, 8.), (16.5, 8.), (16.5, 15.), (11.5, 15.), (11.5, 8.)],
+        ],
     };
     let e = taille / 20.;
     let placer = |(x, y): Point| (centre.0 + (x - 10.) * e, centre.1 + (y - 10.) * e);
@@ -305,12 +320,6 @@ mod tests {
     }
 
     #[test]
-    fn le_theme_suit_le_fond_du_systeme() {
-        assert_eq!(theme(0xFF202124), &SOMBRE);
-        assert_eq!(theme(0xFFFFFFFF), &CLAIR);
-    }
-
-    #[test]
     fn textes_lisibles() {
         use Teinte::*;
         let luminance = |c: u32| {
@@ -324,35 +333,37 @@ mod tests {
             });
             0.2126 * r + 0.7152 * v + 0.0722 * b
         };
-        for theme in [SOMBRE, CLAIR] {
-            let encres: [(Teinte, &[Teinte]); 6] = [
-                (
-                    Encre,
-                    &[
-                        Cadre, Barre, BarreTor, Champ, ChampTor, Page, FondTor, FondDirect,
-                    ],
-                ),
-                (
-                    Discret,
-                    &[
-                        Cadre, Barre, BarreTor, Champ, ChampTor, Onglet, OngletTor, Page,
-                    ],
-                ),
-                (Tor, &[FondTor, OngletTor, BarreTor]),
-                (Direct, &[FondDirect, Barre, Onglet]),
-                (SurTor, &[Tor]),
-                (SurDirect, &[Direct]),
-            ];
-            for (encre, fonds) in encres {
-                for fond in fonds {
-                    let (a, b) = (
-                        luminance(theme[encre as usize]),
-                        luminance(theme[*fond as usize]),
-                    );
-                    let contraste = (a.max(b) + 0.05) / (a.min(b) + 0.05);
-                    assert!(contraste >= 4.5, "{encre:?} sur {fond:?} : {contraste:.2}");
-                }
+        let encres: [(Teinte, &[Teinte]); 6] = [
+            (
+                Encre,
+                &[
+                    Cadre, Barre, BarreTor, Champ, ChampTor, Page, FondTor, FondDirect,
+                ],
+            ),
+            (
+                Discret,
+                &[
+                    Cadre, Barre, BarreTor, Champ, ChampTor, Onglet, OngletTor, Page,
+                ],
+            ),
+            (Tor, &[FondTor, OngletTor, BarreTor]),
+            (Direct, &[FondDirect, Barre, Onglet]),
+            (SurTor, &[Tor]),
+            (SurDirect, &[Direct]),
+        ];
+        for (encre, fonds) in encres {
+            for fond in fonds {
+                let (a, b) = (
+                    luminance(THEME[encre as usize]),
+                    luminance(THEME[*fond as usize]),
+                );
+                let contraste = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                assert!(contraste >= 4.5, "{encre:?} sur {fond:?} : {contraste:.2}");
             }
+        }
+        for (nom, fond) in GROUPES {
+            let contraste = (luminance(fond) + 0.05) / (luminance(SUR_GROUPE) + 0.05);
+            assert!(contraste >= 4.5, "{nom} : {contraste:.2}");
         }
     }
 }

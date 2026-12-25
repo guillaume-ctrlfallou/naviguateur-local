@@ -31,6 +31,8 @@ Un onglet éphémère ne garde rien et ne voit pas les comptes connectés, mais 
 
 Sous Tor, un lien vers un service Google demande où s'ouvrir. La page Réglages règle ce choix : demander, ouvrir dans Comptes ou rester sous Tor. Les traqueurs connus sont bloqués dans tous les onglets.
 
+La page de nouvel onglet, le hub, a une recherche au centre et un tableau de bord de vos sites, chacun sous Tor ou en direct. L'étoile de la barre y ajoute la page. Les onglets se rangent en groupes de couleur : ceux de Comptes reviennent, en veille, au démarrage. Historique, téléchargements, mots de passe, profils et réglages sont dans le menu en haut à droite.
+
 **Vidéos saccadées avec une carte NVIDIA :** clic droit sur `fiche-nvidia.ps1`, « Exécuter avec PowerShell », puis relancer le navigateur. Le script crée une fiche pour `naviguateur.exe` dans le pilote. Il demande les droits d'administrateur. Pour la retirer : `powershell -ExecutionPolicy Bypass -File fiche-nvidia.ps1 -Supprimer`.
 
 ## Documents

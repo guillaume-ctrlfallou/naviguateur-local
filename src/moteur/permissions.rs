@@ -6,8 +6,8 @@
 //! de choix de la fenêtre à montrer. La position aussi : sous Linux, Chromium la demande à un
 //! service de Google, qui refuse sans clé et recevrait les réseaux Wi-Fi voisins.
 
-use super::fenetre;
 use super::instance::{Espace, instance};
+use super::{fenetre, habillage};
 use cef::*;
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
@@ -359,7 +359,7 @@ const CHOIX: [(&str, ContentSettingValues); 3] = [
 pub fn menu_du_site() -> Option<MenuModel> {
     let contexte = fenetre::contexte_actif()?;
     let page = fenetre::navigateur_actif().as_ref().and_then(page_de)?;
-    let menu = menu_model_create(Some(&mut MenuSite::new(page.clone())))?;
+    let menu = habillage::menu(&mut MenuSite::new(page.clone()))?;
     menu.add_item(-1, Some(&page.as_str().into()));
     menu.set_enabled(-1, 0);
     menu.add_separator();
@@ -371,6 +371,7 @@ pub fn menu_du_site() -> Option<MenuModel> {
         }
         let actuel = lire(&contexte, &page, &page, quoi);
         let sous_menu = menu.add_sub_menu(100 + i, Some(&quoi.nom.into()))?;
+        habillage::colorer_menu(&sous_menu);
         for (j, (nom, valeur)) in CHOIX.into_iter().enumerate() {
             // Une pop-up est bloquée ou permise, jamais demandée.
             if quoi.reglage == POPUPS.reglage && valeur == ContentSettingValues::ASK {
