@@ -218,12 +218,15 @@ wrap_scheme_handler_factory! {
             let permis = self.comptes && requete.resource_type() == ResourceType::MAIN_FRAME;
             let rendu = permis.then(|| {
                 let corps = corps(requete);
-                avec(|s| pages::repondre(s, &instance().racine, &methode, &url, &corps))
+                let ici = instance();
+                avec(|s| {
+                    pages::repondre(s, &ici.racine, ici.profil.as_deref(), &methode, &url, &corps)
+                })
             });
             let Some(rendu) = rendu.flatten().flatten() else {
                 // Sans la base, ou hors de Comptes, le hub sert encore à chercher.
                 let hub = methode == "GET" && suite(HUB, &url).is_some();
-                return hub.then(|| reponse(200, pages::hub(None, &[], "").as_bytes(), None)).flatten();
+                return hub.then(|| reponse(200, pages::hub(None, &[], None, "").as_bytes(), None)).flatten();
             };
             let vers = match rendu {
                 Reponse::Page(html) => return reponse(200, html.as_bytes(), None),

@@ -110,7 +110,6 @@ struct Interface {
     onglets: Panel,
     /// Place vide entre les onglets et les boutons de la fenêtre, pour la déplacer.
     vide: Panel,
-    compte: compte::Bouton,
     maximiser: LabelButton,
     /// Tout ce qui est sous les onglets.
     corps: Panel,
@@ -165,8 +164,6 @@ struct Etat {
     glisse: Option<glisser::Glisse>,
     /// Un menu de la barre est ouvert.
     menu: bool,
-    /// Un compte Google est connecté dans l'espace Comptes.
-    connecte: bool,
     comptes: Option<RequestContext>,
     /// Contexte gardé en mémoire : celui des onglets éphémères, ou de toute la fenêtre Tor.
     memoire: Option<RequestContext>,
@@ -225,10 +222,6 @@ enum Action {
     Profils,
     Reglages,
     MenuReglages,
-    Compte,
-    CompteGoogle,
-    AjouterCompte,
-    Deconnexion,
     Groupes,
     FinGroupe,
     Menu,
@@ -250,7 +243,7 @@ enum Action {
     FermerFenetre,
 }
 
-const TOUTES: [Action; 48] = [
+const TOUTES: [Action; 44] = [
     Action::NouvelOnglet,
     Action::NouvelEphemere,
     Action::FermerOnglet,
@@ -276,10 +269,6 @@ const TOUTES: [Action; 48] = [
     Action::Profils,
     Action::Reglages,
     Action::MenuReglages,
-    Action::Compte,
-    Action::CompteGoogle,
-    Action::AjouterCompte,
-    Action::Deconnexion,
     Action::Groupes,
     Action::FinGroupe,
     Action::Menu,
@@ -642,7 +631,7 @@ fn largeur_onglet() -> i32 {
         .iter()
         .map(|p| p.preferred_size().width + ESPACE)
         .sum();
-    let place = ui.fenetre.bounds().width - RESERVE_ONGLETS - ui.compte.largeur() - puces;
+    let place = ui.fenetre.bounds().width - RESERVE_ONGLETS - puces;
     (place / nombre.max(1) - ESPACE).clamp(32, 232)
 }
 
@@ -698,7 +687,6 @@ fn zone_de_deplacement(ui: &Interface) -> DraggableRegion {
 }
 
 fn ajuster_onglets(ui: &Interface) {
-    ui.compte.montrer(&ui.fenetre);
     groupes::ranger(ui);
     let cadres: Vec<_> = ETAT.with_borrow(|e| e.onglets.iter().map(|o| o.cadre.clone()).collect());
     for cadre in &cadres {
@@ -1402,9 +1390,9 @@ fn colorer() {
     } else {
         Icone::Agrandir
     };
-    let cadre = Teinte::Cadre;
-    habillage::peindre_icone(&ui.maximiser, icone, CONTROLE, cadre, Teinte::Encre);
-    ui.compte.colorer();
+    let (cadre, encre) = (Teinte::Cadre, Teinte::Encre);
+    let peinture = habillage::peinture_icone(&ui.maximiser, icone, CONTROLE, cadre, encre);
+    habillage::animer(std::slice::from_ref(&ui.maximiser), Rc::new(peinture));
     colorer_toujours(&ui);
     colorer_onglets();
 }
@@ -1451,26 +1439,46 @@ fn colorer_onglets() {
             right: 0,
         }));
         trait_groupe.set_background_color(groupe.unwrap_or(couleur(Teinte::Cadre)));
-        panneau.set_background_color(fond);
-        bouton.set_background_color(fond);
         bouton.set_enabled_text_colors(couleur(encre));
         let hauteur = if actif { 38 } else { 34 };
         // Le bas de l'onglet actif touche la barre : ses coins ronds sortent de l'image.
         let haute = if actif { hauteur + 20 } else { hauteur };
         let trajet = largeur >= ONGLET_REDUIT;
         let l = if trajet { 44 } else { 8 };
-        let mut formes = vec![(dessin::bout(true, l, haute, 10.), fond)];
-        if trajet {
-            let trace = couleur(if tor { Teinte::Tor } else { Teinte::Direct });
-            formes.extend(dessin::trajet(tor, 11., hauteur as f32 / 2., 25., trace));
-        }
         habillage::dimensionner(gauche, l, hauteur);
-        habillage::peindre(gauche, l, hauteur, couleur(Teinte::Cadre), &formes);
-        let bout = [(dessin::bout(false, 8, haute, 10.), fond)];
         habillage::dimensionner(droite, 8, hauteur);
-        habillage::peindre(droite, 8, hauteur, couleur(Teinte::Cadre), &bout);
-        habillage::peindre_icone(fermer, Icone::Croix, (24, 24), teinte, encre);
         fermer.set_visible((actif || largeur >= ONGLET_MINIMAL) as i32);
+        let parties = [
+            bouton.clone(),
+            gauche.clone(),
+            droite.clone(),
+            fermer.clone(),
+        ];
+        let panneau = panneau.clone();
+        let peinture = move |survol: f32, _appui: f32| {
+            let [bouton, gauche, droite, fermer] = &parties;
+            // L'onglet actif est déjà en avant.
+            let part = if actif { 0. } else { 0.5 * survol };
+            let fond = dessin::melanger(fond, couleur(Teinte::Survol), part);
+            panneau.set_background_color(fond);
+            bouton.set_background_color(fond);
+            let mut formes = vec![(dessin::bout(true, l, haute, 10.), fond)];
+            if trajet {
+                let trace = couleur(if tor { Teinte::Tor } else { Teinte::Direct });
+                formes.extend(dessin::trajet(tor, 11., hauteur as f32 / 2., 25., trace));
+            }
+            habillage::peindre(gauche, l, hauteur, couleur(Teinte::Cadre), &formes);
+            let bout = [(dessin::bout(false, 8, haute, 10.), fond)];
+            habillage::peindre(droite, 8, hauteur, couleur(Teinte::Cadre), &bout);
+            habillage::peindre_icone(fermer, Icone::Croix, (24, 24), fond, encre);
+        };
+        let parties = [
+            bouton.clone(),
+            gauche.clone(),
+            droite.clone(),
+            fermer.clone(),
+        ];
+        habillage::animer(&parties, Rc::new(peinture));
     }
 }
 
@@ -1560,7 +1568,8 @@ fn rafraichir() {
         )
     };
     let champ = Teinte::Champ;
-    habillage::peindre_icone(&ui.favori, etoile, ICONE, champ, encre);
+    let peinture = habillage::peinture_icone(&ui.favori, etoile, ICONE, champ, encre);
+    habillage::animer(std::slice::from_ref(&ui.favori), Rc::new(peinture));
     ui.favori.set_accessible_name(Some(&nom.into()));
     ui.favori.set_tooltip_text(Some(&nom.into()));
     // Ne pas effacer ce que l'utilisateur est en train de taper.
@@ -1778,10 +1787,6 @@ fn agir(action: Action) {
         Action::Profils => page_interne("profils"),
         Action::Reglages => page_interne("reglages"),
         Action::MenuReglages => ouvrir_menu_reglages(),
-        Action::Compte => compte::ouvrir(),
-        Action::CompteGoogle => compte::aller("https://myaccount.google.com/"),
-        Action::AjouterCompte => compte::aller("https://accounts.google.com/AddSession"),
-        Action::Deconnexion => compte::aller("https://accounts.google.com/Logout"),
         Action::Groupes => groupes::ouvrir_menu(),
         Action::FinGroupe => {
             groupes::finir_edition();
@@ -2984,10 +2989,24 @@ fn pastille(
     let disposition = rangee(&panneau, Insets::default(), 0)?;
     let largeur = hauteur / 2;
     let [gauche, droite] = embouts;
-    habillage.fond(&panneau, plein);
-    habillage.bout(&gauche, true, (largeur, hauteur), plein, autour);
-    habillage.bout(&droite, false, (largeur, hauteur), plein, autour);
-    habillage.texte(bouton, plein, encre);
+    for bout in [&gauche, &droite] {
+        habillage::dimensionner(bout, largeur, hauteur);
+    }
+    let parties = [bouton.clone(), gauche.clone(), droite.clone()];
+    let fond = panneau.clone();
+    habillage.anime(&[bouton, &gauche, &droite], move |survol, appui| {
+        let [bouton, gauche, droite] = &parties;
+        let couleur =
+            habillage::vivante(THEME[plein as usize], THEME[encre as usize], survol, appui);
+        fond.set_background_color(couleur);
+        bouton.set_background_color(couleur);
+        bouton.set_enabled_text_colors(THEME[encre as usize]);
+        for (bout, a_gauche) in [(gauche, true), (droite, false)] {
+            let forme = dessin::bout(a_gauche, largeur, hauteur, largeur as f32);
+            let autour = THEME[autour as usize];
+            habillage::peindre(bout, largeur, hauteur, autour, &[(forme, couleur)]);
+        }
+    });
     bouton.set_insets(Some(&Insets::default()));
     bouton.set_minimum_size(Some(&Size {
         width: 0,
@@ -3165,7 +3184,6 @@ fn construire(fenetre: &Window) -> Option<Interface> {
     barre_onglets.add_child_view(Some(&mut View::from(&vide)));
     // Trop d'onglets débordent dans leur rangée, sans pousser les boutons de la fenêtre.
     disposition.set_flex_for_view(Some(&mut vue_onglets), 1);
-    let compte = compte::Bouton::construire(h, &barre_onglets)?;
     let controle = |nom: &str, action| {
         let bouton = bouton_action("", nom, action)?;
         habillage::dimensionner(&bouton, CONTROLE.0, CONTROLE.1);
@@ -3220,20 +3238,6 @@ fn construire(fenetre: &Window) -> Option<Interface> {
         (Teinte::FondDirect, Teinte::Direct)
     };
     let puce = embout(BoutonSite::new(), nom_espace, 0)?;
-    h.image(&puce, (58, HAUTEUR_CHAMP), barre, move || {
-        let rayon = HAUTEUR_CHAMP as f32 / 2.;
-        let encre = THEME[encre_puce as usize];
-        let puce = dessin::Forme::Rond(5., 5., 200., HAUTEUR_CHAMP as f32 - 10., rayon - 5.);
-        let mut formes = vec![
-            (
-                dessin::bout(true, 58, HAUTEUR_CHAMP, rayon),
-                THEME[champ as usize],
-            ),
-            (puce, THEME[fond_puce as usize]),
-        ];
-        formes.extend(dessin::trajet(tor, 15., rayon, 32., encre));
-        formes
-    });
     let espace = label_button_create(Some(&mut BoutonSite::new()), None)?;
     espace.set_accessible_name(Some(&nom_espace.into()));
     espace.set_tooltip_text(Some(&nom_espace.into()));
@@ -3245,15 +3249,28 @@ fn construire(fenetre: &Window) -> Option<Interface> {
         width: 0,
         height: haut_puce,
     }));
-    h.texte(&espace, fond_puce, encre_puce);
     let bout_puce = embout(BoutonSite::new(), nom_espace, 0)?;
-    h.bout(
-        &bout_puce,
-        false,
-        (haut_puce / 2, haut_puce),
-        fond_puce,
-        champ,
-    );
+    habillage::dimensionner(&puce, 58, HAUTEUR_CHAMP);
+    habillage::dimensionner(&bout_puce, haut_puce / 2, haut_puce);
+    let parties = [espace.clone(), puce.clone(), bout_puce.clone()];
+    h.anime(&[&espace, &puce, &bout_puce], move |survol, appui| {
+        let [espace, puce, bout_puce] = &parties;
+        let [champ, barre, encre] = [champ, barre, encre_puce].map(|t| THEME[t as usize]);
+        let couleur = habillage::vivante(THEME[fond_puce as usize], encre, survol, appui);
+        espace.set_background_color(couleur);
+        espace.set_enabled_text_colors(encre);
+        let rayon = HAUTEUR_CHAMP as f32 / 2.;
+        let forme = dessin::Forme::Rond(5., 5., 200., HAUTEUR_CHAMP as f32 - 10., rayon - 5.);
+        let mut formes = vec![
+            (dessin::bout(true, 58, HAUTEUR_CHAMP, rayon), champ),
+            (forme, couleur),
+        ];
+        formes.extend(dessin::trajet(tor, 15., rayon, 32., encre));
+        habillage::peindre(puce, 58, HAUTEUR_CHAMP, barre, &formes);
+        let (l, h) = (haut_puce / 2, haut_puce);
+        let forme = dessin::bout(false, l, h, l as f32);
+        habillage::peindre(bout_puce, l, h, champ, &[(forme, couleur)]);
+    });
     let adresse = textfield_create(Some(&mut DelegueAdresse::new()))?;
     adresse.set_accessible_name(Some(&"Adresse ou recherche".into()));
     adresse.set_placeholder_text(Some(&"Adresse ou recherche DuckDuckGo".into()));
@@ -3535,7 +3552,6 @@ fn construire(fenetre: &Window) -> Option<Interface> {
         barre_onglets,
         onglets,
         vide,
-        compte,
         maximiser,
         corps,
         barre_outils,
@@ -3683,6 +3699,7 @@ wrap_window_delegate! {
             veille::arreter();
             greffe::arreter();
             assistant::fenetre_fermee();
+            habillage::oublier();
             dessin::oublier();
             if vide {
                 quit_message_loop();
@@ -3820,6 +3837,12 @@ wrap_button_delegate! {
     impl ViewDelegate {}
 
     impl ButtonDelegate {
+        fn on_button_state_changed(&self, bouton: Option<&mut Button>) {
+            let Some(bouton) = bouton else { return };
+            habillage::reagir(Some(&mut *bouton));
+            glisser::enfonce(bouton);
+        }
+
         fn on_button_pressed(&self, bouton: Option<&mut Button>) {
             let Some(bouton) = bouton.filter(|_| !glisser::clic_avale()) else { return };
             let id = bouton.id();
@@ -3836,12 +3859,6 @@ wrap_button_delegate! {
                 ETAT.with_borrow_mut(|e| e.fermeture = false);
                 activer(indice);
                 focus_page();
-            }
-        }
-
-        fn on_button_state_changed(&self, bouton: Option<&mut Button>) {
-            if let Some(bouton) = bouton {
-                glisser::enfonce(bouton);
             }
         }
     }
@@ -3873,6 +3890,10 @@ wrap_button_delegate! {
     impl ViewDelegate {}
 
     impl ButtonDelegate {
+        fn on_button_state_changed(&self, bouton: Option<&mut Button>) {
+            habillage::reagir(bouton);
+        }
+
         fn on_button_pressed(&self, bouton: Option<&mut Button>) {
             let Some(bouton) = bouton else { return };
             let mut vue = View::from(&*bouton);
@@ -3940,6 +3961,10 @@ wrap_button_delegate! {
     impl ViewDelegate {}
 
     impl ButtonDelegate {
+        fn on_button_state_changed(&self, bouton: Option<&mut Button>) {
+            habillage::reagir(bouton);
+        }
+
         fn on_button_pressed(&self, _bouton: Option<&mut Button>) {
             permissions::repondre(self.reponse);
         }
@@ -3952,6 +3977,10 @@ wrap_button_delegate! {
     impl ViewDelegate {}
 
     impl ButtonDelegate {
+        fn on_button_state_changed(&self, bouton: Option<&mut Button>) {
+            habillage::reagir(bouton);
+        }
+
         fn on_button_pressed(&self, bouton: Option<&mut Button>) {
             let (Some(ui), Some(bouton)) = (interface(), bouton) else { return };
             let cadre = bouton.bounds_in_screen();

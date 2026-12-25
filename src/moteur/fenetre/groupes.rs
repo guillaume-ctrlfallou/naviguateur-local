@@ -75,7 +75,19 @@ impl Groupes {
 
 impl Poignees {
     pub fn colorer(&self) {
-        let (plein, encre) = (dessin::GROUPES[self.couleur].1, dessin::SUR_GROUPE);
+        let poignees = self.clone();
+        let parties = [
+            self.bouton.clone(),
+            self.bouts[0].clone(),
+            self.bouts[1].clone(),
+        ];
+        let peinture = move |survol, appui| poignees.peindre(survol, appui);
+        habillage::animer(&parties, Rc::new(peinture));
+    }
+
+    fn peindre(&self, survol: f32, appui: f32) {
+        let encre = dessin::SUR_GROUPE;
+        let plein = habillage::vivante(dessin::GROUPES[self.couleur].1, encre, survol, appui);
         self.puce.set_background_color(plein);
         self.bouton.set_background_color(plein);
         self.bouton.set_enabled_text_colors(encre);
