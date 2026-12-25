@@ -7,6 +7,7 @@ use crate::pages::{self, Reponse};
 use crate::stockage::Stockage;
 use cef::*;
 use std::sync::{Arc, Mutex};
+use url::form_urlencoded::parse;
 use wrapper::stream_resource_handler::StreamResourceHandler;
 
 static STOCKAGE: Mutex<Option<Stockage>> = Mutex::new(None);
@@ -30,6 +31,27 @@ pub fn avec<T>(action: impl FnOnce(&Stockage) -> rusqlite::Result<T>) -> Option<
     action(garde.as_ref()?)
         .inspect_err(|erreur| eprintln!("Base de navigation : {erreur}"))
         .ok()
+}
+
+/// Ce qui suit cet accueil dans l'adresse : rien, ou une requête.
+fn suite<'a>(accueil: &str, url: &'a str) -> Option<&'a str> {
+    let suite = url.strip_prefix(accueil)?;
+    (suite.is_empty() || suite.starts_with('?')).then_some(suite)
+}
+
+/// Ce que l'utilisateur a tapé dans la barre de recherche d'un accueil. Un site ne peut pas s'en
+/// servir : la page affichée doit être un accueil.
+pub fn saisie_au_centre(affichee: &str, cible: &str) -> Option<String> {
+    let accueil = |url| {
+        [HUB, HUB_EPHEMERE, HUB_TOR]
+            .iter()
+            .find_map(|a| suite(a, url))
+    };
+    accueil(affichee)?;
+    let requete = accueil(cible)?.strip_prefix('?')?;
+    let (_, saisie) = parse(requete.as_bytes()).find(|p| p.0 == "q")?;
+    let saisie = saisie.trim();
+    (!saisie.is_empty()).then(|| saisie.into())
 }
 
 fn corps(requete: &Request) -> Vec<u8> {
@@ -168,23 +190,12 @@ wrap_scheme_handler_factory! {
             let requete = requete?;
             let url = CefString::from(&requete.url()).to_string();
             match url.as_str() {
-                HUB => {
-                    let favoris = self.comptes.then(|| avec(pages::favoris_du_hub)).flatten();
-                    let liste = favoris
-                        .filter(|liste| !liste.is_empty())
-                        .map(|liste| format!("<h2>Favoris</h2>\n<ul class=\"pastilles\">\n{liste}</ul>"))
-                        .unwrap_or_default();
-                    let hub = include_str!("hub.html")
-                        .replace("/*commun*/", pages::STYLE)
-                        .replace("<!--favoris-->", &liste);
-                    return reponse(200, hub.as_bytes(), None);
-                }
-                HUB_EPHEMERE => {
-                    let page = include_str!("ephemere.html").replace("/*commun*/", pages::STYLE);
+                _ if suite(HUB_EPHEMERE, &url).is_some() => {
+                    let page = pages::accueil(include_str!("ephemere.html"), HUB_EPHEMERE);
                     return reponse(200, page.as_bytes(), None);
                 }
-                HUB_TOR => {
-                    let page = include_str!("tor.html").replace("/*commun*/", pages::STYLE);
+                _ if suite(HUB_TOR, &url).is_some() => {
+                    let page = pages::accueil(include_str!("tor.html"), HUB_TOR);
                     return reponse(200, page.as_bytes(), None);
                 }
                 _ if url.starts_with(danger::PAGE) => {
@@ -202,13 +213,22 @@ wrap_scheme_handler_factory! {
                 }
                 _ => {}
             }
-            // Un site peut rediriger un de ses cadres jusqu'ici.
-            if !self.comptes || requete.resource_type() != ResourceType::MAIN_FRAME {
-                return None;
-            }
             let methode = CefString::from(&requete.method()).to_string();
-            let corps = corps(requete);
-            let vers = match avec(|s| pages::repondre(s, &instance().racine, &methode, &url, &corps))?? {
+            // Un site peut rediriger un de ses cadres jusqu'ici.
+            let permis = self.comptes && requete.resource_type() == ResourceType::MAIN_FRAME;
+            let rendu = permis.then(|| {
+                let corps = corps(requete);
+                let ici = instance();
+                avec(|s| {
+                    pages::repondre(s, &ici.racine, ici.profil.as_deref(), &methode, &url, &corps)
+                })
+            });
+            let Some(rendu) = rendu.flatten().flatten() else {
+                // Sans la base, ou hors de Comptes, le hub sert encore à chercher.
+                let hub = methode == "GET" && suite(HUB, &url).is_some();
+                return hub.then(|| reponse(200, pages::hub(None, None, "").as_bytes(), None)).flatten();
+            };
+            let vers = match rendu {
                 Reponse::Page(html) => return reponse(200, html.as_bytes(), None),
                 Reponse::Redirection(vers) => vers,
                 Reponse::MotsDePasse { jeton } => {
@@ -238,6 +258,41 @@ wrap_scheme_handler_factory! {
                 }
             };
             reponse(303, b" ", Some(vers))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saisie_depuis_un_accueil_seulement() {
+        for (affichee, cible, attendu) in [
+            (
+                HUB,
+                "naviguateur://hub/?q=m%C3%A9t%C3%A9o+paris+",
+                Some("météo paris"),
+            ),
+            (HUB_TOR, "naviguateur://tor/?q=a%2Bb.fr", Some("a+b.fr")),
+            (
+                "naviguateur://ephemere/?q=x",
+                "naviguateur://ephemere/?q=y",
+                Some("y"),
+            ),
+            (HUB, "naviguateur://hub/?q=+", None),
+            (HUB, HUB, None),
+            (HUB, "naviguateur://historique/?q=a", None),
+            ("naviguateur://historique/", "naviguateur://hub/?q=a", None),
+            ("naviguateur://hub/x", "naviguateur://hub/?q=a", None),
+            ("https://pirate.fr/", "naviguateur://hub/?q=a", None),
+            ("", "naviguateur://hub/?q=a", None),
+        ] {
+            assert_eq!(
+                saisie_au_centre(affichee, cible).as_deref(),
+                attendu,
+                "{cible}"
+            );
         }
     }
 }

@@ -10,12 +10,12 @@ Synthèse du plan technique du 24 décembre 2026. Les protos 1 et 2 sont codés 
 | **Comptes** | Direct | Conservée | Services connectés depuis le hub : YouTube, Gmail, etc. |
 | **Direct sans compte** | Direct | Effacée | Sites qui refusent Tor, seulement à la demande |
 
-- Le hub est la page de nouvel onglet. « Connecter Google » y ouvre la vraie page de Google dans l'espace Comptes. Le navigateur garde la session, jamais le mot de passe.
+- Le hub est la page de nouvel onglet : recherche au centre et tableau de bord de sites (voir « Hub, compte et groupes »). La connexion Google se fait sur la vraie page de Google, dans l'espace Comptes. Le navigateur garde la session, jamais le mot de passe.
 - Tor et le direct tournent dans deux instances séparées du moteur, avec des dossiers de données distincts.
 - L'interface affiche « Routé par Tor », pas « anonyme ».
 - Une seule fenêtre réunit les onglets Comptes, éphémères et Tor (voir « Une fenêtre, deux moteurs »). Le navigateur s'ouvre sur le hub, une page locale.
 
-- **Tor par défaut :** une recherche, une adresse tapée ou un lien venu d'un autre programme part sous Tor. Restent en direct les services Google, Netflix, les sites autorisés, les appareils du réseau local (Tor ne peut pas les joindre) et une autre page du site déjà affiché. Pour un site qui refuse Tor, « + Direct » ouvre un onglet où tout ce qu'on tape reste en direct. Un favori s'ouvre dans l'espace où il a été gardé.
+- **Tor par défaut :** une recherche, une adresse tapée ou un lien venu d'un autre programme part sous Tor. Restent en direct les services Google, Netflix, les sites autorisés, les appareils du réseau local (Tor ne peut pas les joindre) et une autre page du site déjà affiché. Pour un site qui refuse Tor, « + Direct » ouvre un onglet où tout ce qu'on tape reste en direct. Un site du tableau de bord s'ouvre avec la connexion choisie pour lui : Tor par défaut, ou directe.
 
 ## Passer de Tor à Comptes
 
@@ -23,7 +23,7 @@ La décision se prend avant l'envoi de la moindre requête.
 
 | Situation | Comportement |
 |---|---|
-| YouTube ouvert depuis le hub, un favori ou la barre d'adresse | Direct, sans question |
+| YouTube ouvert depuis le hub ou la barre d'adresse | Direct, sans question |
 | Clic sur un lien YouTube dans une page Tor | Question la première fois, puis réglage choisi : demander, compte ou Tor |
 | Page Tor qui redirige seule vers YouTube | Toujours une question, même en mode automatique. Sauf si elle le fait juste après un clic : Chromium ne distingue pas les deux |
 | Sortie de YouTube vers un autre site | Nouvel onglet Tor, sans indiquer la page d'origine |
@@ -64,6 +64,21 @@ L'instance Comptes tient la fenêtre et la barre d'onglets. Elle lance l'instanc
 - **Linux :** la fenêtre Tor devient une fenêtre enfant X11. Le clavier passe par un relais, car le gestionnaire de fenêtres le redonne à la fenêtre commune à chaque clic, ce qui refermait les menus de la page Tor. Essayé avec Mutter (X11 et Wayland), KWin, Xfwm, Metacity et Openbox.
 - **Wayland :** il ne permet pas d'afficher la fenêtre d'un autre processus. Le navigateur passe donc par XWayland, présent par défaut sur GNOME et KDE. Contrepartie : le système n'isole pas les frappes entre les applications X11, comme sous X11. Sans XWayland, Tor s'ouvre dans sa propre fenêtre.
 
+## Hub, compte et groupes
+
+| Élément | Règle | Raison |
+|---|---|---|
+| Recherche du hub | La saisie est traitée comme dans la barre d'adresse : Tor, sauf service, site autorisé ou réseau local | Une seule règle à connaître et à essayer |
+| Tableau de bord | Ajouter, modifier, déplacer, retirer : des formulaires, dans des popovers, avec le jeton. L'étoile de la barre y ajoute la page. Il remplace `naviguateur://favoris/` | Un seul endroit pour les sites gardés, sans qu'aucune action dépende d'un script |
+| « + » et Ctrl+T | Ouvrent toujours le hub dans la fenêtre commune, même depuis un onglet Tor. Ce qu'on y tape part sous Tor | Un seul nouvel onglet, sans perdre Tor par défaut |
+| Menu Réglages | Historique, téléchargements, mots de passe, profils, Claude et réglages, en haut à droite | Le hub reste réservé à la recherche et aux sites |
+| Boutons | Survol, enfoncement et retour dessinés par nous, en une centaine de millisecondes. Un clic ne prend pas le clavier ; la touche Tab s'arrête sur chaque bouton | Choix de Guillaume. Chromium entoure d'un cadre carré tout bouton qui a le clavier |
+| Fond | Uni au repos. Des carrés s'allument autour de la souris puis s'éteignent, rouges, violets sous Tor : hub, accueils Tor et éphémère, réglages et autres pages. Pas sur l'alerte de site dangereux ni l'avis de Netflix. Sans souris, ou si le système demande moins d'animations, rien ne s'allume | Choix de Guillaume. C'est le seul script des pages internes : voir « Pages internes » |
+| Compte | En haut à droite du hub, dans la page : le profil, puis « Se connecter ». Avec un cookie `SID` ou `__Secure-1PSID` sur `.google.com` dans l'espace Comptes : un avatar et un menu en popover (gérer, ajouter un compte, profils, se déconnecter). Rien dans la barre d'onglets | Seule la présence du cookie est regardée. Ni nom ni photo du compte : rien à demander à Google, rien à garder. Le cookie peut être périmé côté Google |
+| Groupes | Bouton « groupes », puce de couleur avec nom, clic pour replier, menu par les trois points de la puce | CEF Views n'annonce pas le clic droit |
+| Groupes au démarrage | Les onglets de Comptes d'un groupe sont rouverts repliés et en veille. Ceux de Tor et les éphémères ne sont **jamais** écrits | Rien n'est chargé sans geste, et Tor comme l'éphémère ne laissent pas de trace |
+| Couleurs | Toujours sombre : noir violacé, rouge vif pour le direct, violet pour Tor. `force-dark-mode` le dit aussi aux menus, donc aux sites | Choix de Guillaume : un style proche d'Opera GX. Sans ce drapeau, le tour des menus suit le thème du système. Tous les utilisateurs annoncent ainsi le même thème |
+
 ## Netflix : le moteur d'Edge
 
 Le moteur de CEF ne lit pas Netflix : il n'a ni H.264, ni AAC, ni Widevine signé. Sous Windows, un onglet de Comptes qui va sur `netflix.com` l'affiche donc avec WebView2, le moteur d'Edge livré avec Windows 11. Choix de Guillaume le 24 décembre 2026, après un essai réussi avec son compte.
@@ -89,7 +104,7 @@ Le moteur de CEF ne lit pas Netflix : il n'a ni H.264, ni AAC, ni Widevine sign�
 | Règles par site | Pop-ups, caméra, cookies, protections | Règle explicite, puis profil, puis défaut |
 | Blocage de contenu | Décision par requête | Aucune résolution DNS propre |
 | Ressources | Mesure, mise en veille | Ne touche à aucune protection |
-| Stockage | Historique, favoris, réglages | Une base par profil, migrations testées |
+| Stockage | Historique, tableau de bord, groupes, réglages | Une base par profil, migrations testées |
 
 ## Technologies
 
@@ -97,7 +112,7 @@ Le moteur de CEF ne lit pas Netflix : il n'a ni H.264, ni AAC, ni Widevine sign�
 |---|---|---|
 | Moteur | CEF, canal Extended (156) | Utilisé au proto 1 |
 | Bindings | [cef-rs](https://github.com/tauri-apps/cef-rs), version figée | Utilisé au proto 1 |
-| Interface | Fenêtre CEF Views sans cadre, style Alloy, commandes natives. Les onglets remplacent la barre de titre. CEF Views n'a pas de coins ronds : ceux des boutons et les icônes sont des images calculées par `dessin.rs`, plutôt qu'une barre en HTML, qui demanderait du script et donnerait à une page l'accès aux commandes. Le hub, les favoris, l'historique, les téléchargements et les réglages sont des pages locales sans script | Utilisé |
+| Interface | Fenêtre CEF Views sans cadre, style Alloy, commandes natives. Les onglets remplacent la barre de titre. CEF Views n'a pas de coins ronds : ceux des boutons et les icônes sont des images calculées par `dessin.rs`, plutôt qu'une barre en HTML, qui demanderait du script et donnerait à une page l'accès aux commandes. Le hub, l'historique, les téléchargements et les réglages sont des pages locales, sans autre script que leur fond décoratif | Utilisé |
 | Stockage | SQLite via rusqlite, pour l'espace Comptes seul | Utilisé en V1. Sa version suit celle d'Arti : les deux lient la même bibliothèque SQLite |
 | Blocage | [adblock-rust](https://github.com/brave/adblock-rust) (MPL-2.0), listes EasyList et EasyPrivacy épinglées dans `listes.json` | Utilisé. Listes [au choix en GPL 3 ou CC BY-SA 3.0](https://easylist.to/pages/licence.html), donc livrables avec attribution |
 | Client Tor | [Arti](https://arti.torproject.org/FAQs) dans un programme à part, `tor/` | Utilisé au proto 2 |
@@ -204,8 +219,18 @@ Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mise
 
 ## Fonctions courantes (V1)
 
-- **Pages internes :** `naviguateur://favoris/`, `historique/`, `telechargements/` et `reglages/` sont rendues en Rust, sans script. Les actions sont des formulaires. Un site ne peut ni les lire, ni les afficher chez lui, ni leur envoyer un formulaire : chacun porte un jeton secret, car une redirection 307 passe la barrière de Chromium (essai de bout en bout). Les onglets éphémères et la fenêtre Tor n'y ont pas accès.
-- **Ce qui est écrit :** la base n'est ouverte que par la fenêtre Comptes. Un onglet éphémère n'y laisse rien. L'historique propre à Chromium est coupé, et son fichier est supprimé à l'arrêt. « Effacer l'historique » ne touche ni les cookies ni le cache.
+- **Pages internes :** `naviguateur://hub/`, `historique/`, `telechargements/` et `reglages/` sont rendues en Rust. Les actions sont des formulaires. Le seul script autorisé est celui du fond, `src/moteur/grille.js` : la CSP porte son empreinte SHA-256 (`script-src 'sha256-…'`), sans `'unsafe-inline'`. L'empreinte suffit, car le moteur n'exécute que ce texte exact : un titre ou un nom de site mal échappé ne pourrait ajouter ni un script ni un gestionnaire `onclick`. Aucune donnée n'est insérée dans le script, qui lit sa couleur dans une variable CSS. S'il change sans son empreinte, il ne tourne plus et un essai de bout en bout échoue. Un site ne peut ni les lire, ni les afficher chez lui, ni leur envoyer un formulaire : chacun porte un jeton secret, car une redirection 307 passe la barrière de Chromium (essai de bout en bout). Les onglets éphémères et la fenêtre Tor n'y ont pas accès.
+- **Ce qui est écrit :** la base `navigation.sqlite` n'est ouverte que par la fenêtre Comptes. Ni un onglet éphémère ni un onglet Tor n'y laisse rien. Elle garde :
+
+  | Table | Contenu |
+  |---|---|
+  | `visites` | Adresse, titre et date des pages de Comptes |
+  | `favoris` | Les sites du tableau de bord : adresse, titre, connexion choisie, icône si le site a été visité dans Comptes |
+  | `telechargements` | Chemin, adresse, date, interruption |
+  | `groupes` | Nom et couleur |
+  | `onglets_groupes` | Groupe, adresse, titre et connexion des onglets de Comptes groupés |
+
+  L'historique propre à Chromium est coupé, et son fichier est supprimé à l'arrêt. « Effacer l'historique » ne touche ni les cookies, ni le cache, ni le tableau de bord, ni les groupes.
 - **Profils :** un profil est un dossier de données entier (`profils/1`, etc.), avec ses propres fenêtres Comptes et Tor, donc un navigateur séparé. Aucun code de séparation n'est à maintenir, au prix de la mémoire d'une instance de plus par profil ouvert. Un verrou dans le dossier dit que le profil est ouvert : il ne peut alors pas être effacé. Un profil ne protège pas d'une autre personne qui utilise la même session de l'ordinateur.
 - **Réglages par service :** YouTube, les autres services Google et Netflix peuvent avoir chacun leur choix (demander, Comptes, Tor). Sinon, ils suivent le réglage général. « Toujours » ne vaut que pour le service du lien.
 - **Sites dangereux :** avant chaque navigation, le nom du site est cherché dans une liste publique gardée sur le PC. S'il y figure, un avertissement remplace la page et rien n'est envoyé au site. « Ouvrir quand même » vaut jusqu'à la fermeture du navigateur, et porte un jeton secret pour qu'un site ne puisse pas s'en servir. La liste est [Threat Intelligence Feeds de HaGeZi](https://github.com/hagezi/dns-blocklists) (GPL-3.0, 871 159 noms, refaite trois fois par jour), téléchargée par le navigateur et non livrée avec lui.
@@ -214,7 +239,13 @@ Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mise
   - **Écarté :** Safe Browsing de Google, plus complet sans doute, mais qui demande une clé et envoie des empreintes partielles à Google.
 - **Permissions :** la seule source de vérité est le réglage par site de Chromium. Sont demandés : caméra, micro, notifications, lecture du presse-papiers, téléchargements multiples et pop-ups. Une réponse se change dans le menu du site, à gauche de l'adresse. Sous Tor, tout est refusé sauf les pop-ups. Une caméra ou un micro accordés à un cadre intégré ne valent que pour cette fois.
 - **Refusés sans demander :** la position (Chromium la demande à Google, qui refuse sans clé, et lui enverrait les réseaux Wi-Fi proches) et le partage d'écran (pas encore d'écran pour choisir la fenêtre).
-- **Veille des onglets :** après 30 minutes par défaut, la page est détruite et l'onglet reste. Au retour, elle se recharge dans le même contexte. Le style Alloy n'offre pas la mise en veille de Chrome, qui garde l'état : le défilement, « Suivant » et le `sessionStorage` sont perdus. Restent éveillés : l'onglet affiché, ceux qui jouent un média, utilisent la caméra ou le micro, contiennent une saisie ou un téléchargement, préviennent avant leur fermeture (`beforeunload`), et ceux reliés à une pop-up.
+- **Veille des onglets :** la page est détruite et l'onglet reste. Au retour, elle se recharge dans le même contexte, à la même place, avec ses boutons « Retour » et « Suivant ». Le style Alloy n'offre pas la mise en veille de Chrome.
+  - **Quand :** l'onglet affiché et les deux derniers vus attendent le délai choisi (30 minutes par défaut). Les autres s'endorment après 5 minutes. Quand il reste moins d'un dixième de la mémoire du PC, tous les onglets cachés s'endorment après 1 minute. « Jamais » coupe tout. Comptes et Tor comptent chacun leurs onglets.
+  - **Restent éveillés :** ceux qui jouent un média, utilisent la caméra ou le micro, contiennent une saisie ou un téléchargement, préviennent avant leur fermeture (`beforeunload`), et ceux reliés à une pop-up.
+  - **Perdus :** le `sessionStorage`, et la position dans un bloc qui défile à l'intérieur de la page. La position et les pages d'avant et d'après ne sont gardées qu'en mémoire, jamais sur le disque.
+  - **Mesure** (`tests-e2e/memoire.mjs`, 25 décembre 2026, 8 onglets d'applications web, délai raccourci) : sous Linux, 1 232 Mo tous éveillés, 649 Mo avec trois éveillés. Sous Windows Server 2025, 656 puis 221 Mo, contre 753 Mo pour Chrome sans veille. Tout est mesuré sans carte graphique. Windows ne compte que la mémoire privée, donc les deux systèmes ne se comparent pas entre eux.
+  - **Écarté, un seul processus par site** (`process-per-site`) : 8 onglets du même site passent de 1 226 à 975 Mo sans veille. Avec la veille, il ne reste rien à gagner (676 Mo après 45 secondes, contre 642 sans l'option), et le plantage d'un onglet fermerait les autres.
+  - **Écarté, le nettoyage forcé des onglets cachés :** environ 4 % sur 8 onglets, donc une dizaine de Mo sur les deux qui restent éveillés. Le gel de la page couperait en plus ses minuteries et ses notifications.
 - **Téléchargements :** l'emplacement est toujours demandé. Un téléchargement s'arrête quand son onglet se ferme, donc cette fermeture se confirme en fermant deux fois.
 
 ## Mises à jour signées

@@ -8,18 +8,22 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { setTimeout as attendre } from "node:timers/promises";
-import { DELAI, Session, WINDOWS, clavier, executer, jusqua, lancer, portLibre, portOuvert, relier, rendusConfines, temporaire } from "./outils.mjs";
+import { DELAI, Session, WINDOWS, clavier, executer, jusqua, lancer, lances, portLibre, portOuvert, relier, rendusConfines, temporaire } from "./outils.mjs";
 import { Publication } from "./tuf.mjs";
 
 const essais = [];
 // Ceux qui demandent le clavier, passés un par un.
 const seuls = [];
-const TOUCHES = { "ctrl+shift+l": "^+l", "ctrl+shift+s": "^+s", "ctrl+Tab": "^{TAB}", Tab: "{TAB}", Return: "{ENTER}" };
+const TOUCHES = { "ctrl+t": "^t", "ctrl+shift+l": "^+l", "ctrl+shift+s": "^+s", "ctrl+Tab": "^{TAB}", Tab: "{TAB}", Return: "{ENTER}", Down: "{DOWN}", Escape: "{ESC}", "ctrl+l": "^l", "alt+Left": "%{LEFT}", "alt+Right": "%{RIGHT}" };
 const essai = (nom, corps) => essais.push([nom, corps]);
 
 const serveur = http.createServer((req, res) => {
   if (req.url.startsWith("/renvoi-")) {
     res.writeHead(Number(req.url.slice(8)), { Location: "naviguateur://historique/" }).end();
+    return;
+  }
+  if (req.url === "/hub-307") {
+    res.writeHead(307, { Location: "naviguateur://hub/" }).end();
     return;
   }
   if (req.url === "/vers-piege") {
@@ -33,6 +37,7 @@ const serveur = http.createServer((req, res) => {
   if (req.url === "/pose") res.setHeader("Set-Cookie", "session=oui; Max-Age=3600; SameSite=Lax");
   if (req.url.startsWith("/fichier")) res.setHeader("Content-Disposition", `attachment; filename=${path.basename(req.url)}.bin`);
   res.setHeader("Content-Type", "text/html; charset=utf-8");
+  if (req.url.startsWith("/long")) return res.end("<title>Longue</title><p style='height:5000px'>");
   res.end(`<title>Essai</title><p>${req.headers.cookie ?? "aucun cookie"}`);
 });
 await new Promise((ok) => serveur.listen(0, "127.0.0.1", ok));
@@ -49,17 +54,123 @@ if (premier === "--refus") {
     assert.match(p.erreurs, /sandbox/i);
   });
 } else {
-  essai("le hub s'ouvre, sans script, et un site ne peut pas l'atteindre", async () => {
+  essai("le hub s'ouvre, avec le seul script du fond, et un site ne peut pas l'atteindre", async () => {
     const s = await Session.ouvrir(premier, temporaire());
     const hub = await s.page("naviguateur://hub/");
-    assert.match(await hub.evaluer("document.body.innerText"), /Connecter Google/);
-    assert.equal(await hub.evaluer("document.scripts.length"), 0);
+    assert(await hub.evaluer("!!document.querySelector('form[role=search] input[name=q]')"), "barre de recherche au centre");
+    assert.doesNotMatch(await hub.evaluer("document.body.innerText"), /Connecter Google/);
+    assert.equal(await hub.evaluer("document.scripts.length"), 1);
     await hub.envoyer("Page.navigate", { url: `${SITE}/` });
     const site = await s.page(SITE);
     await site.evaluer("location.href = 'naviguateur://hub/'", true);
     await attendre(1000);
     assert((await s.pages()).every((c) => c.url.startsWith(SITE)), "navigation vers le hub refusée");
     await s.quitter();
+  });
+
+  // Échoue si `grille.js` change sans son empreinte dans `pages.rs` : la CSP refuse alors le script.
+  essai("le fond des pages internes s'allume sous la souris, et aucun autre script n'y tourne", async () => {
+    const s = await Session.ouvrir(premier, temporaire());
+    let page = await s.page("naviguateur://hub/");
+    assert(await page.evaluer("!!document.querySelector('header a[href=\"https://accounts.google.com/\"]')"), "bouton de connexion du hub");
+    for (const url of ["naviguateur://hub/", "naviguateur://reglages/"]) {
+      await page.envoyer("Page.navigate", { url });
+      page = await s.page(url);
+      assert.equal(await page.evaluer("typeof organicGrid"), "function", `script du fond accepté sur ${url}`);
+      // Sans souris sur la machine d'essai, le fond reste volontairement éteint.
+      if (await page.evaluer("matchMedia('(hover:hover)').matches && !matchMedia('(prefers-reduced-motion:reduce)').matches")) {
+        let x = 100;
+        await jusqua(`fond allumé sur ${url}`, async () => {
+          await page.envoyer("Page.bringToFront");
+          await page.envoyer("Input.dispatchMouseEvent", { type: "mouseMoved", x: (x = (x + 40) % 400), y: 120 });
+          return page.evaluer("(() => { const c = document.querySelector('.grille canvas'); return c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some(Boolean); })()");
+        });
+      } else console.log("  fond non allumé : ni souris ni animations sur cette machine");
+      const intrus = await page.evaluer(`(() => { const s = document.createElement("script"); s.textContent = "window.intrus = 1"; document.body.append(s);
+        const b = document.createElement("b"); b.setAttribute("onclick", "window.intrus = 2"); document.body.append(b); b.click(); return window.intrus ?? "aucun"; })()`);
+      assert.equal(intrus, "aucun", `script ajouté refusé sur ${url}`);
+    }
+    await s.quitter();
+  });
+
+  essai("la recherche du hub ouvre une adresse locale en direct", async () => {
+    const s = await Session.ouvrir(premier, temporaire());
+    const hub = await s.page("naviguateur://hub/");
+    await hub.evaluer(`const f = document.querySelector("form[role=search]"); f.querySelector("[name=q]").value = "${SITE}/cherche"; f.requestSubmit(); 0`, true);
+    await s.page(`${SITE}/cherche`);
+    await s.quitter();
+  });
+
+  essai("le tableau de bord du hub ajoute et retire un site, et un site web ne peut pas y poster", async () => {
+    const s = await Session.ouvrir(premier, temporaire());
+    let hub = await s.page("naviguateur://hub/");
+    const contient = (titre) =>
+      jusqua(`hub avec « ${titre} »`, () => hub.evaluer(`document.readyState === "complete" && document.body.innerText.includes("${titre}")`));
+    const ajouter = (titre, url) =>
+      hub.evaluer(`const f = [...document.forms].find((f) => f.querySelector("[name=url]") && !f.querySelector("[value=retirer]"));
+        f.querySelector("[name=titre]").value = "${titre}"; f.querySelector("[name=url]").value = "${url}";
+        f.querySelector("[value=enregistrer]").click(); 0`, true);
+    await ajouter("Gardien", `${SITE}/gardien`);
+    await contient("Gardien");
+
+    // La redirection 307 passe la barrière de Chromium : seul le jeton retient alors le formulaire.
+    for (const action of ["naviguateur://hub/", "/hub-307"]) {
+      const [onglet] = await s.pages();
+      await (await relier(onglet)).envoyer("Page.navigate", { url: `${SITE}/attaque` });
+      const site = await s.page(`${SITE}/attaque`);
+      await site.evaluer(`document.body.innerHTML = '<form method="post"><input name="action" value="enregistrer"><input name="titre" value="Intrus">' +
+        '<input name="url" value="${SITE}/intrus"><input name="tor" value="0"></form>';
+        document.forms[0].action = "${action}"; document.forms[0].submit(); 0`, true).catch(() => {});
+      await attendre(1000);
+    }
+    const [cible] = await s.pages();
+    hub = await relier(cible);
+    await hub.envoyer("Page.navigate", { url: "naviguateur://hub/" });
+    hub = await s.page("naviguateur://hub/");
+    await contient("Gardien");
+    assert(!(await hub.evaluer("document.body.innerHTML")).includes("Intrus"), "rien d'ajouté par un site");
+
+    // Un seul site ajouté : le bouton « retirer » le plus proche de son nom est le sien.
+    await hub.evaluer(`const loin = (e) => { let n = 0; while (e && !e.textContent.includes("Gardien")) (e = e.parentElement), n++; return n; };
+      [...document.querySelectorAll("button[value=retirer]")].sort((a, b) => loin(a) - loin(b))[0].click(); 0`, true);
+    await jusqua("site retiré", () => hub.evaluer(`document.readyState === "complete" && !document.body.innerText.includes("Gardien")`));
+    await s.quitter();
+  });
+
+  essai("un groupe gardé revient en veille au démarrage, sans rien charger", async () => {
+    const donnees = temporaire();
+    let s = await Session.ouvrir(premier, donnees);
+    await s.page("naviguateur://hub/");
+    await s.quitter();
+
+    const { DatabaseSync } = await import("node:sqlite");
+    const base = new DatabaseSync(path.join(donnees, "navigation.sqlite"));
+    base.exec(`INSERT INTO groupes (id, nom, couleur) VALUES (1, 'Essai', 0);
+      INSERT INTO onglets_groupes (id, groupe, url, titre, direct) VALUES (1, 1, '${SITE}/groupe-un', 'Un', 1), (2, 1, '${SITE}/groupe-deux', 'Deux', 1);`);
+    base.close();
+
+    const demandes = [];
+    const noter = (req) => req.url.startsWith("/groupe-") && demandes.push(req.url);
+    serveur.on("request", noter);
+    s = await Session.ouvrir(premier, donnees);
+    await s.page("naviguateur://hub/");
+    await attendre(3000);
+    assert.deepEqual(demandes, [], "aucun onglet du groupe n'est chargé");
+    assert.equal((await s.pages()).length, 1);
+    const gardes = new DatabaseSync(path.join(donnees, "navigation.sqlite"), { readOnly: true });
+    assert.equal(gardes.prepare("SELECT count(*) AS n FROM onglets_groupes").get().n, 2, "le groupe est toujours gardé");
+    gardes.close();
+    // Fermer l'accueil réveille un onglet du groupe : la preuve qu'il avait bien été rouvert.
+    // Chaque fermeture peut en réveiller un autre : on ferme jusqu'à l'arrêt.
+    let fin;
+    s.processus.fini.then((f) => (fin = f));
+    await jusqua("arrêt après le dernier onglet", async () => {
+      for (const c of fin ? [] : await s.pages()) await fetch(`http://127.0.0.1:${s.port}/json/close/${c.id}`);
+      return fin;
+    });
+    assert.deepEqual(fin, { code: 0, signal: null });
+    assert(demandes.length > 0, "le groupe gardé n'a pas été rouvert");
+    serveur.off("request", noter);
   });
 
   essai("sandbox active et identité du moteur sans imitation", async () => {
@@ -385,6 +496,22 @@ if (premier === "--refus") {
     await s.quitter();
   });
 
+  essai("au-delà de trois onglets, les plus anciens s'endorment plus tôt", async () => {
+    const donnees = temporaire();
+    const s = await Session.ouvrir(premier, donnees, `${SITE}/a`, undefined, { NAVIGUATEUR_ESSAI_VEILLE: "1800,2" });
+    await s.page(`${SITE}/a`);
+    for (const chemin of ["/b", "/c", "/d", "/e"]) {
+      await lancer(premier, [`--donnees=${donnees}`, SITE + chemin]).fini;
+      await s.page(SITE + chemin);
+    }
+    await jusqua("deux onglets en veille", async () => (await s.pages()).length === 3);
+    await attendre(3000);
+    assert.deepEqual((await s.pages()).map((c) => c.url.replace(SITE, "")).sort(), ["/c", "/d", "/e"]);
+    // Fermer les pages une à une réveillerait celles qui dorment.
+    s.processus.kill();
+    await s.processus.fini;
+  });
+
   essai("une deuxième instance ouvre un onglet dans la première", async () => {
     const donnees = temporaire();
     const s = await Session.ouvrir(premier, donnees, `${SITE}/un`);
@@ -483,115 +610,248 @@ if (premier === "--refus") {
     assert(publication.demandes.every((d) => !d.url.includes("?")));
     for (const d of [installation, envoi]) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
   });
-  // Les petites fenêtres natives ne se pilotent pas par le port de débogage : vrai clavier. Sous Linux,
+  // Les fenêtres natives ne se pilotent pas par le port de débogage : vrai clavier. Sous Linux,
   // sur un écran à part ; sous Windows il n'y a qu'un écran, donc après les autres essais.
-  (WINDOWS ? seuls : essais).push([
-    "coffre : créé, rempli avec un mot de passe inventé, et muet pour un autre site",
-    async () => {
-      const ecran = !WINDOWS && spawn("Xvfb", ["-displayfd", "3", "-screen", "0", "1280x900x24"], { stdio: ["ignore", "ignore", "ignore", "pipe"] });
-      try {
-        const DISPLAY = ecran ? await new Promise((ok) => ecran.stdio[3].once("data", (d) => ok(`:${String(d).trim()}`))) : "";
-        const xdotool = (...args) => execFileSync("xdotool", args, { env: { ...process.env, DISPLAY }, encoding: "utf8" });
-        const visible = (titre) => (WINDOWS ? clavier("-Titre", titre) : xdotool("search", "--onlyvisible", "--name", titre).trim().split("\n")[0]);
-        const fenetre = (titre) => jusqua(`fenêtre « ${titre} »`, () => visible(titre));
-        const taper = async (titre, ...touches) => {
-          if (WINDOWS) return jusqua(`touches dans « ${titre} »`, () => clavier("-Titre", titre, "-Touches", touches.map((t) => TOUCHES[t] ?? t.slice(1)).join()));
-          // Sans gestionnaire de fenêtres, c'est à nous de donner le clavier.
-          xdotool("windowfocus", "--sync", await fenetre(titre));
-          await attendre(300);
-          for (const t of touches) xdotool(...(t.startsWith("=") ? ["type", t.slice(1)] : ["key", t]));
-        };
-        const s = await Session.ouvrir(premier, temporaire(), `${SITE}/comptes`, `${SITE}/ephemere`, { DISPLAY });
-        const [page, ephemere] = [await s.page(`${SITE}/comptes`), await s.page(`${SITE}/ephemere`)];
-        const aller = async (onglet, url, entetes = [], tete = "") => {
-          await onglet.envoyer("Fetch.enable", { patterns: [{ urlPattern: "https://*" }] });
-          onglet.envoyer("Page.navigate", { url }).catch(() => {});
-          const { params } = await jusqua(url, () => {
-            const i = onglet.evenements.findIndex((e) => e.method === "Fetch.requestPaused" && e.params.request.url === url);
-            return i >= 0 && onglet.evenements.splice(i, 1)[0];
-          });
-          const html = tete + "<title>Connexion</title><form><input name=nom><input type=password name=secret><input type=password style='display:none' name=cache></form>";
-          await onglet.envoyer("Fetch.fulfillRequest", {
-            requestId: params.requestId,
-            responseCode: 200,
-            responseHeaders: [{ name: "Content-Type", value: "text/html" }, ...entetes],
-            body: Buffer.from(html).toString("base64"),
-          });
-          await jusqua(`${url} affichée`, () => onglet.evaluer(`location.href === "${url}" && document.readyState === "complete"`));
-        };
-        const champs = (onglet) => onglet.evaluer("[...document.querySelectorAll('input')].map((c) => c.value)");
-        const MAITRE = "agrafe pile cheval";
-
-        // L'onglet éphémère est devant : le coffre refuse sans même s'ouvrir.
-        await aller(ephemere, "https://essai.test/");
-        await taper("Naviguateur", "ctrl+shift+l");
-        await attendre(1000);
-        assert.throws(() => visible("coffre de mots"), "aucune fenêtre du coffre");
-
-        await taper("Naviguateur", "ctrl+Tab");
-        await aller(page, "https://essai.test/");
-        await taper("Naviguateur", "ctrl+shift+s");
-        await taper("Créer le coffre", `=${MAITRE}`, "Tab", "=autre chose", "Return");
-        await taper("Créer le coffre", `=${MAITRE}`, "Tab", `=${MAITRE}`, "Return");
-        await taper("Enregistrer un mot de passe", "=moi", "Return");
-        const [nom, secret, cache] = await jusqua("page remplie", async () => (await champs(page))[1] && champs(page));
-        assert.equal(nom, "moi");
-        assert.equal(secret.length, 20);
-        assert.equal(cache, "", "un champ invisible n'est pas rempli");
-
-        await aller(page, "https://autre.test/");
-        await taper("Naviguateur", "ctrl+shift+l");
-        await attendre(1000);
-        assert.deepEqual(await champs(page), ["", "", ""], "rien pour un autre site");
-
-        await aller(page, "https://essai.test/retour");
-        await taper("Naviguateur", "ctrl+shift+l");
-        await jusqua("deuxième remplissage", async () => (await champs(page))[1] === secret);
-
-        // Un document isolé a l'adresse du site, pas son origine, et peut mentir sur celle-ci.
-        const csp = (value) => ({ name: "Content-Security-Policy", value });
-        const mensonge = "<script>window.origin = 'https://essai.test'</script>";
-        await aller(page, "https://essai.test/isole", [csp("script-src 'unsafe-inline'"), csp("sandbox allow-scripts")], mensonge);
-        assert.equal(await page.evaluer("self.origin"), "https://essai.test", "la page ment");
-        await taper("Naviguateur", "ctrl+shift+l");
-        await attendre(1000);
-        assert.deepEqual(await champs(page), ["", "", ""], "rien dans un document isolé");
-
-        await page.envoyer("Fetch.disable");
-        await page.envoyer("Page.navigate", { url: "naviguateur://motsdepasse/" });
-        const liste = await s.page("naviguateur://motsdepasse/");
-        const html = await liste.evaluer("document.documentElement.outerHTML");
-        assert.match(html, /moi/);
-        assert.match(html, /https:\/\/essai\.test/);
-        assert(!html.includes(secret), "la page ne contient pas le mot de passe");
-        // Un coffre bloqué ne doit pas geler les autres onglets. Windows ne sait pas suspendre un processus.
-        if (!WINDOWS) {
-          const coffre = execFileSync("pgrep", ["-P", String(s.processus.pid), "-f", "naviguateur-coffre"], { encoding: "utf8" }).trim();
-          process.kill(Number(coffre), "SIGSTOP");
-          await liste.envoyer("Page.reload");
-          await attendre(500);
-          await ephemere.envoyer("Fetch.disable");
-          await ephemere.envoyer("Page.navigate", { url: `${SITE}/libre` });
-          await jusqua("autre onglet libre", () => ephemere.evaluer("location.pathname === '/libre' && document.readyState === 'complete'"), 5000);
-          process.kill(Number(coffre), "SIGCONT");
-          await jusqua("page revenue", () => liste.evaluer("document.readyState === 'complete' && document.body.innerText.includes('essai.test')"));
+  const auClavier = (nom, corps) =>
+    (WINDOWS ? seuls : essais).push([
+      nom,
+      async () => {
+        const ecran = !WINDOWS && spawn("Xvfb", ["-displayfd", "3", "-screen", "0", "1280x900x24"], { stdio: ["ignore", "ignore", "ignore", "pipe"] });
+        try {
+          const DISPLAY = ecran ? await new Promise((ok) => ecran.stdio[3].once("data", (d) => ok(`:${String(d).trim()}`))) : "";
+          const xdotool = (...args) => execFileSync("xdotool", args, { env: { ...process.env, DISPLAY }, encoding: "utf8" });
+          const visible = (titre) => (WINDOWS ? clavier("-Titre", titre) : xdotool("search", "--onlyvisible", "--name", titre).trim().split("\n")[0]);
+          const fenetre = (titre) => jusqua(`fenêtre « ${titre} »`, () => visible(titre));
+          const taper = async (titre, ...touches) => {
+            if (WINDOWS) return jusqua(`touches dans « ${titre} »`, () => clavier("-Titre", titre, "-Touches", touches.map((t) => TOUCHES[t] ?? t.slice(1)).join()));
+            // Sans gestionnaire de fenêtres, c'est à nous de donner le clavier.
+            xdotool("windowfocus", "--sync", await fenetre(titre));
+            await attendre(300);
+            for (const t of touches) xdotool(...(t.startsWith("=") ? ["type", t.slice(1)] : ["key", t]));
+          };
+          // Clique, puis tape sans redonner le clavier à la fenêtre : elle doit l'avoir pris seule.
+          // Titre exact : la page Tor affichée a sa propre fenêtre, « Naviguateur : Tor ».
+          const cliquer = async (x, y, ...touches) => {
+            const frappes = touches.map((t) => TOUCHES[t] ?? t.slice(1)).join();
+            if (WINDOWS) return clavier("-Titre", "^Naviguateur$", "-Clic", `${x},${y}`, ...(frappes ? ["-Touches", frappes] : []));
+            xdotool("mousemove", "--window", await fenetre("^Naviguateur$"), x, y);
+            await attendre(200);
+            xdotool("click", 1);
+            await attendre(1000);
+            for (const t of touches) (xdotool(...(t.startsWith("=") ? ["type", t.slice(1)] : ["key", t])), await attendre(200));
+          };
+          await corps({ DISPLAY, visible, taper, cliquer });
+        } catch (e) {
+          if (WINDOWS) {
+            const photo = path.join(temporaire(), "ecran.jpg");
+            clavier("-Capture", photo);
+            console.log(`photo ${nom} : ${fs.readFileSync(photo, "base64")}`);
+            // Les essais suivants tapent sur le même écran.
+            for (const p of lances) p.kill();
+          }
+          throw e;
+        } finally {
+          if (ecran) ecran.kill();
         }
-        const presser = (nom) => liste.evaluer(`document.querySelector('button[value=${nom}]').click()`, true);
-        await presser("verrouiller");
-        await jusqua("coffre fermé", () => liste.evaluer("document.body.innerText.includes('Le coffre est fermé')"));
-        await presser("ouvrir");
-        await taper("Ouvrir le coffre", "=mauvais mot de passe", "Return");
-        await attendre(1500);
-        await taper("Ouvrir le coffre", `=${MAITRE}`, "Return");
-        await jusqua("coffre rouvert", () => liste.evaluer("document.body.innerText.includes('essai.test')"));
-        await presser("supprimer");
-        await jusqua("compte supprimé", () => liste.evaluer("document.body.innerText.includes('Le coffre est vide')"));
-        await s.quitter();
-      } finally {
-        if (ecran) ecran.kill();
-      }
-    },
-  ]);
+      },
+    ]);
+
+  auClavier("Ctrl+T ouvre le hub", async ({ DISPLAY, taper }) => {
+    const s = await Session.ouvrir(premier, temporaire(), `${SITE}/comptes`, undefined, { DISPLAY });
+    await s.page(`${SITE}/comptes`);
+    await taper("Naviguateur", "ctrl+t");
+    await s.page("naviguateur://hub/");
+    await s.quitter();
+  });
+
+  auClavier("un clic sur un bouton de la fenêtre laisse le clavier à la page", async ({ DISPLAY, cliquer }) => {
+    const s = await Session.ouvrir(premier, temporaire(), `${SITE}/comptes`, undefined, { DISPLAY });
+    const page = await s.page(`${SITE}/comptes`);
+    await page.evaluer("document.body.innerHTML = '<input autofocus>'; document.querySelector('input').focus(); 0");
+    // Le menu des groupes s'ouvre, puis se referme.
+    await cliquer(385, 22, "Escape", "=suite");
+    assert.equal(await page.evaluer("document.querySelector('input').value"), "suite");
+    await s.quitter();
+  });
+
+  auClavier("un onglet réveillé retrouve sa position, « Retour » et « Suivant »", async ({ DISPLAY, taper }) => {
+    const donnees = temporaire();
+    const s = await Session.ouvrir(premier, donnees, `${SITE}/long1`, undefined, { DISPLAY, NAVIGUATEUR_ESSAI_VEILLE: "2" });
+    let page = await s.page(`${SITE}/long1`);
+    const affiche = (chemin) =>
+      jusqua(`page ${chemin}`, () => page.evaluer(`location.pathname === "${chemin}" && document.readyState === "complete"`));
+    for (const chemin of ["/long2", "/long3"]) {
+      await page.envoyer("Page.navigate", { url: SITE + chemin });
+      await affiche(chemin);
+    }
+    await page.evaluer("history.back(); 0");
+    await affiche("/long2");
+    await page.evaluer("scrollTo(0, 1500); 0");
+    await lancer(premier, [`--donnees=${donnees}`, `${SITE}/actif`]).fini;
+    await s.page(`${SITE}/actif`);
+    page.fermer();
+    await jusqua("mise en veille", async () => (await s.pages()).length === 1);
+
+    // Fermer l'autre onglet ramène celui qui dort.
+    const [{ id }] = await s.pages();
+    await fetch(`http://127.0.0.1:${s.port}/json/close/${id}`);
+    page = await s.page(`${SITE}/long2`);
+    await jusqua("position retrouvée", () => page.evaluer("scrollY === 1500"));
+    for (const [touche, chemin] of [["alt+Right", "/long3"], ["alt+Left", "/long2"], ["alt+Left", "/long1"], ["alt+Right", "/long2"]]) {
+      await taper("Naviguateur", touche);
+      await affiche(chemin);
+    }
+    // Une page nouvelle efface celles d'après.
+    await page.envoyer("Page.navigate", { url: `${SITE}/long4` });
+    await affiche("/long4");
+    await taper("Naviguateur", "alt+Right");
+    await attendre(1000);
+    await affiche("/long4");
+    await s.quitter();
+  });
+
+  auClavier("un onglet Tor retrouvé d'un clic reprend le clavier", async ({ DISPLAY, taper, cliquer }) => {
+    const portTor = await portLibre();
+    const s = await Session.ouvrir(premier, temporaire(), `${SITE}/comptes`, undefined, {
+      DISPLAY,
+      NAVIGUATEUR_PORT_ESSAIS_TOR: String(portTor),
+      NAVIGUATEUR_ESSAI_SOCKS: "9",
+    });
+    const page = await s.page(`${SITE}/comptes`);
+    await taper("Naviguateur", "ctrl+t");
+    await s.page("naviguateur://hub/");
+    await taper("Naviguateur", "ctrl+l", "=http://exemple.example/", "Return");
+    const tor = Object.assign(new Session(), { port: portTor });
+    const ouvert = (adresse) => jusqua(adresse, async () => (await tor.pages()).some((c) => c.url.startsWith(adresse)));
+    await ouvert("http://exemple.example/");
+    await attendre(2000);
+    await cliquer(80, 22);
+    await jusqua("page en direct affichée", () => page.evaluer("document.visibilityState === 'visible'"));
+    await cliquer(330, 22, "ctrl+l", "=http://suite.example/", "Return");
+    await ouvert("http://suite.example/");
+    s.processus.kill();
+    await s.processus.fini;
+  });
+
+  auClavier("un groupe se crée et se nomme au-dessus d'une page Tor", async ({ DISPLAY, taper, cliquer }) => {
+    const donnees = temporaire();
+    const portTor = await portLibre();
+    const s = await Session.ouvrir(premier, donnees, undefined, undefined, {
+      DISPLAY,
+      NAVIGUATEUR_PORT_ESSAIS_TOR: String(portTor),
+      NAVIGUATEUR_ESSAI_SOCKS: "9",
+    });
+    await s.page("naviguateur://hub/");
+    await taper("Naviguateur", "ctrl+l", "=http://exemple.example/", "Return");
+    const tor = Object.assign(new Session(), { port: portTor });
+    await jusqua("onglet Tor", async () => (await tor.pages()).some((c) => c.url.startsWith("http://exemple.example/")));
+    await attendre(2000);
+
+    // Le bouton « groupes » suit l'onglet. Les trois points sont ensuite au bout de la puce, à gauche.
+    await cliquer(385, 22, "Down", "Return", "=Voyage", "Return");
+    await cliquer(75, 22, "Down", "Down", "Return");
+    await s.page("naviguateur://hub/");
+    await taper("Naviguateur", "ctrl+l", `=${SITE}/comptes`, "Return");
+    const { DatabaseSync } = await import("node:sqlite");
+    const base = new DatabaseSync(path.join(donnees, "navigation.sqlite"), { readOnly: true });
+    const gardes = () => base.prepare("SELECT nom, url FROM groupes JOIN onglets_groupes ON groupe = groupes.id").all();
+    const [garde, ...autres] = await jusqua("groupe gardé", () => gardes().length && gardes());
+    base.close();
+    assert.equal(garde.nom, "Voyage");
+    assert.equal(garde.url, `${SITE}/comptes`);
+    assert.deepEqual(autres, [], "l'onglet Tor du groupe n'est jamais écrit");
+    s.processus.kill();
+    await s.processus.fini;
+  });
+
+  auClavier("coffre : créé, rempli avec un mot de passe inventé, et muet pour un autre site", async ({ DISPLAY, visible, taper }) => {
+    const s = await Session.ouvrir(premier, temporaire(), `${SITE}/comptes`, `${SITE}/ephemere`, { DISPLAY });
+    const [page, ephemere] = [await s.page(`${SITE}/comptes`), await s.page(`${SITE}/ephemere`)];
+    const aller = async (onglet, url, entetes = [], tete = "") => {
+      await onglet.envoyer("Fetch.enable", { patterns: [{ urlPattern: "https://*" }] });
+      onglet.envoyer("Page.navigate", { url }).catch(() => {});
+      const { params } = await jusqua(url, () => {
+        const i = onglet.evenements.findIndex((e) => e.method === "Fetch.requestPaused" && e.params.request.url === url);
+        return i >= 0 && onglet.evenements.splice(i, 1)[0];
+      });
+      const html = tete + "<title>Connexion</title><form><input name=nom><input type=password name=secret><input type=password style='display:none' name=cache></form>";
+      await onglet.envoyer("Fetch.fulfillRequest", {
+        requestId: params.requestId,
+        responseCode: 200,
+        responseHeaders: [{ name: "Content-Type", value: "text/html" }, ...entetes],
+        body: Buffer.from(html).toString("base64"),
+      });
+      await jusqua(`${url} affichée`, () => onglet.evaluer(`location.href === "${url}" && document.readyState === "complete"`));
+    };
+    const champs = (onglet) => onglet.evaluer("[...document.querySelectorAll('input')].map((c) => c.value)");
+    const MAITRE = "agrafe pile cheval";
+
+    // L'onglet éphémère est devant : le coffre refuse sans même s'ouvrir.
+    await aller(ephemere, "https://essai.test/");
+    await taper("Naviguateur", "ctrl+shift+l");
+    await attendre(1000);
+    assert.throws(() => visible("coffre de mots"), "aucune fenêtre du coffre");
+
+    await taper("Naviguateur", "ctrl+Tab");
+    await aller(page, "https://essai.test/");
+    await taper("Naviguateur", "ctrl+shift+s");
+    await taper("Créer le coffre", `=${MAITRE}`, "Tab", "=autre chose", "Return");
+    await taper("Créer le coffre", `=${MAITRE}`, "Tab", `=${MAITRE}`, "Return");
+    await taper("Enregistrer un mot de passe", "=moi", "Return");
+    const [nom, secret, cache] = await jusqua("page remplie", async () => (await champs(page))[1] && champs(page));
+    assert.equal(nom, "moi");
+    assert.equal(secret.length, 20);
+    assert.equal(cache, "", "un champ invisible n'est pas rempli");
+
+    await aller(page, "https://autre.test/");
+    await taper("Naviguateur", "ctrl+shift+l");
+    await attendre(1000);
+    assert.deepEqual(await champs(page), ["", "", ""], "rien pour un autre site");
+
+    await aller(page, "https://essai.test/retour");
+    await taper("Naviguateur", "ctrl+shift+l");
+    await jusqua("deuxième remplissage", async () => (await champs(page))[1] === secret);
+
+    // Un document isolé a l'adresse du site, pas son origine, et peut mentir sur celle-ci.
+    const csp = (value) => ({ name: "Content-Security-Policy", value });
+    const mensonge = "<script>window.origin = 'https://essai.test'</script>";
+    await aller(page, "https://essai.test/isole", [csp("script-src 'unsafe-inline'"), csp("sandbox allow-scripts")], mensonge);
+    assert.equal(await page.evaluer("self.origin"), "https://essai.test", "la page ment");
+    await taper("Naviguateur", "ctrl+shift+l");
+    await attendre(1000);
+    assert.deepEqual(await champs(page), ["", "", ""], "rien dans un document isolé");
+
+    await page.envoyer("Fetch.disable");
+    await page.envoyer("Page.navigate", { url: "naviguateur://motsdepasse/" });
+    const liste = await s.page("naviguateur://motsdepasse/");
+    const html = await liste.evaluer("document.documentElement.outerHTML");
+    assert.match(html, /moi/);
+    assert.match(html, /https:\/\/essai\.test/);
+    assert(!html.includes(secret), "la page ne contient pas le mot de passe");
+    // Un coffre bloqué ne doit pas geler les autres onglets. Windows ne sait pas suspendre un processus.
+    if (!WINDOWS) {
+      const coffre = execFileSync("pgrep", ["-P", String(s.processus.pid), "-f", "naviguateur-coffre"], { encoding: "utf8" }).trim();
+      process.kill(Number(coffre), "SIGSTOP");
+      await liste.envoyer("Page.reload");
+      await attendre(500);
+      await ephemere.envoyer("Fetch.disable");
+      await ephemere.envoyer("Page.navigate", { url: `${SITE}/libre` });
+      await jusqua("autre onglet libre", () => ephemere.evaluer("location.pathname === '/libre' && document.readyState === 'complete'"), 5000);
+      process.kill(Number(coffre), "SIGCONT");
+      await jusqua("page revenue", () => liste.evaluer("document.readyState === 'complete' && document.body.innerText.includes('essai.test')"));
+    }
+    const presser = (nom) => liste.evaluer(`document.querySelector('button[value=${nom}]').click()`, true);
+    await presser("verrouiller");
+    await jusqua("coffre fermé", () => liste.evaluer("document.body.innerText.includes('Le coffre est fermé')"));
+    await presser("ouvrir");
+    await taper("Ouvrir le coffre", "=mauvais mot de passe", "Return");
+    await attendre(1500);
+    await taper("Ouvrir le coffre", `=${MAITRE}`, "Return");
+    await jusqua("coffre rouvert", () => liste.evaluer("document.body.innerText.includes('essai.test')"));
+    await presser("supprimer");
+    await jusqua("compte supprimé", () => liste.evaluer("document.body.innerText.includes('Le coffre est vide')"));
+    await s.quitter();
+  });
 
   if (second) {
     essai("la version distribuée ignore les options dangereuses", async () => {

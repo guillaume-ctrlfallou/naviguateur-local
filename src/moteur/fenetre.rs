@@ -4,7 +4,7 @@
 //! Règle : ne jamais appeler une méthode CEF qui peut rappeler ce module pendant que `ETAT` est
 //! emprunté. On copie d'abord les poignées (ce sont des références comptées), puis on agit.
 
-use super::dessin::{self, Icone, Teinte};
+use super::dessin::{self, Icone, THEME, Teinte};
 use super::edge::{self, Edge};
 use super::filtre::{self, Filtre};
 use super::greffe::{self, Cadre, Nouvelle, Ordre};
@@ -12,8 +12,11 @@ use super::habillage::{self, Habillage, police};
 use super::instance::{Espace, EtatTor, instance, ouvrir_espace};
 use super::permissions::{self, Reponse};
 use super::{
-    Contexte, HUB, HUB_EPHEMERE, HUB_TOR, SCHEMA, assistant, clients::ClientOnglet, coffre,
-    donnees, donnees::PagesInternes, telechargements, veille,
+    Contexte, HUB, HUB_EPHEMERE, HUB_TOR, SCHEMA, assistant,
+    clients::{ClientOnglet, telecharger_icone},
+    coffre, donnees,
+    donnees::PagesInternes,
+    telechargements, veille,
 };
 use crate::adresse::{self, nettoyer};
 use crate::bascule::{self, Decision};
@@ -23,6 +26,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+mod compte;
+mod groupes;
+
 struct Onglet {
     /// Désigne l'onglet dans les échanges avec l'instance Tor.
     numero: i32,
@@ -30,18 +36,23 @@ struct Onglet {
     vue: Option<BrowserView>,
     /// L'onglet dans la barre : ses deux bouts ronds, son titre et sa croix.
     cadre: Panel,
+    /// Trait de la couleur du groupe, au-dessus de l'onglet.
+    trait_groupe: Panel,
     fond: Panel,
     bouts: [LabelButton; 2],
     bouton: LabelButton,
     fermer: LabelButton,
     titre: String,
     contexte: Contexte,
+    groupe: Option<i32>,
     /// Page qui a ouvert l'onglet : elle compte comme source tant qu'aucun site n'est affiché.
     origine: String,
     /// Adresse voulue par l'utilisateur ici, jusqu'à ce qu'un site s'affiche.
     voulue: Option<String>,
     /// Site affiché : l'icône d'un autre ne doit pas lui rester.
     hote: Option<String>,
+    /// Adresse de son icône, pour le tableau de bord.
+    icone: String,
     /// Dernier moment où l'onglet était affiché.
     vu: Instant,
     /// Ouvert par une autre page ou en ayant ouvert une : la veille couperait leur lien.
@@ -50,9 +61,13 @@ struct Onglet {
     direct: bool,
     /// Se sert de la caméra ou du micro.
     capture: bool,
-    /// Adresse à recharger au réveil, puis pages d'avant, que « Retour » doit encore atteindre.
+    /// Adresse à recharger au réveil, et position dans cette page.
     veille: String,
+    position: u32,
+    /// Pages d'avant et d'après la veille, que « Retour » et « Suivant » doivent encore atteindre.
+    /// La plus proche est la dernière.
     avant: Vec<String>,
+    apres: Vec<String>,
     /// Netflix, affiché par le moteur d'Edge au-dessus de `vue`, qui garde les pages d'avant.
     edge: Option<Edge>,
 }
@@ -98,6 +113,7 @@ struct Interface {
     espace: LabelButton,
     adresse: Textfield,
     favori: LabelButton,
+    regler: LabelButton,
     menu: LabelButton,
     recherche: Panel,
     texte_recherche: Textfield,
@@ -116,6 +132,7 @@ struct Interface {
     texte_assistant: LabelButton,
     detail_assistant: Textfield,
     accords_assistant: Panel,
+    edition: groupes::Edition,
     zone: Panel,
     pied: Panel,
     statut: LabelButton,
@@ -136,6 +153,9 @@ struct Etat {
     interface: Option<Interface>,
     onglets: Vec<Onglet>,
     actif: usize,
+    groupes: groupes::Groupes,
+    /// Un menu de la barre est ouvert.
+    menu: bool,
     comptes: Option<RequestContext>,
     /// Contexte gardé en mémoire : celui des onglets éphémères, ou de toute la fenêtre Tor.
     memoire: Option<RequestContext>,
@@ -186,7 +206,6 @@ enum Action {
     Toujours,
     AnnulerQuestion,
     Favori,
-    Favoris,
     Historique,
     Telechargements,
     MotsDePasse,
@@ -194,6 +213,9 @@ enum Action {
     RemplirMotDePasse,
     Profils,
     Reglages,
+    MenuReglages,
+    Groupes,
+    FinGroupe,
     Menu,
     Chercher,
     ChercherSuivant,
@@ -213,7 +235,7 @@ enum Action {
     FermerFenetre,
 }
 
-const TOUTES: [Action; 42] = [
+const TOUTES: [Action; 44] = [
     Action::NouvelOnglet,
     Action::NouvelEphemere,
     Action::FermerOnglet,
@@ -231,7 +253,6 @@ const TOUTES: [Action; 42] = [
     Action::Toujours,
     Action::AnnulerQuestion,
     Action::Favori,
-    Action::Favoris,
     Action::Historique,
     Action::Telechargements,
     Action::MotsDePasse,
@@ -239,6 +260,9 @@ const TOUTES: [Action; 42] = [
     Action::RemplirMotDePasse,
     Action::Profils,
     Action::Reglages,
+    Action::MenuReglages,
+    Action::Groupes,
+    Action::FinGroupe,
     Action::Menu,
     Action::Chercher,
     Action::ChercherSuivant,
@@ -317,6 +341,8 @@ pub fn ouvrir(url: Option<String>) {
         return nouvel_onglet(Contexte::Tor, None, String::new());
     }
     onglet_demande(url);
+    groupes::rouvrir();
+    compte::verifier();
 }
 
 /// Au lancement, ou demandé par un autre programme : Tor, sauf pour un service.
@@ -505,7 +531,11 @@ fn inserer(
     let ui = interface()?;
     let construit = (|| {
         let cadre = panel_create(Some(&mut CadreOnglet::new()))?;
-        cadre.set_to_fill_layout()?;
+        let colonne = cadre.set_to_box_layout(Some(&BoxLayoutSettings {
+            cross_axis_alignment: AxisAlignment::STRETCH,
+            ..Default::default()
+        }))?;
+        let trait_groupe = panel_create(Some(&mut Vide::new(1, 2)))?;
         let fond = panel_create(None)?;
         let disposition = rangee(&fond, Insets::default(), 0)?;
         let bouton = bouton("Chargement…", "Chargement…")?;
@@ -523,11 +553,13 @@ fn inserer(
         }
         // Quand la place manque, le titre rétrécit et la croix reste.
         disposition.set_flex_for_view(Some(&mut vue_bouton), 1);
+        cadre.add_child_view(Some(&mut View::from(&trait_groupe)));
         cadre.add_child_view(Some(&mut View::from(&fond)));
-        Some((cadre, fond, bouts, bouton, fermer))
+        colonne.set_flex_for_view(Some(&mut View::from(&fond)), 1);
+        Some((cadre, trait_groupe, fond, bouts, bouton, fermer))
     })();
-    let (cadre, fond, bouts, bouton, fermer) = construit?;
-    let place = ETAT.with_borrow(|e| e.onglets.len()) as i32;
+    let (cadre, trait_groupe, fond, bouts, bouton, fermer) = construit?;
+    let place = ETAT.with_borrow(|e| e.onglets.len() + e.groupes.len()) as i32;
     ui.onglets
         .add_child_view_at(Some(&mut View::from(&cadre)), place);
     if let Some(vue) = &vue {
@@ -538,21 +570,26 @@ fn inserer(
             numero,
             vue,
             cadre,
+            trait_groupe,
             fond,
             bouts,
             bouton,
             fermer,
             titre: String::new(),
             contexte,
+            groupe: None,
             origine,
             voulue: None,
             hote: None,
+            icone: String::new(),
             vu: Instant::now(),
             lie: false,
             direct: false,
             capture: false,
             veille: String::new(),
+            position: 0,
             avant: Vec::new(),
+            apres: Vec::new(),
             edge: None,
         });
         e.onglets.len() - 1
@@ -564,17 +601,29 @@ fn inserer(
 /// Entre deux éléments d'une barre.
 const ESPACE: i32 = 4;
 const HAUTEUR_ONGLETS: i32 = 44;
-/// Place des boutons « + », de ceux de la fenêtre et du vide qui sert à la déplacer.
-const RESERVE_ONGLETS: i32 = 330;
+/// Place des boutons « + » et « groupes », de ceux de la fenêtre et du vide qui sert à la déplacer.
+const RESERVE_ONGLETS: i32 = 375;
 /// Sous cette largeur, un onglet perd le dessin de son trajet, puis sa croix.
 const ONGLET_REDUIT: i32 = 116;
 const ONGLET_MINIMAL: i32 = 72;
 
 /// Largeur des onglets : 232, ou moins pour que tous tiennent à côté des boutons.
 fn largeur_onglet() -> i32 {
-    let (nombre, ui) = ETAT.with_borrow(|e| (e.onglets.len() as i32, e.interface.clone()));
-    let largeur = ui.map_or(0, |ui| ui.fenetre.bounds().width);
-    ((largeur - RESERVE_ONGLETS) / nombre.max(1) - ESPACE).clamp(32, 232)
+    let (nombre, puces, ui) = ETAT.with_borrow(|e| {
+        let visibles = e.onglets.iter().filter(|o| !e.groupes.cache(o.groupe));
+        (
+            visibles.count() as i32,
+            e.groupes.puces(),
+            e.interface.clone(),
+        )
+    });
+    let Some(ui) = ui else { return 32 };
+    let puces: i32 = puces
+        .iter()
+        .map(|p| p.preferred_size().width + ESPACE)
+        .sum();
+    let place = ui.fenetre.bounds().width - RESERVE_ONGLETS - puces;
+    (place / nombre.max(1) - ESPACE).clamp(32, 232)
 }
 
 /// Remet tout en place, page Tor comprise.
@@ -629,6 +678,7 @@ fn zone_de_deplacement(ui: &Interface) -> DraggableRegion {
 }
 
 fn ajuster_onglets(ui: &Interface) {
+    groupes::ranger(ui);
     let cadres: Vec<_> = ETAT.with_borrow(|e| e.onglets.iter().map(|o| o.cadre.clone()).collect());
     for cadre in &cadres {
         cadre.invalidate_layout();
@@ -641,6 +691,8 @@ fn activer(indice: usize) {
     let Some(ui) = interface() else { return };
     fermer_question();
     fermer_recherche();
+    groupes::finir_edition();
+    groupes::deplier_pour(&ui, indice);
     reveiller(&ui, indice);
     let vues: Vec<_> = ETAT.with_borrow_mut(|e| {
         let ancien = e.actif;
@@ -652,6 +704,12 @@ fn activer(indice: usize) {
     });
     // Le plein écran d'un onglet ne doit jamais masquer l'adresse d'un autre.
     quitter_plein_ecran(&ui);
+    if onglet_tor().is_some() {
+        // La page qui a le clavier va être cachée. Chromium le passerait au premier bouton de la
+        // barre d'onglets, entouré d'un cadre.
+        ui.zone.set_focusable(1);
+        ui.zone.request_focus();
+    }
     for (i, vue) in vues.iter().enumerate() {
         if let Some(vue) = vue {
             vue.set_visible((i == indice) as i32);
@@ -920,7 +978,7 @@ pub fn onglet_tor_actif(numero: i32, attendu: bool) {
             && adresse::externe(&url_affichee(page.as_ref())).is_none()
         {
             drop(page);
-            retirer(accueil);
+            remplacer(accueil, numero);
         }
     }
 }
@@ -928,8 +986,16 @@ pub fn onglet_tor_actif(numero: i32, attendu: bool) {
 pub fn nouvelle_de_tor(nouvelle: &Nouvelle) {
     match nouvelle {
         Nouvelle::Onglet(numero, titre) => {
-            let indice = indice_tor(*numero)
-                .or_else(|| inserer(*numero, None, Contexte::Tor, String::new()));
+            let indice = indice_tor(*numero).or_else(|| {
+                // Un lien ouvert depuis la page Tor affichée reste dans son groupe.
+                let groupe = onglet_tor()
+                    .filter(|_| !greffe::attendu())
+                    .and_then(|_| groupes::actuel());
+                inserer(*numero, None, Contexte::Tor, String::new())?;
+                marquer_dernier(|onglet| onglet.groupe = groupe);
+                groupes::ranger(&interface()?);
+                indice_tor(*numero)
+            });
             if let Some(indice) = indice {
                 ETAT.with_borrow_mut(|e| e.onglets[indice].titre.clone_from(titre));
                 etiqueter(indice);
@@ -1063,15 +1129,21 @@ fn reveiller(ui: &Interface, indice: usize) {
     etiqueter(indice);
 }
 
-/// Pages en arrière-plan qui n'ont pas été regardées depuis `delai`.
-pub fn inactifs(delai: Duration) -> Vec<Browser> {
+/// Pages en arrière-plan à endormir. `delai` : temps permis selon le rang de l'onglet parmi ceux qui
+/// sont éveillés et cachés, du dernier vu au plus ancien.
+pub fn inactifs(delai: impl Fn(usize) -> Option<Duration>) -> Vec<Browser> {
     let candidats: Vec<_> = ETAT.with_borrow(|e| {
-        e.onglets
-            .iter()
+        let caches = e.onglets.iter().enumerate();
+        let mut caches: Vec<_> = caches
+            .filter(|(i, o)| *i != e.actif && o.vue.is_some())
+            .map(|(_, o)| o)
+            .collect();
+        caches.sort_by_key(|o| std::cmp::Reverse(o.vu));
+        caches
+            .into_iter()
             .enumerate()
-            .filter(|(i, o)| {
-                *i != e.actif
-                    && o.vu.elapsed() >= delai
+            .filter(|(rang, o)| {
+                delai(*rang).is_some_and(|d| o.vu.elapsed() >= d)
                     && !o.lie
                     && !o.capture
                     && o.contexte != Contexte::Assistant
@@ -1090,7 +1162,7 @@ pub fn inactifs(delai: Duration) -> Vec<Browser> {
         .collect()
 }
 
-pub fn endormir(id: i32) {
+pub fn endormir(id: i32, position: u32) {
     let mut navigateur = browser_host_get_browser_by_identifier(id);
     let Some(indice) = indice_de(navigateur.as_mut()) else {
         return;
@@ -1102,14 +1174,20 @@ pub fn endormir(id: i32) {
     let Some(url) = adresse::externe(&url_affichee(navigateur.as_ref())) else {
         return;
     };
-    let precedentes = std::rc::Rc::new(RefCell::new(Vec::new()));
+    let autour = std::rc::Rc::new(RefCell::new(veille::Autour::default()));
     if let Some(hote) = navigateur.as_ref().and_then(|n| n.host()) {
-        hote.navigation_entries(Some(&mut veille::Precedentes::new(precedentes.clone())), 0);
+        hote.navigation_entries(Some(&mut veille::Releve::new(autour.clone())), 0);
     }
     let vue = ETAT.with_borrow_mut(|e| {
         let onglet = &mut e.onglets[indice];
         onglet.veille = url;
-        onglet.avant.append(&mut precedentes.borrow_mut());
+        onglet.position = position;
+        let mut autour = autour.borrow_mut();
+        onglet.avant.append(&mut autour.avant);
+        // Une page ouverte depuis le réveil a effacé celles d'après, comme dans tout navigateur.
+        if autour.total > 1 {
+            onglet.apres = autour.apres.drain(..).rev().collect();
+        }
         onglet.vue.take()
     });
     permissions::oublier(id, None);
@@ -1136,6 +1214,9 @@ fn focus_page() {
     }
     if let Some((vue, _)) = vue_active() {
         vue.request_focus();
+        if let Some(ui) = interface() {
+            ui.zone.set_focusable(0);
+        }
     } else if onglet_tor().is_some() {
         greffe::rendre_clavier();
     }
@@ -1213,6 +1294,41 @@ pub fn icone(navigateur: i32, image: Option<&mut Image>) {
     }
 }
 
+pub fn icone_annoncee(navigateur: &mut Browser, url: String) {
+    if let Some(indice) = indice_de(Some(navigateur)) {
+        ETAT.with_borrow_mut(|e| e.onglets[indice].icone = url);
+        garder_icone(indice);
+    }
+}
+
+/// Demande l'icône du site affiché s'il est au tableau de bord et n'en a pas encore.
+fn garder_icone(indice: usize) {
+    let trouve = ETAT.with_borrow(|e| {
+        let onglet = e.onglets.get(indice)?;
+        let voulue = onglet.contexte == Contexte::Comptes && !onglet.icone.is_empty();
+        voulue.then(|| Some((onglet.navigateur()?, onglet.icone.clone())))?
+    });
+    if let Some((navigateur, icone)) = trouve
+        && donnees::avec(|s| s.sans_icone(&url_affichee(Some(&navigateur)))) == Some(true)
+    {
+        telecharger_icone(&navigateur, &icone, true);
+    }
+}
+
+pub fn icone_du_site(navigateur: i32, image: Option<&mut Image>) {
+    let mut navigateur = browser_host_get_browser_by_identifier(navigateur);
+    let (Some(image), Some(Contexte::Comptes)) = (image, contexte_de(navigateur.as_mut())) else {
+        return;
+    };
+    let (mut l, mut h) = (0, 0);
+    let Some(png) = image.as_png(1., 1, Some(&mut l), Some(&mut h)) else {
+        return;
+    };
+    let mut octets = vec![0; png.size()];
+    png.data(Some(&mut octets), 0);
+    donnees::avec(|s| s.garder_icone(&url_affichee(navigateur.as_ref()), &octets));
+}
+
 /// Retire l'icône si l'onglet change de site. Le nouveau n'en a pas forcément une.
 fn changer_hote(indice: usize, url: &str) {
     let hote = url::Url::parse(url)
@@ -1220,32 +1336,31 @@ fn changer_hote(indice: usize, url: &str) {
         .and_then(|u| u.host_str().map(String::from));
     let bouton = ETAT.with_borrow_mut(|e| {
         let onglet = &mut e.onglets[indice];
-        (std::mem::replace(&mut onglet.hote, hote.clone()) != hote).then(|| onglet.bouton.clone())
+        let change = std::mem::replace(&mut onglet.hote, hote.clone()) != hote;
+        change.then(|| {
+            onglet.icone.clear();
+            onglet.bouton.clone()
+        })
     });
     if let Some(bouton) = bouton {
         bouton.set_image(ButtonState::NORMAL, None);
     }
 }
 
-fn theme(ui: &Interface) -> &'static dessin::Theme {
-    let fond = ColorId::COLOR_PRIMARY_BACKGROUND.get_raw() as i32;
-    dessin::theme(ui.fenetre.theme_color(fond))
-}
-
 /// Remet nos couleurs partout.
 fn colorer() {
     let Some(ui) = interface() else { return };
-    let theme = theme(&ui);
     ui.fenetre
-        .set_background_color(theme[Teinte::Cadre as usize]);
-    ui.habillage.appliquer(theme);
+        .set_background_color(THEME[Teinte::Cadre as usize]);
+    ui.habillage.appliquer();
     let icone = if ui.fenetre.is_maximized() == 1 {
         Icone::Restaurer
     } else {
         Icone::Agrandir
     };
-    let cadre = Teinte::Cadre;
-    habillage::peindre_icone(&ui.maximiser, icone, CONTROLE, cadre, Teinte::Encre, theme);
+    let (cadre, encre) = (Teinte::Cadre, Teinte::Encre);
+    let peinture = habillage::peinture_icone(&ui.maximiser, icone, CONTROLE, cadre, encre);
+    habillage::animer(std::slice::from_ref(&ui.maximiser), Rc::new(peinture));
     colorer_toujours(&ui);
     colorer_onglets();
 }
@@ -1254,21 +1369,25 @@ fn colorer() {
 /// page passe par Tor : ils ne dépendent pas du titre, qu'un site choisit librement.
 fn colorer_onglets() {
     let Some(ui) = interface() else { return };
-    let theme = theme(&ui);
+    ui.edition.colorer();
     let largeur = largeur_onglet();
-    let (actif, onglets) = ETAT.with_borrow(|e| {
+    let (actif, onglets, groupes) = ETAT.with_borrow(|e| {
         let onglets: Vec<_> = e
             .onglets
             .iter()
             .map(|o| {
                 let boutons = (o.bouts.clone(), o.bouton.clone(), o.fermer.clone());
-                (o.cadre.clone(), o.fond.clone(), boutons, o.contexte)
+                let groupe = (o.trait_groupe.clone(), e.groupes.couleur(o.groupe));
+                let panneaux = (o.cadre.clone(), o.fond.clone(), groupe);
+                (panneaux, boutons, o.contexte)
             })
             .collect();
-        (e.actif, onglets)
+        (e.actif, onglets, e.groupes.poignees())
     });
-    let couleur = |teinte: Teinte| theme[teinte as usize];
-    for (i, (cadre, panneau, boutons, contexte)) in onglets.iter().enumerate() {
+    groupes.iter().for_each(groupes::Poignees::colorer);
+    let couleur = |teinte: Teinte| THEME[teinte as usize];
+    for (i, (panneaux, boutons, contexte)) in onglets.iter().enumerate() {
+        let (cadre, panneau, (trait_groupe, groupe)) = panneaux;
         let ([gauche, droite], bouton, fermer) = boutons;
         let (actif, tor) = (i == actif, *contexte == Contexte::Tor);
         let (teinte, encre) = match (actif, tor) {
@@ -1282,38 +1401,58 @@ fn colorer_onglets() {
         let fond = couleur(teinte);
         cadre.set_background_color(couleur(Teinte::Cadre));
         cadre.set_insets(Some(&Insets {
-            top: 6,
+            top: 4,
             left: 0,
             bottom: if actif { 0 } else { 4 },
             right: 0,
         }));
-        panneau.set_background_color(fond);
-        bouton.set_background_color(fond);
+        trait_groupe.set_background_color(groupe.unwrap_or(couleur(Teinte::Cadre)));
         bouton.set_enabled_text_colors(couleur(encre));
         let hauteur = if actif { 38 } else { 34 };
         // Le bas de l'onglet actif touche la barre : ses coins ronds sortent de l'image.
         let haute = if actif { hauteur + 20 } else { hauteur };
         let trajet = largeur >= ONGLET_REDUIT;
         let l = if trajet { 44 } else { 8 };
-        let mut formes = vec![(dessin::bout(true, l, haute, 10.), fond)];
-        if trajet {
-            let trace = couleur(if tor { Teinte::Tor } else { Teinte::Direct });
-            formes.extend(dessin::trajet(tor, 11., hauteur as f32 / 2., 25., trace));
-        }
         habillage::dimensionner(gauche, l, hauteur);
-        habillage::peindre(gauche, l, hauteur, couleur(Teinte::Cadre), &formes);
-        let bout = [(dessin::bout(false, 8, haute, 10.), fond)];
         habillage::dimensionner(droite, 8, hauteur);
-        habillage::peindre(droite, 8, hauteur, couleur(Teinte::Cadre), &bout);
-        habillage::peindre_icone(fermer, Icone::Croix, (24, 24), teinte, encre, theme);
         fermer.set_visible((actif || largeur >= ONGLET_MINIMAL) as i32);
+        let parties = [
+            bouton.clone(),
+            gauche.clone(),
+            droite.clone(),
+            fermer.clone(),
+        ];
+        let panneau = panneau.clone();
+        let peinture = move |survol: f32, _appui: f32| {
+            let [bouton, gauche, droite, fermer] = &parties;
+            // L'onglet actif est déjà en avant.
+            let part = if actif { 0. } else { 0.5 * survol };
+            let fond = dessin::melanger(fond, couleur(Teinte::Survol), part);
+            panneau.set_background_color(fond);
+            bouton.set_background_color(fond);
+            let mut formes = vec![(dessin::bout(true, l, haute, 10.), fond)];
+            if trajet {
+                let trace = couleur(if tor { Teinte::Tor } else { Teinte::Direct });
+                formes.extend(dessin::trajet(tor, 11., hauteur as f32 / 2., 25., trace));
+            }
+            habillage::peindre(gauche, l, hauteur, couleur(Teinte::Cadre), &formes);
+            let bout = [(dessin::bout(false, 8, haute, 10.), fond)];
+            habillage::peindre(droite, 8, hauteur, couleur(Teinte::Cadre), &bout);
+            habillage::peindre_icone(fermer, Icone::Croix, (24, 24), fond, encre);
+        };
+        let parties = [
+            bouton.clone(),
+            gauche.clone(),
+            droite.clone(),
+            fermer.clone(),
+        ];
+        habillage::animer(&parties, Rc::new(peinture));
     }
 }
 
 fn colorer_toujours(ui: &Interface) {
     let coche = ETAT.with_borrow(|e| e.question.as_ref().is_some_and(|q| q.toujours));
-    let theme = theme(ui);
-    let couleur = |teinte: Teinte| theme[teinte as usize];
+    let couleur = |teinte: Teinte| THEME[teinte as usize];
     let (page, encre) = (couleur(Teinte::Page), couleur(Teinte::Encre));
     let mut formes = vec![(dessin::Forme::Rond(1., 1., 18., 18., 5.), encre)];
     if coche {
@@ -1341,14 +1480,22 @@ fn rafraichir() {
     let navigateur = vue.browser();
     let edge = avec_edge(|edge| edge.avance);
     let url = url_active();
-    let avant = ETAT.with_borrow(|e| e.onglets.get(e.actif).is_some_and(|o| !o.avant.is_empty()));
+    let (avant, apres) = ETAT.with_borrow(|e| {
+        let onglet = e.onglets.get(e.actif);
+        onglet.map_or((false, false), |o| {
+            (!o.avant.is_empty(), !o.apres.is_empty())
+        })
+    });
     let etat = |possible: Option<i32>| (possible == Some(1)) as i32;
     ui.retour.set_enabled(
         etat(navigateur.as_ref().map(|n| n.can_go_back())) | (avant || edge.is_some()) as i32,
     );
     ui.avance.set_enabled(match edge {
         Some(avance) => avance as i32,
-        None => etat(navigateur.as_ref().map(|n| n.can_go_forward())),
+        None => {
+            let apres = apres && navigateur.as_ref().is_some_and(|n| n.can_go_back() == 0);
+            etat(navigateur.as_ref().map(|n| n.can_go_forward())) | apres as i32
+        }
     });
 
     let espace = match contexte {
@@ -1379,17 +1526,18 @@ fn rafraichir() {
         (
             Icone::EtoilePleine,
             Teinte::Direct,
-            "Retirer des favoris (Ctrl+D)",
+            "Retirer du tableau de bord (Ctrl+D)",
         )
     } else {
         (
             Icone::Etoile,
             Teinte::Discret,
-            "Ajouter aux favoris (Ctrl+D)",
+            "Ajouter au tableau de bord (Ctrl+D)",
         )
     };
     let champ = Teinte::Champ;
-    habillage::peindre_icone(&ui.favori, etoile, ICONE, champ, encre, theme(&ui));
+    let peinture = habillage::peinture_icone(&ui.favori, etoile, ICONE, champ, encre);
+    habillage::animer(std::slice::from_ref(&ui.favori), Rc::new(peinture));
     ui.favori.set_accessible_name(Some(&nom.into()));
     ui.favori.set_tooltip_text(Some(&nom.into()));
     // Ne pas effacer ce que l'utilisateur est en train de taper.
@@ -1418,8 +1566,7 @@ fn de_la_page(action: Action) -> bool {
     use Action::*;
     matches!(
         action,
-        NouvelOnglet
-            | FermerOnglet
+        FermerOnglet
             | Adresse
             | Recharger
             | Retour
@@ -1442,9 +1589,9 @@ fn de_la_fenetre(action: Action) -> bool {
         action,
         Suivant
             | Precedent
+            | NouvelOnglet
             | Profils
             | NouvelEphemere
-            | Favoris
             | Historique
             | Telechargements
             | MotsDePasse
@@ -1567,17 +1714,19 @@ fn agir(action: Action) {
                     vouloir("");
                     navigateur.go_back();
                 } else {
-                    page_d_avant_veille(&navigateur);
+                    page_gardee(&navigateur, false);
                 }
             }
         }
         Action::Avance => {
             // Sans page où aller, `voulue` resterait et laisserait le lien suivant en direct.
-            if let Some(navigateur) = navigateur_actif()
-                && navigateur.can_go_forward() == 1
-            {
-                vouloir("");
-                navigateur.go_forward();
+            if let Some(navigateur) = navigateur_actif() {
+                if navigateur.can_go_forward() == 1 {
+                    vouloir("");
+                    navigateur.go_forward();
+                } else if navigateur.can_go_back() == 0 {
+                    page_gardee(&navigateur, true);
+                }
             }
         }
         Action::Favori => {
@@ -1588,14 +1737,16 @@ fn agir(action: Action) {
             let url = url_active();
             if let (Some(titre), Some(url)) = (trouve, adresse::externe(&url)) {
                 match donnees::avec(|s| s.basculer_favori(&url, &titre)) {
-                    Some(true) => statut("Ajouté aux favoris. Ils sont aussi sur le hub."),
-                    Some(false) => statut("Retiré des favoris."),
-                    None => statut("Favori non enregistré : la base est indisponible."),
+                    Some(true) => {
+                        statut("Ajouté au tableau de bord, sur la page de nouvel onglet.");
+                        garder_icone(ETAT.with_borrow(|e| e.actif));
+                    }
+                    Some(false) => statut("Retiré du tableau de bord."),
+                    None => statut("Site non enregistré : la base est indisponible."),
                 }
                 rafraichir();
             }
         }
-        Action::Favoris => page_interne("favoris"),
         Action::Historique => page_interne("historique"),
         Action::Telechargements => page_interne("telechargements"),
         Action::MotsDePasse => page_interne("motsdepasse"),
@@ -1603,6 +1754,12 @@ fn agir(action: Action) {
         Action::RemplirMotDePasse => coffre::demander(true),
         Action::Profils => page_interne("profils"),
         Action::Reglages => page_interne("reglages"),
+        Action::MenuReglages => ouvrir_menu_reglages(),
+        Action::Groupes => groupes::ouvrir_menu(),
+        Action::FinGroupe => {
+            groupes::finir_edition();
+            focus_page();
+        }
         Action::Menu => ouvrir_menu(),
         Action::Assistant => page_interne("assistant"),
         Action::AssistantAutoriser => assistant::repondre(true),
@@ -1632,26 +1789,41 @@ fn agir(action: Action) {
         }
         Action::AnnulerTelechargement => telechargements::annuler(),
         Action::Suivant | Action::Precedent => {
-            let (actif, total) = ETAT.with_borrow(|e| (e.actif, e.onglets.len()));
-            let pas = if matches!(action, Action::Suivant) {
-                1
-            } else {
-                total.saturating_sub(1)
-            };
-            if total > 1 {
-                activer((actif + pas) % total);
+            // Les onglets d'un groupe replié sont sautés.
+            let voisin = ETAT.with_borrow(|e| {
+                let total = e.onglets.len();
+                let pas = if matches!(action, Action::Suivant) {
+                    1
+                } else {
+                    total.saturating_sub(1)
+                };
+                (1..total)
+                    .map(|n| (e.actif + n * pas) % total)
+                    .find(|i| !e.groupes.cache(e.onglets[*i].groupe))
+            });
+            if let Some(voisin) = voisin {
+                activer(voisin);
                 focus_page();
             }
         }
     }
 }
 
-/// Après un réveil, CEF ne connaît plus les pages d'avant. `replace` évite que la page quittée
-/// devienne à son tour la précédente.
-fn page_d_avant_veille(navigateur: &Browser) {
+/// Après un réveil, CEF ne connaît plus les pages d'avant ni d'après. `replace` évite que la page
+/// quittée s'ajoute à son historique : elle passe de l'autre côté du nôtre.
+fn page_gardee(navigateur: &Browser, suivante: bool) {
+    let quittee = adresse::externe(&url_affichee(Some(navigateur)));
     let url = ETAT.with_borrow_mut(|e| {
         let actif = e.actif;
-        e.onglets.get_mut(actif)?.avant.pop()
+        let onglet = e.onglets.get_mut(actif)?;
+        let (source, autre) = if suivante {
+            (&mut onglet.apres, &mut onglet.avant)
+        } else {
+            (&mut onglet.avant, &mut onglet.apres)
+        };
+        let url = source.pop()?;
+        autre.extend(quittee);
+        Some(url)
     });
     if let (Some(url), Some(cadre)) = (url, navigateur.main_frame()) {
         vouloir(&url);
@@ -1723,18 +1895,10 @@ fn fermer_recherche() {
 
 fn ouvrir_menu() {
     let Some(ui) = interface() else { return };
-    let Some(menu) = menu_model_create(Some(&mut MenuPrincipal::new())) else {
+    let Some(menu) = habillage::menu(&mut MenuPrincipal::new()) else {
         return;
     };
-    let ajouter = |nom: &str, action: Action| {
-        let id = action as i32 + 1;
-        menu.add_item(id, Some(&nom.into()));
-        if let Some((_, touche, maj, ctrl, alt)) =
-            RACCOURCIS.into_iter().find(|r| r.0 as i32 == action as i32)
-        {
-            menu.set_accelerator(id, touche, maj as i32, ctrl as i32, alt as i32);
-        }
-    };
+    let ajouter = |nom: &str, action: Action| ajouter_au_menu(&menu, nom, action);
     ajouter("Nouvel onglet", Action::NouvelOnglet);
     let autre = match (instance().espace, greffe::possible()) {
         (Espace::Comptes, true) => "Nouvel onglet Tor",
@@ -1751,11 +1915,6 @@ fn ouvrir_menu() {
     if complet {
         ajouter("Nouvel onglet éphémère", Action::NouvelEphemere);
         menu.add_separator();
-        ajouter("Favoris", Action::Favoris);
-        ajouter("Historique", Action::Historique);
-        ajouter("Téléchargements", Action::Telechargements);
-        menu.add_separator();
-        ajouter("Mots de passe (expérimental)", Action::MotsDePasse);
         ajouter(
             "Enregistrer un mot de passe pour ce site",
             Action::EnregistrerMotDePasse,
@@ -1768,22 +1927,90 @@ fn ouvrir_menu() {
     ajouter("Réduire", Action::Reduire);
     ajouter("Taille normale", Action::TailleNormale);
     ajouter("Imprimer", Action::Imprimer);
-    if complet {
-        menu.add_separator();
-        ajouter("Profils", Action::Profils);
-        ajouter("Réglages", Action::Reglages);
-        ajouter("Claude", Action::Assistant);
+    deplier_menu(&ui, menu, &View::from(&ui.menu), true);
+}
+
+fn ouvrir_menu_reglages() {
+    let Some(ui) = interface() else { return };
+    let Some(menu) = habillage::menu(&mut MenuPrincipal::new()) else {
+        return;
+    };
+    for (nom, action) in [
+        ("Historique", Action::Historique),
+        ("Téléchargements", Action::Telechargements),
+        ("Mots de passe (expérimental)", Action::MotsDePasse),
+        ("Profils", Action::Profils),
+        ("Claude", Action::Assistant),
+    ] {
+        ajouter_au_menu(&menu, nom, action);
     }
-    let cadre = ui.menu.bounds_in_screen();
+    menu.add_separator();
+    ajouter_au_menu(&menu, "Tous les réglages", Action::Reglages);
+    deplier_menu(&ui, menu, &View::from(&ui.regler), true);
+}
+
+fn ajouter_au_menu(menu: &MenuModel, nom: &str, action: Action) {
+    let id = action as i32 + 1;
+    menu.add_item(id, Some(&nom.into()));
+    if let Some((_, touche, maj, ctrl, alt)) =
+        RACCOURCIS.into_iter().find(|r| r.0 as i32 == action as i32)
+    {
+        menu.set_accelerator(id, touche, maj as i32, ctrl as i32, alt as i32);
+    }
+}
+
+/// Sous ce bouton, aligné à droite ou à gauche.
+fn deplier_menu(ui: &Interface, mut menu: MenuModel, bouton: &View, a_droite: bool) {
+    let cadre = bouton.bounds_in_screen();
     let coin = Point {
-        x: cadre.x + cadre.width,
+        x: cadre.x + if a_droite { cadre.width } else { 0 },
         y: cadre.y + cadre.height,
     };
-    ui.fenetre.show_menu(
-        Some(&mut menu.clone()),
-        Some(&coin),
-        MenuAnchorPosition::TOPRIGHT,
-    );
+    let ancre = if a_droite {
+        MenuAnchorPosition::TOPRIGHT
+    } else {
+        MenuAnchorPosition::TOPLEFT
+    };
+    ETAT.with_borrow_mut(|e| e.menu = true);
+    prendre_clavier_a_tor(ui);
+    ui.fenetre.show_menu(Some(&mut menu), Some(&coin), ancre);
+}
+
+/// Une page Tor affichée a le clavier : un champ ou un menu de cette fenêtre-ci doit le lui prendre.
+fn prendre_clavier_a_tor(ui: &Interface) {
+    if onglet_tor().is_some() {
+        greffe::lacher_clavier();
+        ui.fenetre.activate();
+    }
+}
+
+/// À appeler dans `menu_closed` des menus ouverts par `deplier_menu`.
+fn menu_ferme() {
+    ETAT.with_borrow_mut(|e| e.menu = false);
+    // Pas tout de suite : la commande choisie peut suivre la fermeture.
+    post_task(ThreadId::UI, Some(&mut RendreClavier::new()));
+}
+
+wrap_task! {
+    struct RendreClavier {}
+
+    impl Task {
+        fn execute(&self) {
+            // Sous Windows, le clic qui ouvre un menu active d'abord la fenêtre. Rendre le clavier
+            // avant la fin du clic refermerait ce menu.
+            if greffe::clic_en_cours() {
+                let mut suite = RendreClavier::new();
+                post_delayed_task(ThreadId::UI, Some(&mut suite), 50);
+            } else if onglet_tor().is_some() && !clavier_occupe() {
+                greffe::rendre_clavier();
+            }
+        }
+    }
+}
+
+/// Un menu ou le nom d'un groupe garde le clavier, même au-dessus d'une page Tor.
+fn clavier_occupe() -> bool {
+    ETAT.with_borrow(|e| e.menu) || groupes::en_edition()
 }
 
 wrap_menu_model_delegate! {
@@ -1800,13 +2027,21 @@ wrap_menu_model_delegate! {
                 agir(*action);
             }
         }
+
+        fn menu_closed(&self, _menu: Option<&mut MenuModel>) {
+            menu_ferme();
+        }
     }
 }
 
 fn valider_adresse() {
     let Some(ui) = interface() else { return };
-    let saisie = CefString::from(&ui.adresse.text()).to_string();
-    let Some(url) = adresse::interpreter(&saisie) else {
+    aller(&CefString::from(&ui.adresse.text()).to_string());
+}
+
+/// Ouvre ce que l'utilisateur a tapé, dans la barre d'adresse ou au centre d'un nouvel onglet.
+fn aller(saisie: &str) {
+    let Some(url) = adresse::interpreter(saisie) else {
         return;
     };
     statut("");
@@ -1954,6 +2189,8 @@ pub fn adresse_changee(navigateur: Option<&mut Browser>, url: String) {
         });
         if contexte == Contexte::Comptes {
             donnees::avec(|s| s.visiter(&url, ""));
+            compte::adresse_changee(&url);
+            groupes::garder();
         }
         if ETAT.with_borrow(|e| e.actif) == indice {
             fermer_question();
@@ -1964,8 +2201,25 @@ pub fn adresse_changee(navigateur: Option<&mut Browser>, url: String) {
 }
 
 pub fn chargement_change(navigateur: Option<&mut Browser>) {
-    let actif = ETAT.with_borrow(|e| e.actif);
-    if indice_de(navigateur) == Some(actif) {
+    let mut navigateur = navigateur.cloned();
+    let Some(indice) = indice_de(navigateur.as_mut()) else {
+        return;
+    };
+    let url = adresse::externe(&url_affichee(navigateur.as_ref()));
+    if let (Some(url), Some(navigateur)) = (url, &navigateur)
+        && navigateur.is_loading() == 0
+    {
+        // Une seule fois, et pas sur une autre page, comme celle d'une session expirée.
+        let position = ETAT.with_borrow_mut(|e| {
+            let onglet = &mut e.onglets[indice];
+            let position = std::mem::take(&mut onglet.position);
+            (position > 0 && onglet.veille == url).then_some(position)
+        });
+        if let Some(position) = position {
+            veille::defiler(navigateur, position);
+        }
+    }
+    if ETAT.with_borrow(|e| e.actif) == indice {
         rafraichir();
     }
 }
@@ -2166,9 +2420,22 @@ pub fn aiguiller(
         post_task(ThreadId::UI, Some(&mut OuvrirEdge::new(id, url)));
         return true;
     }
-    // Un favori ou une ligne de l'historique est un choix de l'utilisateur, comme une adresse tapée.
+    if let Some(saisie) = donnees::saisie_au_centre(&affichee, cible) {
+        if indice == Some(ETAT.with_borrow(|e| e.actif)) {
+            post_task(ThreadId::UI, Some(&mut Aller::new(saisie)));
+        }
+        return true;
+    }
+    // Un site du tableau de bord ou une ligne de l'historique est un choix de l'utilisateur, comme
+    // une adresse tapée.
     if contexte == Contexte::Comptes && affichee.starts_with("naviguateur://") {
-        return false;
+        let tor = part_sous_tor(cible, "") && donnees::avec(|s| s.sous_tor(cible)) == Some(true);
+        if tor && nouvel_onglet {
+            ouvrir_espace(Espace::Tor, Some(cible));
+        } else if tor {
+            post_task(ThreadId::UI, Some(&mut SousTor::new(cible.into())));
+        }
+        return tor;
     }
     let site_affiche = adresse::externe(&affichee).is_some();
     let source = if site_affiche { affichee } else { origine };
@@ -2207,6 +2474,31 @@ pub fn aiguiller(
                 }
             }
             true
+        }
+    }
+}
+
+wrap_task! {
+    // Pas pendant la décision de navigation : la page affichée peut en être remplacée.
+    struct Aller {
+        saisie: String,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            aller(&self.saisie);
+        }
+    }
+}
+
+wrap_task! {
+    struct SousTor {
+        url: String,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            partir_sous_tor(&self.url);
         }
     }
 }
@@ -2436,12 +2728,16 @@ pub fn etat_tor(etat: EtatTor) {
 pub fn onglet_depuis(navigateur: Option<&mut Browser>, url: String) {
     let origine = url_affichee(navigateur.as_deref());
     if let Some(indice) = indice_de(navigateur) {
-        let (contexte, direct) = ETAT.with_borrow(|e| {
+        let (contexte, direct, groupe) = ETAT.with_borrow(|e| {
             let onglet = &e.onglets[indice];
-            (onglet.contexte, onglet.direct)
+            (onglet.contexte, onglet.direct, onglet.groupe)
         });
         nouvel_onglet(contexte, Some(url), origine);
-        marquer_dernier(|onglet| onglet.direct = direct);
+        marquer_dernier(|onglet| {
+            onglet.direct = direct;
+            onglet.groupe = groupe;
+        });
+        ranger();
     }
 }
 
@@ -2486,6 +2782,33 @@ wrap_task! {
                 retirer(indice);
             }
         }
+    }
+}
+
+/// L'onglet Tor demandé prend la place de l'onglet d'accueil où il l'a été, groupe compris.
+fn remplacer(accueil: usize, numero: i32) {
+    let fait = ETAT.with_borrow_mut(|e| {
+        let tor = e
+            .onglets
+            .iter()
+            .position(|o| o.distant() && o.numero == numero)?;
+        e.onglets[tor].groupe = e.onglets[accueil].groupe;
+        let onglet = e.onglets.remove(tor);
+        let accueil = accueil - (tor < accueil) as usize;
+        e.onglets.insert(accueil, onglet);
+        e.actif = accueil;
+        Some(accueil + 1)
+    });
+    if let (Some(accueil), Some(ui)) = (fait, interface()) {
+        groupes::replacer(&ui);
+        retirer(accueil);
+    }
+}
+
+/// Remet la barre en ordre après avoir changé un onglet de groupe.
+fn ranger() {
+    if let Some(ui) = interface() {
+        ajuster_onglets(&ui);
     }
 }
 
@@ -2622,10 +2945,24 @@ fn pastille(
     let disposition = rangee(&panneau, Insets::default(), 0)?;
     let largeur = hauteur / 2;
     let [gauche, droite] = embouts;
-    habillage.fond(&panneau, plein);
-    habillage.bout(&gauche, true, (largeur, hauteur), plein, autour);
-    habillage.bout(&droite, false, (largeur, hauteur), plein, autour);
-    habillage.texte(bouton, plein, encre);
+    for bout in [&gauche, &droite] {
+        habillage::dimensionner(bout, largeur, hauteur);
+    }
+    let parties = [bouton.clone(), gauche.clone(), droite.clone()];
+    let fond = panneau.clone();
+    habillage.anime(&[bouton, &gauche, &droite], move |survol, appui| {
+        let [bouton, gauche, droite] = &parties;
+        let couleur =
+            habillage::vivante(THEME[plein as usize], THEME[encre as usize], survol, appui);
+        fond.set_background_color(couleur);
+        bouton.set_background_color(couleur);
+        bouton.set_enabled_text_colors(THEME[encre as usize]);
+        for (bout, a_gauche) in [(gauche, true), (droite, false)] {
+            let forme = dessin::bout(a_gauche, largeur, hauteur, largeur as f32);
+            let autour = THEME[autour as usize];
+            habillage::peindre(bout, largeur, hauteur, autour, &[(forme, couleur)]);
+        }
+    });
     bouton.set_insets(Some(&Insets::default()));
     bouton.set_minimum_size(Some(&Size {
         width: 0,
@@ -2708,8 +3045,8 @@ fn carte(
         habillage.fond(&milieu, fond);
         for gauche in [true, false] {
             let coin = embout(DelegueBouton::new(), "", 0)?;
-            habillage.image(&coin, (COIN, COIN), Teinte::Page, move |t| {
-                vec![(dessin::coin(gauche, haut, COIN), t[fond as usize])]
+            habillage.image(&coin, (COIN, COIN), Teinte::Page, move || {
+                vec![(dessin::coin(gauche, haut, COIN), THEME[fond as usize])]
             });
             ligne.add_child_view(Some(&mut View::from(&coin)));
             if gauche {
@@ -2729,8 +3066,8 @@ fn carte(
     habillage.fond(&milieu, fond);
     let marque = embout(DelegueBouton::new(), "", 0)?;
     marque.set_horizontal_alignment(HorizontalAlignment::LEFT);
-    habillage.image(&marque, (76, 40), fond, move |t| {
-        dessin::trajet(tor, 1., 16., 70., t[plein as usize])
+    habillage.image(&marque, (76, 40), fond, move || {
+        dessin::trajet(tor, 1., 16., 70., THEME[plein as usize])
     });
     milieu.add_child_view(Some(&mut View::from(&marque)));
     let textes = [
@@ -2793,6 +3130,9 @@ fn construire(fenetre: &Window) -> Option<Interface> {
         )?;
         onglets.add_child_view(Some(&mut View::from(&direct)));
     }
+    let grouper = bouton_action("", "Groupes d'onglets", Action::Groupes)?;
+    h.icone(&grouper, Icone::Groupe, ICONE, Teinte::Cadre);
+    onglets.add_child_view(Some(&mut View::from(&grouper)));
     let vide = panel_create(Some(&mut Vide::new(24, HAUTEUR_ONGLETS)))?;
     h.fond(&vide, Teinte::Cadre);
     let mut vue_onglets = View::from(&onglets);
@@ -2833,7 +3173,11 @@ fn construire(fenetre: &Window) -> Option<Interface> {
         "Recharger la page (F5)",
         Action::Recharger,
     )?;
-    let regler = outil(Icone::Reglages, "Réglages", Action::Reglages)?;
+    let regler = outil(
+        Icone::Reglages,
+        "Réglages, historique et autres pages",
+        Action::MenuReglages,
+    )?;
     let menu = outil(Icone::Menu, "Menu", Action::Menu)?;
     for bouton in [&retour, &avance, &recharger] {
         barre_outils.add_child_view(Some(&mut View::from(bouton)));
@@ -2850,20 +3194,6 @@ fn construire(fenetre: &Window) -> Option<Interface> {
         (Teinte::FondDirect, Teinte::Direct)
     };
     let puce = embout(BoutonSite::new(), nom_espace, 0)?;
-    h.image(&puce, (58, HAUTEUR_CHAMP), barre, move |t| {
-        let rayon = HAUTEUR_CHAMP as f32 / 2.;
-        let encre = t[encre_puce as usize];
-        let puce = dessin::Forme::Rond(5., 5., 200., HAUTEUR_CHAMP as f32 - 10., rayon - 5.);
-        let mut formes = vec![
-            (
-                dessin::bout(true, 58, HAUTEUR_CHAMP, rayon),
-                t[champ as usize],
-            ),
-            (puce, t[fond_puce as usize]),
-        ];
-        formes.extend(dessin::trajet(tor, 15., rayon, 32., encre));
-        formes
-    });
     let espace = label_button_create(Some(&mut BoutonSite::new()), None)?;
     espace.set_accessible_name(Some(&nom_espace.into()));
     espace.set_tooltip_text(Some(&nom_espace.into()));
@@ -2875,21 +3205,34 @@ fn construire(fenetre: &Window) -> Option<Interface> {
         width: 0,
         height: haut_puce,
     }));
-    h.texte(&espace, fond_puce, encre_puce);
     let bout_puce = embout(BoutonSite::new(), nom_espace, 0)?;
-    h.bout(
-        &bout_puce,
-        false,
-        (haut_puce / 2, haut_puce),
-        fond_puce,
-        champ,
-    );
+    habillage::dimensionner(&puce, 58, HAUTEUR_CHAMP);
+    habillage::dimensionner(&bout_puce, haut_puce / 2, haut_puce);
+    let parties = [espace.clone(), puce.clone(), bout_puce.clone()];
+    h.anime(&[&espace, &puce, &bout_puce], move |survol, appui| {
+        let [espace, puce, bout_puce] = &parties;
+        let [champ, barre, encre] = [champ, barre, encre_puce].map(|t| THEME[t as usize]);
+        let couleur = habillage::vivante(THEME[fond_puce as usize], encre, survol, appui);
+        espace.set_background_color(couleur);
+        espace.set_enabled_text_colors(encre);
+        let rayon = HAUTEUR_CHAMP as f32 / 2.;
+        let forme = dessin::Forme::Rond(5., 5., 200., HAUTEUR_CHAMP as f32 - 10., rayon - 5.);
+        let mut formes = vec![
+            (dessin::bout(true, 58, HAUTEUR_CHAMP, rayon), champ),
+            (forme, couleur),
+        ];
+        formes.extend(dessin::trajet(tor, 15., rayon, 32., encre));
+        habillage::peindre(puce, 58, HAUTEUR_CHAMP, barre, &formes);
+        let (l, h) = (haut_puce / 2, haut_puce);
+        let forme = dessin::bout(false, l, h, l as f32);
+        habillage::peindre(bout_puce, l, h, champ, &[(forme, couleur)]);
+    });
     let adresse = textfield_create(Some(&mut DelegueAdresse::new()))?;
     adresse.set_accessible_name(Some(&"Adresse ou recherche".into()));
     adresse.set_placeholder_text(Some(&"Adresse ou recherche DuckDuckGo".into()));
     adresse.set_font_list(Some(&police(false, 14)));
     adresse.set_insets(Some(&marges(4, 8)));
-    let favori = bouton_action("", "Ajouter aux favoris (Ctrl+D)", Action::Favori)?;
+    let favori = bouton_action("", "Ajouter au tableau de bord (Ctrl+D)", Action::Favori)?;
     habillage::dimensionner(&favori, ICONE.0, ICONE.1);
     favori.set_visible(!tor as i32);
     let bout_champ = embout(
@@ -2995,7 +3338,7 @@ fn construire(fenetre: &Window) -> Option<Interface> {
     let choix = panel_create(None)?;
     let disposition = rangee(&choix, Insets::default(), ENTRE_CARTES)?;
     h.fond(&choix, Teinte::Page);
-    let (vue_compte, compte) = carte(
+    let (vue_compte, avec_compte) = carte(
         h,
         false,
         ["Avec le compte Google enregistré ici.", ""],
@@ -3104,6 +3447,8 @@ fn construire(fenetre: &Window) -> Option<Interface> {
     }
     demande.set_visible(0);
 
+    let edition = groupes::Edition::construire(h)?;
+
     let zone = panel_create(None)?;
     zone.set_to_fill_layout()?;
     h.fond(&zone, Teinte::Page);
@@ -3135,6 +3480,7 @@ fn construire(fenetre: &Window) -> Option<Interface> {
     let disposition = corps.set_to_box_layout(Some(&colonne))?;
     h.fond(&corps, Teinte::Cadre);
     for vue in [
+        &edition.panneau,
         &barre_outils,
         &recherche,
         &demande,
@@ -3170,6 +3516,7 @@ fn construire(fenetre: &Window) -> Option<Interface> {
         espace,
         adresse,
         favori,
+        regler,
         menu,
         recherche,
         texte_recherche,
@@ -3179,12 +3526,13 @@ fn construire(fenetre: &Window) -> Option<Interface> {
         reglage,
         question,
         texte_question,
-        cartes: [compte, sous_tor],
+        cartes: [avec_compte, sous_tor],
         toujours,
         assistant,
         texte_assistant,
         detail_assistant,
         accords_assistant,
+        edition,
         zone,
         pied,
         statut,
@@ -3252,15 +3600,17 @@ wrap_window_delegate! {
 
         fn on_theme_colors_changed(&self, fenetre: Option<&mut Window>, _chrome: i32) {
             let Some(fenetre) = fenetre else { return };
-            let fond = ColorId::COLOR_PRIMARY_BACKGROUND.get_raw() as i32;
-            let theme = dessin::theme(fenetre.theme_color(fond));
-            // Les champs de texte n'ont pas d'autre réglage de couleur dans le crate `cef`.
+            // Ce que le crate `cef` ne laisse pas régler sur le contrôle lui-même.
             for (id, teinte) in [
                 (ColorId::COLOR_TEXTFIELD_FOREGROUND, Teinte::Encre),
                 (ColorId::COLOR_TEXTFIELD_FOREGROUND_PLACEHOLDER, Teinte::Discret),
                 (ColorId::COLOR_TEXTFIELD_BACKGROUND, champ()),
+                (ColorId::COLOR_MENU_BACKGROUND, Teinte::Barre),
+                (ColorId::COLOR_MENU_BORDER, Teinte::Survol),
+                (ColorId::COLOR_MENU_SEPARATOR, Teinte::Survol),
+                (ColorId::COLOR_FOCUSABLE_BORDER_FOCUSED, Teinte::Encre),
             ] {
-                fenetre.set_theme_color(id.get_raw() as i32, theme[teinte as usize]);
+                fenetre.set_theme_color(id.get_raw() as i32, THEME[teinte as usize]);
             }
             fenetre.set_theme_color(ColorId::COLOR_TEXTFIELD_HOVER.get_raw() as i32, 0);
         }
@@ -3305,6 +3655,7 @@ wrap_window_delegate! {
             veille::arreter();
             greffe::arreter();
             assistant::fenetre_fermee();
+            habillage::oublier();
             dessin::oublier();
             if vide {
                 quit_message_loop();
@@ -3360,8 +3711,8 @@ wrap_window_delegate! {
                 return;
             }
             // Revenir à la fenêtre redonne le clavier à la page Tor.
-            if active == 1 && onglet_tor().is_some() {
-                greffe::rendre_clavier();
+            if active == 1 {
+                post_task(ThreadId::UI, Some(&mut RendreClavier::new()));
             }
         }
 
@@ -3413,16 +3764,18 @@ wrap_browser_view_delegate! {
             let mut navigateur = parent.browser();
             let origine = url_affichee(navigateur.as_ref());
             let Some(indice) = indice_de(navigateur.as_mut()) else { return 1 };
-            let (contexte, direct) = ETAT.with_borrow_mut(|e| {
+            let (contexte, direct, groupe) = ETAT.with_borrow_mut(|e| {
                 let onglet = &mut e.onglets[indice];
                 onglet.lie = true;
-                (onglet.contexte, onglet.direct)
+                (onglet.contexte, onglet.direct, onglet.groupe)
             });
             ajouter(popup.clone(), contexte, origine);
             marquer_dernier(|onglet| {
                 onglet.lie = true;
                 onglet.direct = direct;
+                onglet.groupe = groupe;
             });
+            ranger();
             focus_page();
             1
         }
@@ -3440,6 +3793,10 @@ wrap_button_delegate! {
     impl ViewDelegate {}
 
     impl ButtonDelegate {
+        fn on_button_state_changed(&self, bouton: Option<&mut Button>) {
+            habillage::reagir(bouton);
+        }
+
         fn on_button_pressed(&self, bouton: Option<&mut Button>) {
             let Some(bouton) = bouton else { return };
             let id = bouton.id();
@@ -3447,6 +3804,9 @@ wrap_button_delegate! {
                 return agir(*action);
             }
             let mut vue = View::from(&*bouton);
+            if groupes::clic(&mut vue) {
+                return;
+            }
             let indice = ETAT.with_borrow(|e| {
                 e.onglets.iter().position(|o| {
                     let mut parties = o.bouts.iter().chain([&o.bouton]);
@@ -3481,43 +3841,61 @@ wrap_button_delegate! {
     impl ViewDelegate {}
 
     impl ButtonDelegate {
+        fn on_button_state_changed(&self, bouton: Option<&mut Button>) {
+            habillage::reagir(bouton);
+        }
+
         fn on_button_pressed(&self, bouton: Option<&mut Button>) {
             let Some(bouton) = bouton else { return };
             let mut vue = View::from(&*bouton);
-            let trouve = ETAT.with_borrow(|e| {
-                let indice = e.onglets.iter().position(|o| o.fermer.is_same(Some(&mut vue)) == 1)?;
-                Some((indice, e.onglets[indice].navigateur()))
+            let numero = ETAT.with_borrow(|e| {
+                let mut onglets = e.onglets.iter();
+                let onglet = onglets.find(|o| o.fermer.is_same(Some(&mut vue)) == 1)?;
+                Some((onglet.numero, onglet.distant()))
             });
-            match trouve {
-                Some((_, Some(navigateur))) => fermer_page(&navigateur),
-                Some((indice, None)) if ETAT.with_borrow(|e| e.onglets[indice].distant()) => {
-                    ETAT.with_borrow_mut(|e| e.fermeture = false);
-                    let numero = ETAT.with_borrow(|e| e.onglets[indice].numero);
-                    greffe::ordonner(Ordre::Fermer(numero));
-                }
-                // En veille, il n'y a pas de page à prévenir. Pas tout de suite : ce bouton va
-                // disparaître.
-                Some((_, None)) => {
-                    post_task(ThreadId::UI, Some(&mut RetirerEndormi::new(vue)));
-                }
-                None => {}
+            if let Some((numero, distant)) = numero {
+                fermer_onglet(numero, distant);
             }
         }
     }
 }
 
+/// Un onglet Tor et un onglet Comptes peuvent porter le même numéro.
+fn fermer_onglet(numero: i32, distant: bool) {
+    if distant {
+        ETAT.with_borrow_mut(|e| e.fermeture = false);
+        return greffe::ordonner(Ordre::Fermer(numero));
+    }
+    let trouve = ETAT.with_borrow(|e| {
+        let mut onglets = e.onglets.iter();
+        Some(
+            onglets
+                .find(|o| !o.distant() && o.numero == numero)?
+                .navigateur(),
+        )
+    });
+    match trouve {
+        Some(Some(navigateur)) => fermer_page(&navigateur),
+        // En veille, il n'y a pas de page à prévenir. Pas tout de suite : le bouton qui le demande
+        // va disparaître.
+        Some(None) => {
+            post_task(ThreadId::UI, Some(&mut RetirerEndormi::new(numero)));
+        }
+        None => {}
+    }
+}
+
 wrap_task! {
     struct RetirerEndormi {
-        fermer: View,
+        numero: i32,
     }
 
     impl Task {
         fn execute(&self) {
-            let mut fermer = self.fermer.clone();
             let endormi = ETAT.with_borrow(|e| {
                 e.onglets
                     .iter()
-                    .position(|o| o.vue.is_none() && !o.distant() && o.fermer.is_same(Some(&mut fermer)) == 1)
+                    .position(|o| o.vue.is_none() && !o.distant() && o.numero == self.numero)
             });
             if let Some(indice) = endormi {
                 retirer(indice);
@@ -3534,6 +3912,10 @@ wrap_button_delegate! {
     impl ViewDelegate {}
 
     impl ButtonDelegate {
+        fn on_button_state_changed(&self, bouton: Option<&mut Button>) {
+            habillage::reagir(bouton);
+        }
+
         fn on_button_pressed(&self, _bouton: Option<&mut Button>) {
             permissions::repondre(self.reponse);
         }
@@ -3546,6 +3928,10 @@ wrap_button_delegate! {
     impl ViewDelegate {}
 
     impl ButtonDelegate {
+        fn on_button_state_changed(&self, bouton: Option<&mut Button>) {
+            habillage::reagir(bouton);
+        }
+
         fn on_button_pressed(&self, bouton: Option<&mut Button>) {
             let (Some(ui), Some(bouton)) = (interface(), bouton) else { return };
             let cadre = bouton.bounds_in_screen();

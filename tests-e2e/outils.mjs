@@ -42,9 +42,9 @@ export const portOuvert = (port) =>
 
 export const lances = [];
 
-export function lancer(dossier, args, env = {}) {
+export function lancer(dossier, args, env = {}, options = {}) {
   const exe = path.join(path.resolve(dossier), WINDOWS ? "naviguateur.exe" : "naviguateur");
-  const p = spawn(exe, args, { env: { ...process.env, ...env }, stdio: ["ignore", "inherit", "pipe"] });
+  const p = spawn(exe, args, { env: { ...process.env, ...env }, stdio: ["ignore", "inherit", "pipe"], ...options });
   p.erreurs = "";
   p.stderr.on("data", (d) => (p.erreurs += String(d).replace(/^.*ERROR:dbus.*\n/gm, "")));
   lances.push(p);

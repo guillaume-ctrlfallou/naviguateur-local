@@ -47,8 +47,16 @@ Le résultat est comparé à Brave et à Tor Browser, sans promettre leur niveau
 
 **État**
 - [x] Interface : onglets avec fermeture et icône, menu, zoom, recherche dans la page.
-- [x] Nouveau design choisi par Guillaume : onglets en haut, thèmes clair et sombre, violet et trajet brisé pour Tor, ambre et trait droit pour la connexion directe.
+- [x] Nouveau design choisi par Guillaume : onglets en haut, toujours sombre (noir violacé, plus de thème clair), violet et trajet brisé pour Tor, rouge vif et trait droit pour la connexion directe.
 - [x] Favoris, historique, téléchargements, permissions par site, pop-ups par site, veille des onglets.
+- [x] Veille intelligente : trois onglets éveillés, position et « Suivant » retrouvés au réveil. Reste à vérifier sur une semaine d'usage que rien ne se perd.
+- [x] Hub : recherche au centre et tableau de bord de sites, qui remplace la page des favoris. Chaque site choisit Tor ou la connexion directe.
+- [x] En haut à droite du hub : profil et bouton « Se connecter », puis avatar et son menu quand une session Google existe.
+- [x] Boutons dessinés, avec retour au survol et au clic.
+- [x] Groupes d'onglets : puce repliable, onglets de Comptes gardés et rouverts en veille.
+- [x] Historique, téléchargements, mots de passe, profils, Claude et réglages dans le menu du bouton Réglages.
+- [ ] À essayer sur un vrai PC : l'avatar après une vraie connexion Google, puis après une déconnexion.
+- [ ] À essayer sur un vrai PC Windows : les groupes avec une page Tor affichée.
 - [ ] À essayer sur un vrai PC : caméra et micro, notifications Windows, impression, lecteur d'écran.
 - [x] Profils et réglages par service.
 - [x] Avertissement avant un site dangereux, avec une liste publique gardée sur le PC. Elle reconnaît environ un faux site récent sur quatre (voir l'architecture).
@@ -56,7 +64,7 @@ Le résultat est comparé à Brave et à Tor Browser, sans promettre leur niveau
 - [x] Tor par défaut pour ce qu'on tape et pour les liens venus d'autres programmes.
 - [ ] Passkey Google sur un vrai PC.
 - [ ] Netflix sous Windows, par le moteur d'Edge : intégré. Il reste à lire un film avec un compte dans le navigateur lui-même.
-- [ ] Non prévu pour l'instant, à décider : restauration des onglets au démarrage, suggestions dans la barre d'adresse.
+- [ ] Non prévu pour l'instant, à décider : restauration des onglets hors groupe au démarrage, suggestions dans la barre d'adresse.
 
 **Sortie quand :** les tests des protos passent à chaque version, après 4 semaines d'usage réel sans perte de données.
 
