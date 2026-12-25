@@ -386,7 +386,10 @@ impl Stockage {
     /// À appeler dans une transaction.
     fn inserer_groupe(&self, groupe: &GroupeGarde, ferme: bool) -> rusqlite::Result<()> {
         self.0.execute(
-            "INSERT INTO groupes (nom, couleur, ferme) VALUES (?1, ?2, ?3)",
+            // Jamais un numéro déjà servi : une ancienne page du hub viserait un autre groupe.
+            "INSERT INTO groupes (id, nom, couleur, ferme) VALUES (
+                (SELECT max(ifnull(max(id), 0) + 1, unixepoch('subsec') * 1000) FROM groupes),
+                ?1, ?2, ?3)",
             params![groupe.nom, groupe.couleur as i64, ferme],
         )?;
         let id = self.0.last_insert_rowid();

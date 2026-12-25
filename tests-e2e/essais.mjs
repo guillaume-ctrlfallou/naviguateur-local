@@ -615,7 +615,20 @@ if (premier === "--refus") {
             await attendre(1000);
             for (const t of touches) (xdotool(...(t.startsWith("=") ? ["type", t.slice(1)] : ["key", t])), await attendre(200));
           };
-          await corps({ DISPLAY, visible, taper, cliquer });
+          // Appuie dans la barre d'onglets, glisse jusqu'à `vers`, puis relâche.
+          const glisser = async (x, vers) => {
+            if (WINDOWS) return clavier("-Titre", "^Naviguateur$", "-Clic", `${x},22`, "-Vers", String(vers));
+            const f = await fenetre("^Naviguateur$");
+            xdotool("mousemove", "--window", f, x, 22);
+            await attendre(200);
+            xdotool("mousedown", 1);
+            for (let i = 1; i <= 20; i++) (await attendre(20), xdotool("mousemove", "--window", f, Math.round(x + ((vers - x) * i) / 20), 22));
+            await attendre(150);
+            if (process.env.PHOTOS) execFileSync("import", ["-window", "root", `${process.env.PHOTOS}/${x}-${vers}.png`], { env: { ...process.env, DISPLAY } });
+            xdotool("mouseup", 1);
+            await attendre(1000);
+          };
+          await corps({ DISPLAY, visible, taper, cliquer, glisser });
         } catch (e) {
           if (WINDOWS) {
             const photo = path.join(temporaire(), "ecran.jpg");
@@ -675,14 +688,68 @@ if (premier === "--refus") {
     await s.quitter();
   });
 
-  auClavier("un groupe se crée et se nomme au-dessus d'une page Tor", async ({ DISPLAY, taper, cliquer }) => {
+  auClavier("les onglets se glissent, et un groupe fermé se rouvre depuis le hub", async ({ DISPLAY, cliquer, glisser }) => {
+    const donnees = temporaire();
+    let s = await Session.ouvrir(premier, donnees);
+    await s.page("naviguateur://hub/");
+    await s.quitter();
+    const { DatabaseSync } = await import("node:sqlite");
+    const fichier = path.join(donnees, "navigation.sqlite");
+    let base = new DatabaseSync(fichier);
+    base.exec(`INSERT INTO groupes (id, nom, couleur) VALUES (1, 'Essai', 0);
+      INSERT INTO onglets_groupes (id, groupe, url, titre, direct) VALUES (1, 1, '${SITE}/un', 'Un', 1), (2, 1, '${SITE}/deux', 'Deux', 1);`);
+    base.close();
+    s = await Session.ouvrir(premier, donnees, `${SITE}/trois`, undefined, { DISPLAY });
+    await s.page(`${SITE}/trois`);
+    await attendre(1000);
+    base = new DatabaseSync(fichier, { readOnly: true });
+    const garde = (ferme) =>
+      base.prepare("SELECT url FROM groupes JOIN onglets_groupes ON groupe = groupes.id WHERE ferme = ? ORDER BY onglets_groupes.id").all(ferme)
+        .map((o) => o.url.split("/").pop()).join(" ");
+    const attendu = (ferme, onglets) =>
+      jusqua(`« ${onglets} »`, () => garde(ferme) === onglets, 5000).catch((e) => {
+        throw new Error(`${e.message}, obtenu « ${garde(ferme)} »`);
+      });
+    assert.equal(garde(0), "un deux");
+
+    // Déplier le groupe : sa puce, puis « un » vers 200, « deux » vers 440 et « trois » vers 680.
+    await cliquer(30, 22);
+    await glisser(440, 180);
+    await attendu(0, "deux un");
+    // Lâché sur la puce, l'onglet entre dans le groupe. Tiré au bout de la barre, il en sort.
+    await glisser(680, 40);
+    await attendu(0, "trois deux un");
+    await glisser(200, 1000);
+    await attendu(0, "deux un");
+    // Un clic sans mouvement affiche toujours l'onglet.
+    await cliquer(200, 22);
+    await s.page(`${SITE}/deux`);
+    // La puce emmène son groupe derrière « trois ». Un glissement n'est pas un clic : il reste déplié.
+    await glisser(30, 400);
+    await cliquer(100, 22);
+
+    // Les trois points, juste avant « deux » : « Fermer et garder dans le hub ».
+    await cliquer(324, 22, "Down", "Down", "Down", "Down", "Return");
+    await attendu(1, "deux un");
+    assert.equal(garde(0), "");
+    await jusqua("onglets du groupe fermés", async () => (await s.pages()).every((c) => c.url === `${SITE}/trois`));
+    await lancer(premier, [`--donnees=${donnees}`]).fini;
+    const hub = await s.page("naviguateur://hub/");
+    await hub.evaluer(`document.querySelector("button[value=rouvrir]").click(); 0`, true);
+    await s.page(`${SITE}/deux`);
+    await attendu(0, "deux un");
+    assert.equal(garde(1), "");
+    assert(!(await s.pages()).some((c) => c.url === `${SITE}/un`), "les autres onglets du groupe dorment");
+    base.close();
+    s.processus.kill();
+    await s.processus.fini;
+  });
+
+  auClavier("un groupe se crée et se nomme au-dessus d'une page Tor", async ({ DISPLAY, taper, cliquer, glisser }) => {
     const donnees = temporaire();
     const portTor = await portLibre();
-    const s = await Session.ouvrir(premier, donnees, undefined, undefined, {
-      DISPLAY,
-      NAVIGUATEUR_PORT_ESSAIS_TOR: String(portTor),
-      NAVIGUATEUR_ESSAI_SOCKS: "9",
-    });
+    const env = { DISPLAY, NAVIGUATEUR_PORT_ESSAIS_TOR: String(portTor), NAVIGUATEUR_ESSAI_SOCKS: "9" };
+    let s = await Session.ouvrir(premier, donnees, undefined, undefined, env);
     await s.page("naviguateur://hub/");
     await taper("Naviguateur", "ctrl+l", "=http://exemple.example/", "Return");
     const tor = Object.assign(new Session(), { port: portTor });
@@ -696,12 +763,35 @@ if (premier === "--refus") {
     await taper("Naviguateur", "ctrl+l", `=${SITE}/comptes`, "Return");
     const { DatabaseSync } = await import("node:sqlite");
     const base = new DatabaseSync(path.join(donnees, "navigation.sqlite"), { readOnly: true });
-    const gardes = () => base.prepare("SELECT nom, url FROM groupes JOIN onglets_groupes ON groupe = groupes.id").all();
-    const [garde, ...autres] = await jusqua("groupe gardé", () => gardes().length && gardes());
+    const gardes = () =>
+      base.prepare("SELECT nom, url, tor FROM groupes JOIN onglets_groupes ON groupe = groupes.id ORDER BY onglets_groupes.id").all()
+        .map((o) => `${o.nom} ${o.url} ${o.tor}`).join(", ");
+    const [direct, sousTor] = [`Voyage ${SITE}/comptes 0`, "Voyage http://exemple.example/ 1"];
+    const attendu = (ordre) =>
+      jusqua(ordre, () => gardes() === ordre, 10_000).catch((e) => {
+        throw new Error(`${e.message}, obtenu ${gardes()}`);
+      });
+    await attendu(`${sousTor}, ${direct}`);
+    // La page Tor affichée ne gêne pas le glissement.
+    await cliquer(200, 22);
+    await glisser(200, 560);
+    await attendu(`${direct}, ${sousTor}`);
+    s.processus.kill();
+    await s.processus.fini;
+    await jusqua("arrêt de Tor", async () => !(await portOuvert(portTor)));
+
+    // Au démarrage, l'onglet Tor du groupe attend : Tor ne démarre qu'à son ouverture.
+    s = await Session.ouvrir(premier, donnees, undefined, undefined, env);
+    await s.page("naviguateur://hub/");
+    await attendre(1500);
+    assert(!(await portOuvert(portTor)), "Tor ne démarre pas tout seul");
+    await cliquer(30, 22);
+    await cliquer(500, 22);
+    await jusqua("onglet rouvert sous Tor", async () => (await tor.pages()).some((c) => c.url.startsWith("http://exemple.example/")));
+    assert(!(await s.pages()).some((c) => c.url.includes("exemple.example")), "jamais en direct");
+    await attendre(1000);
+    assert.equal(gardes(), `${direct}, ${sousTor}`);
     base.close();
-    assert.equal(garde.nom, "Voyage");
-    assert.equal(garde.url, `${SITE}/comptes`);
-    assert.deepEqual(autres, [], "l'onglet Tor du groupe n'est jamais écrit");
     s.processus.kill();
     await s.processus.fini;
   });

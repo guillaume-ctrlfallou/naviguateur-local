@@ -35,6 +35,8 @@ pub enum Nouvelle {
     Fenetre(u64),
     /// Nouvel onglet, ou nouveau titre.
     Onglet(i32, String),
+    /// Adresse affichée par un onglet, pour garder ceux des groupes.
+    Adresse(i32, String),
     Actif(i32),
     Ferme(i32),
     Comptes(Option<String>),
@@ -87,6 +89,7 @@ impl Nouvelle {
         match self {
             Nouvelle::Fenetre(n) => format!("fenetre\t{n}"),
             Nouvelle::Onglet(n, titre) => format!("onglet\t{n}\t{}", adresse::nettoyer(titre, 200)),
+            Nouvelle::Adresse(n, url) => format!("adresse\t{n}\t{url}"),
             Nouvelle::Actif(n) => format!("actif\t{n}"),
             Nouvelle::Ferme(n) => format!("ferme\t{n}"),
             Nouvelle::Comptes(url) => format!("comptes\t{}", url.as_deref().unwrap_or("")),
@@ -103,6 +106,10 @@ impl Nouvelle {
             "onglet" => {
                 let (n, titre) = reste.split_once('\t')?;
                 Nouvelle::Onglet(n.parse().ok()?, titre.into())
+            }
+            "adresse" => {
+                let (n, url) = reste.split_once('\t')?;
+                Nouvelle::Adresse(n.parse().ok()?, adresse::externe(url)?)
             }
             "actif" => Nouvelle::Actif(reste.parse().ok()?),
             "ferme" => Nouvelle::Ferme(reste.parse().ok()?),
@@ -728,6 +735,7 @@ mod tests {
         for nouvelle in [
             Nouvelle::Fenetre(u64::MAX),
             Nouvelle::Onglet(1, "Un titre".into()),
+            Nouvelle::Adresse(1, "https://exemple.fr/".into()),
             Nouvelle::Actif(1),
             Nouvelle::Ferme(1),
             Nouvelle::Comptes(url),
@@ -745,6 +753,7 @@ mod tests {
         let piege = Nouvelle::Onglet(1, "a\ncomptes\thttps://pirate.fr/".into()).ecrire();
         assert!(!piege.contains('\n'));
         assert_eq!(Nouvelle::lire("comptes\tfile:///etc/passwd"), None);
+        assert_eq!(Nouvelle::lire("adresse\t1\tnaviguateur://hub/"), None);
         assert_eq!(Ordre::lire("ouvrir\tjavascript:alert(1)"), None);
     }
 }

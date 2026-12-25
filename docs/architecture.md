@@ -59,7 +59,7 @@ Le service Tor est un enfant de l'instance Tor : il dit son état sur sa sortie 
 L'instance Comptes tient la fenêtre et la barre d'onglets. Elle lance l'instance Tor au premier onglet Tor, et affiche sa fenêtre, sans bordure, sous la barre d'onglets commune (`src/moteur/greffe.rs`).
 
 - **Rien ne change pour le réseau :** ce sont toujours deux processus, deux dossiers et deux réseaux. Réunir les deux dans un seul moteur, avec un proxy par contexte, a été écarté : le DNS et le trafic de fond de Chromium sont communs à tout le processus, donc une erreur suffirait à les faire sortir en direct.
-- **Canal :** l'entrée et la sortie standard de l'instance Tor, sans port ouvert. Y passent des ordres d'affichage, les titres des onglets Tor et les adresses à ouvrir de l'autre côté, vérifiées à l'arrivée. Les titres restent en mémoire. L'instance Tor s'arrête quand son entrée se ferme.
+- **Canal :** l'entrée et la sortie standard de l'instance Tor, sans port ouvert. Y passent des ordres d'affichage, les titres et les adresses des onglets Tor, et les adresses à ouvrir de l'autre côté, vérifiées à l'arrivée. Titres et adresses restent en mémoire, sauf pour les onglets rangés dans un groupe. L'instance Tor s'arrête quand son entrée se ferme.
 - **Windows :** la fenêtre Tor est posée sur la fenêtre commune, qui la possède. En faire une fenêtre enfant a été essayé : la barre d'adresse et le menu n'y répondaient plus aux clics.
 - **Linux :** la fenêtre Tor devient une fenêtre enfant X11. Le clavier passe par un relais, car le gestionnaire de fenêtres le redonne à la fenêtre commune à chaque clic, ce qui refermait les menus de la page Tor. Essayé avec Mutter (X11 et Wayland), KWin, Xfwm, Metacity et Openbox.
 - **Wayland :** il ne permet pas d'afficher la fenêtre d'un autre processus. Le navigateur passe donc par XWayland, présent par défaut sur GNOME et KDE. Contrepartie : le système n'isole pas les frappes entre les applications X11, comme sous X11. Sans XWayland, Tor s'ouvre dans sa propre fenêtre.
@@ -74,7 +74,8 @@ L'instance Comptes tient la fenêtre et la barre d'onglets. Elle lance l'instanc
 | Menu Réglages | Historique, téléchargements, mots de passe, profils, Claude et réglages, en haut à droite | Le hub reste réservé à la recherche et aux sites |
 | Compte | « Se connecter » à droite de la barre d'onglets. Avec un cookie `SID` ou `__Secure-1PSID` sur `.google.com` dans l'espace Comptes : un avatar et un menu (gérer, ajouter un compte, profils, se déconnecter) | Seule la présence du cookie est regardée. Ni nom ni photo du compte : rien à demander à Google, rien à garder. Le cookie peut être périmé côté Google |
 | Groupes | Bouton « groupes », puce de couleur avec nom, clic pour replier, menu par les trois points de la puce | CEF Views n'annonce pas le clic droit |
-| Groupes au démarrage | Les onglets de Comptes d'un groupe sont rouverts repliés et en veille. Ceux de Tor et les éphémères ne sont **jamais** écrits | Rien n'est chargé sans geste, et Tor comme l'éphémère ne laissent pas de trace |
+| Glisser-déposer | Un onglet se glisse à sa place, sur un groupe ou en dehors ; une puce emmène son groupe. Lâché sur la puce, l'onglet entre dans le groupe | CEF Views n'annonce pas les mouvements de la souris : `glisser.rs` la suit auprès du système (X11 ou Windows) tant que le bouton reste enfoncé |
+| Groupes gardés | Un groupe ouvert revient replié et en veille au démarrage. « Fermer et garder dans le hub » le met de côté, et le hub le rouvre ou l'oublie. Ses onglets Tor sont **aussi écrits** et rouvrent toujours sous Tor. Les éphémères ne le sont jamais | Choix de Guillaume le 25 décembre 2026 : mettre un onglet dans un groupe est volontaire, comme l'ajouter au tableau de bord. Contrepartie : qui a accès au PC peut lire ces adresses. Rien n'est chargé sans geste, et Tor ne démarre qu'à l'ouverture d'un de ces onglets |
 | Couleurs | Toujours sombre : noir violacé, rouge vif pour le direct, violet pour Tor. `force-dark-mode` le dit aussi aux menus, donc aux sites | Choix de Guillaume : un style proche d'Opera GX. Sans ce drapeau, le tour des menus suit le thème du système. Tous les utilisateurs annoncent ainsi le même thème |
 
 ## Netflix : le moteur d'Edge
@@ -218,15 +219,15 @@ Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mise
 ## Fonctions courantes (V1)
 
 - **Pages internes :** `naviguateur://hub/`, `historique/`, `telechargements/` et `reglages/` sont rendues en Rust, sans script. Les actions sont des formulaires. Un site ne peut ni les lire, ni les afficher chez lui, ni leur envoyer un formulaire : chacun porte un jeton secret, car une redirection 307 passe la barrière de Chromium (essai de bout en bout). Les onglets éphémères et la fenêtre Tor n'y ont pas accès.
-- **Ce qui est écrit :** la base `navigation.sqlite` n'est ouverte que par la fenêtre Comptes. Ni un onglet éphémère ni un onglet Tor n'y laisse rien. Elle garde :
+- **Ce qui est écrit :** la base `navigation.sqlite` n'est ouverte que par la fenêtre Comptes. Un onglet éphémère n'y laisse rien. Un onglet Tor non plus, sauf s'il est rangé dans un groupe. Elle garde :
 
   | Table | Contenu |
   |---|---|
   | `visites` | Adresse, titre et date des pages de Comptes |
   | `favoris` | Les sites du tableau de bord : adresse, titre, connexion choisie, icône si le site a été visité dans Comptes |
   | `telechargements` | Chemin, adresse, date, interruption |
-  | `groupes` | Nom et couleur |
-  | `onglets_groupes` | Groupe, adresse, titre et connexion des onglets de Comptes groupés |
+  | `groupes` | Nom, couleur, ouvert ou mis de côté dans le hub |
+  | `onglets_groupes` | Groupe, adresse, titre et connexion des onglets groupés, Tor compris |
 
   L'historique propre à Chromium est coupé, et son fichier est supprimé à l'arrêt. « Effacer l'historique » ne touche ni les cookies, ni le cache, ni le tableau de bord, ni les groupes.
 - **Profils :** un profil est un dossier de données entier (`profils/1`, etc.), avec ses propres fenêtres Comptes et Tor, donc un navigateur séparé. Aucun code de séparation n'est à maintenir, au prix de la mémoire d'une instance de plus par profil ouvert. Un verrou dans le dossier dit que le profil est ouvert : il ne peut alors pas être effacé. Un profil ne protège pas d'une autre personne qui utilise la même session de l'ordinateur.

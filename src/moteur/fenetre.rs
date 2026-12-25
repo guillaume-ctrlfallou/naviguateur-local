@@ -62,6 +62,8 @@ struct Onglet {
     direct: bool,
     /// Se sert de la caméra ou du micro.
     capture: bool,
+    /// Adresse affichée par un onglet de l'instance Tor.
+    adresse_tor: String,
     /// Adresse à recharger au réveil, et position dans cette page.
     veille: String,
     position: u32,
@@ -78,9 +80,12 @@ impl Onglet {
         self.vue.as_ref()?.browser()
     }
 
-    /// Onglet de l'instance Tor : ici, il n'y a que son bouton.
+    /// Onglet de l'instance Tor : ici, il n'y a que son bouton. Un onglet Tor gardé, pas encore
+    /// rouvert, a une adresse en veille et n'est pas dans l'instance Tor.
     fn distant(&self) -> bool {
-        self.contexte == Contexte::Tor && instance().espace == Espace::Comptes
+        self.contexte == Contexte::Tor
+            && instance().espace == Espace::Comptes
+            && self.veille.is_empty()
     }
 }
 
@@ -600,6 +605,7 @@ fn inserer(
             lie: false,
             direct: false,
             capture: false,
+            adresse_tor: String::new(),
             veille: String::new(),
             position: 0,
             avant: Vec::new(),
@@ -1010,6 +1016,12 @@ pub fn nouvelle_de_tor(nouvelle: &Nouvelle) {
                 etiqueter(indice);
             }
         }
+        Nouvelle::Adresse(numero, url) => {
+            if let Some(indice) = indice_tor(*numero) {
+                ETAT.with_borrow_mut(|e| e.onglets[indice].adresse_tor.clone_from(url));
+                groupes::garder();
+            }
+        }
         Nouvelle::Ferme(numero) => {
             if let Some(indice) = indice_tor(*numero) {
                 retirer(indice);
@@ -1047,8 +1059,26 @@ pub fn nouvelle_de_tor(nouvelle: &Nouvelle) {
     }
 }
 
-/// L'instance Tor s'est arrêtée, normalement ou non : ses onglets partent avec elle.
+/// L'instance Tor s'est arrêtée, normalement ou non : ses onglets partent avec elle. Ceux d'un
+/// groupe restent, en veille : si Tor plante, le groupe n'est pas perdu.
 pub fn tor_ferme() {
+    let endormis: Vec<_> = ETAT.with_borrow_mut(|e| {
+        let fermeture = e.fermeture;
+        let onglets = e.onglets.iter_mut().enumerate();
+        onglets
+            .filter(|(_, o)| {
+                !fermeture && o.distant() && o.groupe.is_some() && !o.adresse_tor.is_empty()
+            })
+            .map(|(i, o)| {
+                // Le numéro venait de l'instance Tor.
+                e.numerotes += 1;
+                o.numero = e.numerotes;
+                o.veille = std::mem::take(&mut o.adresse_tor);
+                i
+            })
+            .collect()
+    });
+    endormis.into_iter().for_each(etiqueter);
     while let Some(indice) = ETAT.with_borrow(|e| e.onglets.iter().position(Onglet::distant)) {
         retirer(indice);
         statut("Tor s'est arrêté.");
@@ -1128,6 +1158,14 @@ fn reveiller(ui: &Interface, indice: usize) {
     let Some((contexte, url)) = endormi else {
         return;
     };
+    if contexte == Contexte::Tor && instance().espace == Espace::Comptes {
+        // Sa page s'ouvre dans l'instance Tor, et prendra cette place : voir `onglet_tor_actif`.
+        if !greffe::attendu() {
+            ETAT.with_borrow_mut(|e| e.remplace = Some(e.onglets[indice].numero));
+            ouvrir_espace(Espace::Tor, Some(&url));
+        }
+        return;
+    }
     // L'utilisateur avait déjà cette page ici : elle ne change pas d'espace au réveil.
     ETAT.with_borrow_mut(|e| e.onglets[indice].voulue = Some(url.clone()));
     let Some(vue) = creer_vue(contexte, &url) else {
@@ -2172,10 +2210,12 @@ pub fn adresse_changee(navigateur: Option<&mut Browser>, url: String) {
     if let Some(indice) = indice_de(navigateur.as_mut())
         && adresse::externe(&url).is_some()
     {
-        let contexte = ETAT.with_borrow_mut(|e| {
-            e.onglets[indice].voulue = None;
-            e.onglets[indice].contexte
+        let (contexte, numero) = ETAT.with_borrow_mut(|e| {
+            let onglet = &mut e.onglets[indice];
+            onglet.voulue = None;
+            (onglet.contexte, onglet.numero)
         });
+        greffe::dire(Nouvelle::Adresse(numero, url.clone()));
         if contexte == Contexte::Comptes {
             donnees::avec(|s| s.visiter(&url, ""));
             compte::adresse_changee(&url);
@@ -2731,7 +2771,9 @@ pub fn onglet_depuis(navigateur: Option<&mut Browser>, url: String) {
 }
 
 /// Appelée depuis le fil réseau.
-pub fn rouvrir_groupe(_groupe: crate::stockage::GroupeGarde) {}
+pub fn rouvrir_groupe(groupe: crate::stockage::GroupeGarde) {
+    post_task(ThreadId::UI, Some(&mut groupes::Rouvrir::new(groupe)));
+}
 
 pub fn navigateur_cree() {
     ETAT.with_borrow_mut(|e| e.navigateurs += 1);
@@ -2785,6 +2827,10 @@ fn remplacer(accueil: usize, numero: i32) {
             .iter()
             .position(|o| o.distant() && o.numero == numero)?;
         e.onglets[tor].groupe = e.onglets[accueil].groupe;
+        // Si la page ne se charge pas, un groupe gardé ne doit pas perdre son adresse.
+        if e.onglets[accueil].contexte == Contexte::Tor && e.onglets[tor].adresse_tor.is_empty() {
+            e.onglets[tor].adresse_tor = e.onglets[accueil].veille.clone();
+        }
         let onglet = e.onglets.remove(tor);
         let accueil = accueil - (tor < accueil) as usize;
         e.onglets.insert(accueil, onglet);
@@ -2828,10 +2874,11 @@ fn retirer(indice: usize) {
             }
         }
         e.actif = actif;
-        let garder = e
-            .onglets
-            .iter()
-            .any(|o| matches!(o.contexte, Contexte::Ephemere | Contexte::Tor) && !o.distant());
+        let garder = e.onglets.iter().any(|o| match o.contexte {
+            Contexte::Ephemere => true,
+            Contexte::Tor => instance().espace == Espace::Tor,
+            _ => false,
+        });
         let contexte = if garder { None } else { e.memoire.take() };
         (onglet, actif, vide, contexte, affiche)
     });

@@ -2,8 +2,9 @@
 #   clavier.ps1 -Titre MOTIF                     affiche le titre de la fenêtre visible trouvée
 #   clavier.ps1 -Titre MOTIF -Touches "^+l","a"  la met devant puis tape (syntaxe de SendKeys)
 #   clavier.ps1 -Titre MOTIF -Clic X,Y -Touches … clique dans la fenêtre, puis tape sans la remettre devant
+#   clavier.ps1 -Titre MOTIF -Clic X,Y -Vers X   appuie en X,Y, glisse jusqu'à l'autre X, puis relâche
 #   clavier.ps1 -Capture FICHIER.jpg             photographie l'écran
-param([string]$Titre, [string[]]$Touches = @(), [int[]]$Clic, [string]$Capture)
+param([string]$Titre, [string[]]$Touches = @(), [int[]]$Clic, [int]$Vers = -1, [string]$Capture)
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -ReferencedAssemblies System.Runtime.InteropServices, System.Collections @"
@@ -44,7 +45,14 @@ if ($Clic) {
     $r = New-Object int[] 4
     [void][Fenetres]::GetWindowRect($f.Key, $r)
     [void][Fenetres]::SetCursorPos($r[0] + $Clic[0], $r[1] + $Clic[1])
-    foreach ($d in 2, 4) { Start-Sleep -Milliseconds 150; [Fenetres]::mouse_event($d, 0, 0, 0, [IntPtr]::Zero) }
+    foreach ($d in 2, 4) {
+        Start-Sleep -Milliseconds 150
+        for ($i = 1; $d -eq 4 -and $Vers -ge 0 -and $i -le 20; $i++) {
+            [void][Fenetres]::SetCursorPos($r[0] + $Clic[0] + ($Vers - $Clic[0]) * $i / 20, $r[1] + $Clic[1])
+            Start-Sleep -Milliseconds 20
+        }
+        [Fenetres]::mouse_event($d, 0, 0, 0, [IntPtr]::Zero)
+    }
     Start-Sleep -Milliseconds 1000
 }
 if ($Touches) {

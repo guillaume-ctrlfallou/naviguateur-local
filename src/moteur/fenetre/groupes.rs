@@ -1,7 +1,8 @@
 //! Groupes d'onglets : une puce de couleur devant des onglets voisins, qu'un clic replie.
 //!
 //! Un groupe ne range que des boutons : chaque onglet garde son espace, et rien ne passe de l'un à
-//! l'autre. Seuls les onglets de l'espace Comptes sont gardés pour le prochain démarrage.
+//! l'autre. Un groupe est gardé pour le prochain démarrage, ou jusqu'à ce qu'on le rouvre depuis le
+//! hub. Ses onglets Tor aussi, au choix de Guillaume : y mettre un onglet est un geste volontaire.
 //!
 //! CEF Views n'annonce pas le clic droit : le menu d'un groupe s'ouvre par les points de sa puce.
 
@@ -398,7 +399,8 @@ wrap_menu_model_delegate! {
 const RENOMMER: i32 = 1;
 const ONGLET: i32 = 2;
 const DISSOCIER: i32 = 3;
-const FERMER: i32 = 4;
+const GARDER: i32 = 4;
+const FERMER: i32 = 5;
 
 fn ouvrir_menu_du_groupe(ui: &Interface, groupe: &Poignees) {
     let Some(menu) = habillage::menu(&mut MenuDuGroupe::new(groupe.id)) else {
@@ -408,7 +410,8 @@ fn ouvrir_menu_du_groupe(ui: &Interface, groupe: &Poignees) {
     menu.add_item(ONGLET, Some(&"Nouvel onglet dans ce groupe".into()));
     menu.add_separator();
     menu.add_item(DISSOCIER, Some(&"Dissocier les onglets".into()));
-    menu.add_item(FERMER, Some(&"Fermer les onglets du groupe".into()));
+    menu.add_item(GARDER, Some(&"Fermer et garder dans le hub".into()));
+    menu.add_item(FERMER, Some(&"Fermer sans garder".into()));
     deplier_menu(ui, menu, &View::from(&groupe.puce), false);
 }
 
@@ -444,22 +447,51 @@ wrap_menu_model_delegate! {
                     });
                     super::ranger();
                 }
-                FERMER => {
-                    let (tous, numeros) = ETAT.with_borrow(|e| {
-                        let dedans = e.onglets.iter().filter(|o| o.groupe == Some(self.id));
-                        let numeros: Vec<_> = dedans.map(|o| (o.numero, o.distant())).collect();
-                        (numeros.len() == e.onglets.len(), numeros)
-                    });
-                    // Sans autre onglet, la fenêtre se fermerait avec eux.
-                    if tous {
-                        nouvel_onglet(Contexte::principal(), None, String::new());
-                    }
-                    for (numero, distant) in numeros {
-                        fermer_onglet(numero, distant);
-                    }
-                }
+                GARDER => mettre_de_cote(self.id),
+                FERMER => fermer(self.id),
                 _ => {}
             }
+        }
+    }
+}
+
+fn fermer(id: i32) {
+    // D'abord aller ailleurs : passer d'un onglet du groupe au suivant réveillerait chacun d'eux. Et
+    // sans autre onglet, la fenêtre se fermerait.
+    if actuel() == Some(id) {
+        quitter(id);
+    }
+    let numeros: Vec<_> = ETAT.with_borrow(|e| {
+        let dedans = e.onglets.iter().filter(|o| o.groupe == Some(id));
+        dedans.map(|o| (o.numero, o.distant())).collect()
+    });
+    for (numero, distant) in numeros {
+        fermer_onglet(numero, distant);
+    }
+}
+
+/// Ferme le groupe, que le hub pourra rouvrir.
+fn mettre_de_cote(id: i32) {
+    finir_edition();
+    let Some(groupe) = contenu(id) else {
+        return statut("Aucune page à garder dans ce groupe.");
+    };
+    // Rien ne se ferme si rien n'a pu être écrit.
+    if donnees::avec(|s| s.fermer_groupe(&groupe)).is_none() {
+        return statut("Groupe non gardé : la base est indisponible.");
+    }
+    fermer(id);
+    recharger_hub();
+    statut("Groupe gardé dans le hub.");
+}
+
+/// Un hub déjà ouvert ne montre pas encore le groupe.
+fn recharger_hub() {
+    let navigateurs: Vec<_> =
+        ETAT.with_borrow(|e| e.onglets.iter().filter_map(Onglet::navigateur).collect());
+    for navigateur in navigateurs {
+        if url_affichee(Some(&navigateur)) == HUB {
+            navigateur.reload();
         }
     }
 }
@@ -601,50 +633,54 @@ wrap_textfield_delegate! {
 
 // --- D'un démarrage à l'autre ---
 
-/// Enregistre les groupes et leurs onglets de l'espace Comptes. Jamais ceux de Tor, ni les éphémères.
+/// Ce qui est gardé d'un groupe : jamais ses onglets éphémères. `None` s'il n'en reste rien.
+fn contenu(id: i32) -> Option<GroupeGarde> {
+    let (nom, couleur, onglets) = ETAT.with_borrow(|e| {
+        let groupe = e.groupes.trouver(Some(id))?;
+        let onglets = e.onglets.iter().filter(|o| {
+            o.groupe == Some(id) && matches!(o.contexte, Contexte::Comptes | Contexte::Tor)
+        });
+        let onglets: Vec<_> = onglets
+            .map(|o| {
+                let fixe = match &o.edge {
+                    Some(edge) => edge.url.clone(),
+                    None if o.distant() => o.adresse_tor.clone(),
+                    None => o.veille.clone(),
+                };
+                let tor = o.contexte == Contexte::Tor;
+                (o.navigateur(), fixe, o.titre.clone(), o.direct, tor)
+            })
+            .collect();
+        Some((groupe.nom.clone(), groupe.poignees.couleur, onglets))
+    })?;
+    let onglets: Vec<_> = onglets
+        .into_iter()
+        .filter_map(|(navigateur, fixe, titre, direct, tor)| {
+            // Une page interne ou pas encore chargée : l'adresse connue avant, s'il y en a une.
+            let url = adresse::externe(&url_affichee(navigateur.as_ref()))
+                .or_else(|| adresse::externe(&fixe))?;
+            Some(OngletGarde {
+                url,
+                titre,
+                direct,
+                tor,
+            })
+        })
+        .collect();
+    (!onglets.is_empty()).then_some(GroupeGarde {
+        nom,
+        couleur,
+        onglets,
+    })
+}
+
+/// Enregistre les groupes ouverts.
 pub fn garder() {
     if instance().espace == Espace::Tor || ETAT.with_borrow(|e| e.fermeture) {
         return;
     }
-    let groupes: Vec<_> = ETAT.with_borrow(|e| {
-        let onglets = |id: i32| -> Vec<_> {
-            e.onglets
-                .iter()
-                .filter(|o| o.groupe == Some(id) && o.contexte == Contexte::Comptes)
-                .map(|o| {
-                    let edge = o.edge.as_ref().map(|edge| edge.url.clone());
-                    let fixe = edge.unwrap_or_else(|| o.veille.clone());
-                    (o.navigateur(), fixe, o.titre.clone(), o.direct)
-                })
-                .collect()
-        };
-        let liste = e.groupes.liste.iter();
-        liste
-            .map(|g| (g.nom.clone(), g.poignees.couleur, onglets(g.poignees.id)))
-            .collect()
-    });
-    let gardes: Vec<_> = groupes
-        .into_iter()
-        .map(|(nom, couleur, onglets)| GroupeGarde {
-            nom,
-            couleur,
-            onglets: onglets
-                .into_iter()
-                .filter_map(|(navigateur, fixe, titre, direct)| {
-                    // Une page interne ou pas encore chargée : l'adresse connue avant, s'il y en a une.
-                    let url = adresse::externe(&url_affichee(navigateur.as_ref()))
-                        .or_else(|| adresse::externe(&fixe))?;
-                    Some(OngletGarde {
-                        url,
-                        titre,
-                        direct,
-                        tor: false,
-                    })
-                })
-                .collect(),
-        })
-        .filter(|g| !g.onglets.is_empty())
-        .collect();
+    let ids: Vec<_> = ETAT.with_borrow(|e| e.groupes.liste.iter().map(|g| g.poignees.id).collect());
+    let gardes: Vec<_> = ids.into_iter().filter_map(contenu).collect();
     if ETAT.with_borrow(|e| e.groupes.gardes == gardes) {
         return;
     }
@@ -653,42 +689,69 @@ pub fn garder() {
     }
 }
 
-/// Remet les groupes gardés avant les autres onglets, repliés et en veille : rien ne se charge.
+/// Ajoute un groupe gardé après les autres onglets, en veille : rien ne se charge.
+fn poser(ui: &Interface, garde: GroupeGarde, replie: bool) -> Option<i32> {
+    ETAT.with_borrow_mut(|e| e.groupes.rouverture = true);
+    let id = creer(ui, garde.nom, garde.couleur, replie);
+    for page in garde.onglets.into_iter().filter(|_| id.is_some()) {
+        let numero = ETAT.with_borrow_mut(|e| {
+            e.numerotes += 1;
+            e.numerotes
+        });
+        let contexte = if page.tor {
+            Contexte::Tor
+        } else {
+            Contexte::Comptes
+        };
+        if inserer(numero, None, contexte, String::new()).is_none() {
+            continue;
+        }
+        marquer_dernier(|onglet| {
+            onglet.groupe = id;
+            onglet.veille = page.url;
+            onglet.titre = page.titre;
+            onglet.direct = page.direct;
+        });
+        etiqueter(ETAT.with_borrow(|e| e.onglets.len() - 1));
+    }
+    ETAT.with_borrow_mut(|e| e.groupes.rouverture = false);
+    id
+}
+
+/// Au démarrage, remet les groupes restés ouverts avant les autres onglets, repliés.
 pub fn rouvrir() {
     let gardes = donnees::avec(|s| s.groupes()).unwrap_or_default();
     let Some(ui) = interface().filter(|_| !gardes.is_empty()) else {
         return;
     };
     ETAT.with_borrow_mut(|e| e.groupes.gardes.clone_from(&gardes));
-    let avant = ETAT.with_borrow_mut(|e| {
-        e.groupes.rouverture = true;
-        e.onglets.len()
-    });
+    let avant = ETAT.with_borrow(|e| e.onglets.len());
     for garde in gardes {
-        let Some(id) = creer(&ui, garde.nom, garde.couleur, true) else {
-            continue;
-        };
-        for page in garde.onglets {
-            let numero = ETAT.with_borrow_mut(|e| {
-                e.numerotes += 1;
-                e.numerotes
-            });
-            if inserer(numero, None, Contexte::Comptes, String::new()).is_none() {
-                continue;
-            }
-            marquer_dernier(|onglet| {
-                onglet.groupe = Some(id);
-                onglet.veille = page.url;
-                onglet.titre = page.titre;
-                onglet.direct = page.direct;
-            });
-            etiqueter(ETAT.with_borrow(|e| e.onglets.len() - 1));
-        }
+        poser(&ui, garde, true);
     }
     ETAT.with_borrow_mut(|e| {
         e.onglets.rotate_left(avant);
         e.actif += e.onglets.len() - avant;
-        e.groupes.rouverture = false;
     });
     ajuster_onglets(&ui);
+}
+
+wrap_task! {
+    // Un groupe demandé depuis le hub : son premier onglet s'affiche, les autres dorment.
+    pub struct Rouvrir {
+        groupe: GroupeGarde,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            let Some(ui) = interface() else { return };
+            let id = poser(&ui, self.groupe.clone(), false);
+            ajuster_onglets(&ui);
+            let premier = ETAT.with_borrow(|e| e.onglets.iter().position(|o| o.groupe == id));
+            if let Some(premier) = premier.filter(|_| id.is_some()) {
+                activer(premier);
+                focus_page();
+            }
+        }
+    }
 }
