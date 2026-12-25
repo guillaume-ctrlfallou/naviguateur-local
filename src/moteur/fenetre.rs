@@ -1031,7 +1031,12 @@ fn quitter_plein_ecran(ui: &Interface) {
             hote.exit_fullscreen(1);
         }
     }
-    avec_edge(|edge| edge.ordonner("reduire"));
+    // L'onglet qui était en plein écran n'est déjà plus l'onglet actif si on vient d'en changer.
+    ETAT.with_borrow_mut(|e| {
+        for edge in e.onglets.iter_mut().filter_map(|o| o.edge.as_mut()) {
+            edge.ordonner("reduire");
+        }
+    });
     plein_ecran(None, false);
 }
 

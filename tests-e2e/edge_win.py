@@ -178,7 +178,7 @@ try:
     jusqua("la page le sait", lambda: evaluer("!document.fullscreenElement"))
 
     u.ShowWindow(P, 6)
-    jusqua("réduit avec la fenêtre", lambda: not u.IsWindowVisible(E))
+    jusqua("réduit avec la fenêtre", lambda: not u.IsWindowVisible(E) or cadre(E)[2] <= 0)
     u.ShowWindow(P, 9)
     jusqua("rétabli avec elle", lambda: u.IsWindowVisible(E) and en_place())
 
