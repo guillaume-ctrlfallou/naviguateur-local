@@ -138,7 +138,7 @@ try:
     image("page")
 
     with open(os.path.join(donnees, "reglages.txt"), encoding="utf-8") as f:
-        assert "edge=accepte" in f.read(), "accord retenu"
+        assert "edge=netflix" in f.read(), "accord retenu"
 
     g, h, d, b = cadre(E)
     cliquer((g + d) // 2, h + 250)

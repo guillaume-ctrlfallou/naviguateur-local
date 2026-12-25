@@ -1,4 +1,4 @@
-//! Netflix dans le moteur d'Edge (WebView2) : le nôtre n'a ni H.264, ni AAC, ni Widevine signé.
+//! Services de `video.rs` dans le moteur d'Edge (WebView2).
 //!
 //! Processus à part, une page chacun. Il crée une fenêtre sans bordure, cachée, que la fenêtre
 //! commune place sous sa barre d'onglets. Les ordres arrivent par l'entrée standard et les
@@ -7,22 +7,13 @@
 //! Usage : naviguateur-edge --donnees=DOSSIER ADRESSE
 #![windows_subsystem = "windows"]
 
+#[path = "../../src/video.rs"]
+#[allow(dead_code)] // L'application se sert du reste.
+mod video;
 #[cfg(target_os = "windows")]
 mod vue;
 
-use url::Url;
-
-/// Seul Netflix a le droit de s'afficher ici. Tout le reste retourne dans notre moteur.
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-fn chez_netflix(adresse: &str) -> bool {
-    Url::parse(adresse).is_ok_and(|u| {
-        u.scheme() == "https"
-            && u.port().is_none()
-            && u.host_str()
-                .and_then(|h| h.strip_suffix("netflix.com"))
-                .is_some_and(|debut| debut.is_empty() || debut.ends_with('.'))
-    })
-}
+use video::Service;
 
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 #[derive(PartialEq, Eq, Debug)]
@@ -37,10 +28,10 @@ enum Ordre {
 }
 
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-fn lire(ligne: &str) -> Option<Ordre> {
+fn lire(service: &Service, ligne: &str) -> Option<Ordre> {
     let (mot, reste) = ligne.split_once('\t').unwrap_or((ligne, ""));
     Some(match mot {
-        "ouvrir" if chez_netflix(reste) => Ordre::Ouvrir(reste.into()),
+        "ouvrir" if service.permet(reste) => Ordre::Ouvrir(reste.into()),
         "retour" => Ordre::Retour,
         "avance" => Ordre::Avance,
         "recharger" => Ordre::Recharger,
@@ -94,25 +85,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn netflix_seulement() {
-        assert!(chez_netflix("https://www.netflix.com/watch/1"));
-        assert!(chez_netflix("https://netflix.com/"));
-        for refusee in [
-            "http://www.netflix.com/",
-            "https://www.netflix.com:8443/",
-            "https://fauxnetflix.com/",
-            "https://netflix.com.pirate.fr/",
-            "https://netflix.com@pirate.fr/",
-            "file:///C:/netflix.com",
-            "",
-        ] {
-            assert!(!chez_netflix(refusee), "{refusee}");
-        }
-    }
-
-    #[test]
     fn ordres() {
         let url = "https://www.netflix.com/";
+        let netflix = video::pour_edge(url).unwrap();
+        let lire = |ligne| lire(netflix, ligne);
         assert_eq!(
             lire("ouvrir\thttps://www.netflix.com/"),
             Some(Ordre::Ouvrir(url.into()))

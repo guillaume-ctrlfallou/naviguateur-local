@@ -28,8 +28,12 @@ jobs:
         timeout-minutes: 3
       - run: cargo build --release --lib --locked --features essais --target-dir target-essais
       - run: python outils/empaqueter.py paquet --cible windows64 --binaires target-essais/release --sortie dist-essais
-      - run: node tests-e2e/sonde-video.mjs --chrome "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
+      - run: node tests-e2e/sonde-edge.mjs dist-essais/naviguateur-windows64
         timeout-minutes: 9
         continue-on-error: true
-      - run: node tests-e2e/sonde-video.mjs dist-essais/naviguateur-windows64
-        timeout-minutes: 9
+      - run: |
+          pip install pillow websocket-client
+          python tests-e2e/edge_win.py dist-essais/naviguateur-windows64
+        env:
+          PYTHONIOENCODING: utf-8
+        timeout-minutes: 5

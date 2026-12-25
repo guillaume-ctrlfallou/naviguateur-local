@@ -1,7 +1,8 @@
 //! Fenêtre et page WebView2. Tout se passe sur le fil principal, comme WebView2 l'exige.
 #![allow(unsafe_code)] // Win32 et COM n'ont pas d'interface sûre.
 
-use crate::{Ordre, chez_netflix, dire, lire, raccourci};
+use crate::video::{Service, pour_edge};
+use crate::{Ordre, dire, lire, raccourci};
 use std::cell::RefCell;
 use std::sync::mpsc;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -56,14 +57,15 @@ pub fn lancer() -> Result<()> {
             None => adresse = Some(argument),
         }
     }
-    let (Some(donnees), Some(adresse)) = (donnees, adresse.filter(|a| chez_netflix(a))) else {
+    let service = adresse.as_deref().and_then(pour_edge);
+    let (Some(donnees), Some(adresse), Some(service)) = (donnees, adresse, service) else {
         return Err(Error::CallbackError("dossier ou adresse refusé".into()));
     };
 
     let fenetre = unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
-        creer_fenetre()?
+        creer_fenetre(service)?
     };
     let (envoi, ordres) = mpsc::channel();
     let numero = fenetre.0 as isize;
@@ -72,7 +74,7 @@ pub fn lancer() -> Result<()> {
             let _ = PostMessageW(Some(HWND(numero as _)), message, WPARAM(0), LPARAM(0));
         };
         for ligne in std::io::stdin().lines().map_while(std::result::Result::ok) {
-            if let Some(ordre) = lire(&ligne)
+            if let Some(ordre) = lire(service, &ligne)
                 && envoi.send(ordre).is_ok()
             {
                 prevenir(ORDRE);
@@ -89,7 +91,7 @@ pub fn lancer() -> Result<()> {
     let page = unsafe { controleur.CoreWebView2()? };
     unsafe {
         regler(&page)?;
-        surveiller(&controleur, &page, fenetre)?;
+        surveiller(service, &controleur, &page, fenetre)?;
     }
     PAGE.set(Some(Page {
         controleur,
@@ -112,7 +114,7 @@ pub fn lancer() -> Result<()> {
     Ok(())
 }
 
-unsafe fn creer_fenetre() -> windows::core::Result<HWND> {
+unsafe fn creer_fenetre(service: &Service) -> windows::core::Result<HWND> {
     let classe = w!("NaviguateurEdge");
     unsafe {
         let instance = GetModuleHandleW(None)?.into();
@@ -129,7 +131,7 @@ unsafe fn creer_fenetre() -> windows::core::Result<HWND> {
             // Pas d'entrée à part dans la barre des tâches.
             WS_EX_TOOLWINDOW,
             classe,
-            w!("Netflix"),
+            &HSTRING::from(service.affiche),
             WS_POPUP | WS_CLIPCHILDREN,
             0,
             0,
@@ -196,12 +198,13 @@ unsafe fn regler(page: &ICoreWebView2) -> windows::core::Result<()> {
         reglages.SetIsStatusBarEnabled(false)?;
         reglages.SetIsGeneralAutofillEnabled(false)?;
         reglages.SetIsPasswordAutosaveEnabled(false)?;
-        // SmartScreen enverrait les adresses à Microsoft. Seul Netflix s'affiche ici.
+        // SmartScreen enverrait les adresses à Microsoft. Seuls les services de `video.rs` s'affichent ici.
         reglages.SetIsReputationCheckingRequired(false)
     }
 }
 
 unsafe fn surveiller(
+    service: &'static Service,
     controleur: &ICoreWebView2Controller,
     page: &ICoreWebView2,
     fenetre: HWND,
@@ -209,14 +212,14 @@ unsafe fn surveiller(
     let mut jeton = 0;
     unsafe {
         page.add_NavigationStarting(
-            &NavigationStartingEventHandler::create(Box::new(|_, details| {
+            &NavigationStartingEventHandler::create(Box::new(move |_, details| {
                 let Some(details) = details else {
                     return Ok(());
                 };
                 // Refuser d'abord : une erreur de lecture ne doit rien laisser passer.
                 details.SetCancel(true)?;
                 let cible = texte(|t| details.Uri(t))?;
-                if chez_netflix(&cible) {
+                if service.permet(&cible) {
                     details.SetCancel(false)?;
                 } else if booleen(|b| details.IsUserInitiated(b)) && cible.starts_with("http") {
                     dire("comptes", &cible);

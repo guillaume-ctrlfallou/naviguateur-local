@@ -2,6 +2,7 @@
 //! moteur : la table de docs/architecture.md, « Passer de Tor à Comptes ».
 
 use crate::reglages::{Bascule, Reglages};
+use crate::video;
 use url::{Host, Url};
 
 /// Services où l'on a un compte. La recherche Google n'en est pas : elle reste sous Tor.
@@ -22,11 +23,14 @@ const SERVICES_GOOGLE: [&str; 13] = [
 ];
 
 /// Services réglables un par un : nom interne, nom affiché.
-pub const SERVICES: [(&str, &str); 3] = [
-    ("youtube", "YouTube"),
-    ("google", "Gmail, Drive et autres services Google"),
-    ("netflix", "Netflix"),
-];
+pub fn services() -> impl Iterator<Item = (&'static str, &'static str)> {
+    [
+        ("youtube", "YouTube"),
+        ("google", "Gmail, Drive et autres services Google"),
+    ]
+    .into_iter()
+    .chain(video::SERVICES.iter().map(|s| (s.nom, s.affiche)))
+}
 
 #[derive(PartialEq, Eq, Debug)]
 pub enum Decision {
@@ -57,14 +61,14 @@ fn sous_domaine(hote: &str, domaine: &str) -> bool {
         .is_some_and(|debut| debut.is_empty() || debut.ends_with('.'))
 }
 
-/// Regroupe les services d'une même maison, avec les noms de `SERVICES`.
+/// Regroupe les services d'une même maison, avec les noms de `services`.
 pub fn maison(url: &str) -> Option<&'static str> {
     let hote = hote(url)?;
     if sous_domaine(&hote, "youtube.com") || hote == "youtu.be" {
         return Some("youtube");
     }
-    if sous_domaine(&hote, "netflix.com") {
-        return Some("netflix");
+    if let Some(service) = Url::parse(url).ok().as_ref().and_then(video::de) {
+        return Some(service.nom);
     }
     let nom = hote.strip_suffix(".google.com")?;
     SERVICES_GOOGLE.contains(&nom).then_some("google")
@@ -204,6 +208,7 @@ mod tests {
             "https://mail.google.com/",
             "https://music.youtube.com./",
             "https://www.netflix.com/browse",
+            "http://twitch.tv/",
         ] {
             assert!(est_service(oui), "{oui}");
         }
