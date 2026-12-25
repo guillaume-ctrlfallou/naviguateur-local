@@ -4,7 +4,7 @@ Navigateur de bureau local, gratuit et open source, pour Windows et Linux. L'app
 
 L'idée : naviguer par Tor par défaut, et ouvrir en connexion directe les services où l'on est connecté (Google, YouTube, Gmail). Les deux espaces ne partagent ni cookies ni stockage.
 
-**État : proto 2 en cours d'essai.** Une recherche ou une adresse tapée s'ouvre sous Tor, dans un onglet vert. Les services Google s'ouvrent en connexion directe, dans la même fenêtre, et « + Direct » fait de même pour un site qui refuse Tor. À ne pas utiliser comme navigateur principal, ni quand votre sécurité dépend de l'anonymat : pour cela, utilisez Tor Browser.
+**État : proto 2 en cours d'essai.** Une recherche ou une adresse tapée s'ouvre sous Tor, dans un onglet violet. Les services Google s'ouvrent en connexion directe, dans la même fenêtre, et « + Direct » fait de même pour un site qui refuse Tor. À ne pas utiliser comme navigateur principal, ni quand votre sécurité dépend de l'anonymat : pour cela, utilisez Tor Browser.
 
 ## Essayer
 
@@ -29,7 +29,7 @@ sudo apparmor_parser -r /etc/apparmor.d/naviguateur
 
 Un onglet éphémère ne garde rien et ne voit pas les comptes connectés, mais il est en connexion directe.
 
-Sous Tor, un lien vers un service Google demande où s'ouvrir. Le bouton « Liens vers vos comptes » règle ce choix : demander, ouvrir dans Comptes ou rester sous Tor. Les traqueurs connus sont bloqués dans tous les onglets.
+Sous Tor, un lien vers un service Google demande où s'ouvrir. La page Réglages règle ce choix : demander, ouvrir dans Comptes ou rester sous Tor. Les traqueurs connus sont bloqués dans tous les onglets.
 
 **Vidéos saccadées avec une carte NVIDIA :** clic droit sur `fiche-nvidia.ps1`, « Exécuter avec PowerShell », puis relancer le navigateur. Le script crée une fiche pour `naviguateur.exe` dans le pilote. Il demande les droits d'administrateur. Pour la retirer : `powershell -ExecutionPolicy Bypass -File fiche-nvidia.ps1 -Supprimer`.
 

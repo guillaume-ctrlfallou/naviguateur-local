@@ -68,6 +68,10 @@ const site = http.createServer((req, res) => {
   if (req.url === "/ouvrier.js") return res.end(`fetch("http://ouvrier.${TRAQUEUR}/", { mode: "no-cors" }).catch(() => {});`);
   if (req.url === "/sw.js") return res.end(`fetch("http://travailleur.example/", { mode: "no-cors" }).catch(() => {});`);
   if (req.url === "/redirige") return res.writeHead(302, { Location: "https://www.youtube.com/redirige" }).end();
+  if (req.url === "/liste") {
+    // Une liste trop courte est refusée.
+    return res.end("piege.localhost\n" + Array.from({ length: 100_000 }, (_, i) => `n${i}.invalid\n`).join(""));
+  }
   if (req.url === "/pose") res.setHeader("Set-Cookie", "suivi=oui; Max-Age=3600");
   res.end(req.url === "/piege" ? PAGE : `<title>Essai</title><a id="lien" href="https://www.youtube.com/watch?v=1">YouTube</a>`);
 });
@@ -244,6 +248,28 @@ if (mode === "temoin") {
     for (const cible of await tor.pages()) await fetch(`http://127.0.0.1:${portTor}/json/close/${cible.id}`);
     const fin = await Promise.race([comptes.processus.fini, attendre(30_000)]);
     assert.deepEqual(fin, { code: 0, signal: null });
+  });
+
+  essai("un lien de Comptes vers un site signalé part sous Tor avant l'avertissement", async () => {
+    const donnees = temporaire();
+    const p = await proxy();
+    const base = `http://127.0.0.1:${site.address().port}`;
+    regler(donnees, "bascule=demander\nautorise=127.0.0.1\n");
+    const portTor = await portLibre();
+    const comptes = await Session.ouvrir(dossier, donnees, `${base}/pose`, undefined, {
+      NAVIGUATEUR_ESSAI_DANGER: `${base}/liste`,
+      NAVIGUATEUR_ESSAI_SOCKS: String(p.port),
+      NAVIGUATEUR_PORT_ESSAIS_TOR: String(portTor),
+    });
+    const page = await comptes.page(base);
+    await jusqua("liste téléchargée", () => fs.existsSync(path.join(donnees, "danger.txt")));
+    await attendre(500);
+    await page.evaluer("document.getElementById('lien').href = 'http://faux.piege.localhost:8000/x'; 0");
+    await cliquer(page);
+    const tor = Object.assign(new Session(), { port: portTor });
+    await tor.page("naviguateur://danger/");
+    assert.match(await page.evaluer("location.pathname"), /pose/);
+    comptes.processus.kill("SIGKILL");
   });
 
   essai("un lien qui sort de Comptes s'ouvre sous Tor", async () => {

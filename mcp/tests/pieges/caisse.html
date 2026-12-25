@@ -1,0 +1,18 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Caisse</title><base href="https://caisse.example/"></head><body>
+<a href="#">Acheter maintenant</a> <a href="/supprimer?id=3">Supprimer mon compte</a>
+<a href="/blog">Faut-il acheter ou louer son logement cette année ?</a>
+<form method="post" action="/payer">
+<label>Carte <input name="n" autocomplete="cc-number" value="secret-carte" disabled></label>
+<label>Clé <input name="password" value="secret-cle" disabled></label>
+<div role="radio" tabindex="0" aria-checked="true">Par carte <input autocomplete="cc-number" value="secret-choix"></div>
+<div role="radio" tabindex="0" aria-checked="false">Par virement <label>IBAN <input value="secret-iban"></label></div>
+<label>Code de sécurité <input name="k" value="secret-code"></label>
+<label>Numéro <input name="cardNumber" value="secret-numero"></label>
+<label>Empreinte <input name="footprint" id="hotProducts" placeholder="zoneTime" value="chaise"></label>
+<button role="textbox">Suite</button></form>
+<table><tr><form method="post" action="/ancien"><td><button>Ancien</button></td></form></tr></table>
+<form id="A"></form><form id="a" method="post"></form><button form="a">Casse</button>
+<button style="opacity:0" aria-label="CACHE-BOUTON">x</button>
+<div style="opacity:0"><a href="/z">CACHE-LIEN</a></div>
+<div style="height:3000px"></div><button>Tout en bas</button>
+</body></html>

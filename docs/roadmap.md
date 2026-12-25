@@ -47,11 +47,12 @@ Le résultat est comparé à Brave et à Tor Browser, sans promettre leur niveau
 
 **État**
 - [x] Interface : onglets avec fermeture et icône, menu, zoom, recherche dans la page.
+- [x] Nouveau design choisi par Guillaume : onglets en haut, thèmes clair et sombre, violet et trajet brisé pour Tor, ambre et trait droit pour la connexion directe.
 - [x] Favoris, historique, téléchargements, permissions par site, pop-ups par site, veille des onglets.
 - [ ] À essayer sur un vrai PC : caméra et micro, notifications Windows, impression, lecteur d'écran.
 - [x] Profils et réglages par service.
 - [x] Avertissement avant un site dangereux, avec une liste publique gardée sur le PC. Elle reconnaît environ un faux site récent sur quatre (voir l'architecture).
-- [ ] Mises à jour signées : la vérification et l'échange des dossiers sont écrits, il reste à les brancher, l'adresse publique et la clé.
+- [ ] Mises à jour signées : branchées, avec retour à l'ancienne version si la nouvelle ne démarre pas. Il reste l'adresse publique et la clé (voir l'architecture), puis un essai sur un vrai PC Windows.
 - [x] Tor par défaut pour ce qu'on tape et pour les liens venus d'autres programmes.
 - [ ] Passkey Google sur un vrai PC.
 - [ ] Netflix sous Windows, par le moteur d'Edge : intégré. Il reste à lire un film avec un compte dans le navigateur lui-même.
@@ -69,7 +70,12 @@ La V1 sort en bêta et affiche qu'elle n'a pas été auditée. Sans certificat, 
 
 ## V3 : mots de passe et IA
 
-**Contenu :** gestionnaire de mots de passe local, serveur MCP pour Claude, journal des actions et bouton d'arrêt. [Kitesurf](https://blog.cloudflare.com/kitesurf/) sert de référence pour la navigation par IA. Il ne remplace pas le moteur, car il ne gère ni la vidéo ni les longues sessions connectées.
+**Contenu :** gestionnaire de mots de passe local (coffre branché dans l'espace Comptes, expérimental), serveur MCP pour Claude, journal des actions et bouton d'arrêt. [Kitesurf](https://blog.cloudflare.com/kitesurf/) sert de référence pour la navigation par IA. Il ne remplace pas le moteur, car il ne gère ni la vidéo ni les longues sessions connectées.
+
+**État**
+- [x] Passerelle MCP, permissions, journal et arrêt, essayés avec des pages piégées face à un navigateur simulé (`mcp/`).
+- [x] Branchement dans le navigateur : onglets de l'assistant, questions, bouton d'arrêt, page d'activation (menu ☰, Claude). Essayé de bout en bout avec des pages piégées.
+- [ ] Essai avec Claude sur un vrai PC.
 
 **Sortie quand :** les tests d'attaque et de pages piégées passent. Le gestionnaire de mots de passe reste marqué expérimental tant qu'il n'est pas audité, et sa publication est rediscutée avant.
 

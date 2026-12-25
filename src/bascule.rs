@@ -115,7 +115,9 @@ fn chez_comptes(url: &str, reglages: &Reglages) -> bool {
     let Some(hote) = hote(url) else { return false };
     est_service(url)
         || sous_domaine(&hote, "google.com")
+        // `bc` : machines louées à n'importe qui par Google Cloud.
         || sous_domaine(&hote, "googleusercontent.com")
+            && !sous_domaine(&hote, "bc.googleusercontent.com")
         // Étape de la connexion Google propre à chaque pays.
         || connexion_google(&hote)
         || reglages.autorises.iter().any(|s| sous_domaine(&hote, s))
@@ -318,6 +320,8 @@ mod tests {
             (YT, "https://accounts.google.pirate.fr/", true),
             (YT, "https://www.google.com/url?q=x", false),
             (YT, "https://www.forum.fr/", false),
+            (YT, "https://lh3.googleusercontent.com/a", false),
+            (YT, "https://1.2.3.4.bc.googleusercontent.com/", true),
             ("https://accounts.google.com/", SITE, false),
             (SITE, "https://autre.fr/", false),
             ("naviguateur://hub/", SITE, false),

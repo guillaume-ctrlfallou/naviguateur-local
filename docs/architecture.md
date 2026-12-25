@@ -25,7 +25,7 @@ La décision se prend avant l'envoi de la moindre requête.
 |---|---|
 | YouTube ouvert depuis le hub, un favori ou la barre d'adresse | Direct, sans question |
 | Clic sur un lien YouTube dans une page Tor | Question la première fois, puis réglage choisi : demander, compte ou Tor |
-| Page Tor qui redirige seule vers YouTube | Toujours une question, même en mode automatique |
+| Page Tor qui redirige seule vers YouTube | Toujours une question, même en mode automatique. Sauf si elle le fait juste après un clic : Chromium ne distingue pas les deux |
 | Sortie de YouTube vers un autre site | Nouvel onglet Tor, sans indiquer la page d'origine |
 | Vidéo YouTube intégrée dans une page Tor | Reste sous Tor, sans compte. En cas d'échec, un bouton propose de l'ouvrir dans Comptes |
 | « Se connecter avec Google » sur un autre site | Le site entier est rouvert dans Comptes, après accord |
@@ -49,10 +49,10 @@ La règle est dans `src/bascule.rs`, sans dépendance au moteur. L'adresse passe
 | Instance Tor (proto 2) | Navigation routée par Tor | Profils directs |
 | Service Tor (proto 2) | Client Tor, mis à jour à part | Contenu du navigateur |
 | Mise à jour | Télécharge, vérifie, installe | Données de navigation |
-| Coffre (V3) | Chiffrement, déverrouillage | Réseau |
+| Coffre (V3, expérimental) | Chiffrement, déverrouillage, contrôle de l'origine | Réseau |
 | Passerelle MCP (V3) | Traduit MCP en actions autorisées | Cookies, coffre, protocole de débogage |
 
-Le service Tor est un enfant de l'instance Tor : il dit son état sur sa sortie standard et s'arrête quand son entrée se ferme, donc aussi si le navigateur plante. Les futurs processus (coffre, MCP) communiqueront par canal local (named pipe sous Windows, socket Unix sous Linux), avec messages typés, vérification de l'appelant et taille limitée.
+Le service Tor est un enfant de l'instance Tor : il dit son état sur sa sortie standard et s'arrête quand son entrée se ferme, donc aussi si le navigateur plante. Le coffre fait de même, avec des messages typés et de taille limitée : ses entrée et sortie standard ne sont reliées qu'au navigateur, donc aucun autre programme ne peut s'y connecter. Un canal nommé aurait demandé de vérifier l'appelant. La passerelle MCP, lancée par une autre application, passe par un canal local (named pipe sous Windows, socket Unix sous Linux) et vérifie l'appelant.
 
 ## Une fenêtre, deux moteurs
 
@@ -97,15 +97,15 @@ Le moteur de CEF ne lit pas Netflix : il n'a ni H.264, ni AAC, ni Widevine sign�
 |---|---|---|
 | Moteur | CEF, canal Extended (156) | Utilisé au proto 1 |
 | Bindings | [cef-rs](https://github.com/tauri-apps/cef-rs), version figée | Utilisé au proto 1 |
-| Interface | Fenêtre CEF Views, style Alloy, commandes natives. Le hub, les favoris, l'historique, les téléchargements et les réglages sont des pages locales sans script | Utilisé au proto 1 |
+| Interface | Fenêtre CEF Views sans cadre, style Alloy, commandes natives. Les onglets remplacent la barre de titre. CEF Views n'a pas de coins ronds : ceux des boutons et les icônes sont des images calculées par `dessin.rs`, plutôt qu'une barre en HTML, qui demanderait du script et donnerait à une page l'accès aux commandes. Le hub, les favoris, l'historique, les téléchargements et les réglages sont des pages locales sans script | Utilisé |
 | Stockage | SQLite via rusqlite, pour l'espace Comptes seul | Utilisé en V1. Sa version suit celle d'Arti : les deux lient la même bibliothèque SQLite |
 | Blocage | [adblock-rust](https://github.com/brave/adblock-rust) (MPL-2.0), listes EasyList et EasyPrivacy épinglées dans `listes.json` | Utilisé. Listes [au choix en GPL 3 ou CC BY-SA 3.0](https://easylist.to/pages/licence.html), donc livrables avec attribution |
 | Client Tor | [Arti](https://arti.torproject.org/FAQs) dans un programme à part, `tor/` | Utilisé au proto 2 |
-| Mises à jour | [tough](https://github.com/awslabs/tough) 0.24, client TUF (MIT ou Apache-2.0) | Vérification écrite et testée (`maj/`), pas encore branchée |
+| Mises à jour | [tough](https://github.com/awslabs/tough) 0.24, client TUF (MIT ou Apache-2.0) | Branché par un programme à part (`maj/`), en attente de l'adresse et de la clé |
 | Licence du projet | GPL 3 ou ultérieure : les versions modifiées et distribuées restent libres, et elle va avec les licences de nos bibliothèques (MIT, Apache-2.0, BSD, MPL-2.0) | Proposée, modifiable par Guillaume tant que le dépôt est privé |
 | Dépendances | cargo-deny, cargo-audit | Dès le premier code |
-| Coffre | Format KeePass (KDBX 4) plutôt que maison | À étudier en V3 |
-| IA | SDK MCP officiel en Rust, transport stdio | V3 |
+| Coffre | Format KeePass (KDBX 4), avec [keepass-rs](https://github.com/sseemayer/keepass-rs), dans un programme à part, `coffre/` | Branché, expérimental |
+| IA | [SDK MCP officiel en Rust](https://github.com/modelcontextprotocol/rust-sdk) (`rmcp`), transport stdio, dans `mcp/` | Passerelle écrite, pas encore branchée au navigateur |
 
 ## Contraintes vérifiées
 
@@ -148,6 +148,36 @@ Le moteur de CEF ne lit pas Netflix : il n'a ni H.264, ni AAC, ni Widevine sign�
 **IA**
 - Un client du protocole de débogage peut [lire les cookies](https://specterops.io/blog/2026/08/13/chrome-devtools-protocol-cookie-theft/). Playwright sert donc aux tests sur des builds de développement, jamais au pilotage du profil réel.
 
+- La [spécification MCP du 28 juillet 2026](https://modelcontextprotocol.io/specification/2026-07-28/changelog) supprime la poignée de main `initialize`. Le SDK parle l'ancienne et la nouvelle version, et les deux sont essayées.
+- Aucun modèle ne résiste à coup sûr aux consignes cachées dans une page : Anthropic mesure encore [environ 1 % d'attaques réussies](https://anthropic.com/research/prompt-injection-defenses) avec ses protections. Nos règles supposent donc que l'assistant peut obéir à la page. Chrome suit [la même idée](https://blog.google/security/architecting-security-for-agentic/) : sites permis un par un et accord avant les actions qui engagent.
+- [Kitesurf](https://blog.cloudflare.com/kitesurf/) se pilote par le protocole de débogage, que nous excluons. On en garde les principes : toute page est une entrée non fiable, et chaque session part de zéro.
+
+## Pilotage par un assistant (V3)
+
+L'assistant lance `naviguateur-mcp --donnees=DOSSIER`, qui ne fait que traduire. Les règles sont dans la bibliothèque du même crate et s'exécutent dans le navigateur : un programme qui se ferait passer pour la passerelle n'obtiendrait rien de plus.
+
+| L'assistant veut | Règle |
+|---|---|
+| Ouvrir une session | Accord. Les onglets sont sans compte, et il ne voit que ceux qu'il a ouverts |
+| Aller sur un nouveau site, même par un lien ou une redirection | Accord, avec l'adresse entière. Il vaut pour le site pendant la session |
+| Ouvrir sur un site permis une adresse qu'il a écrite lui-même | Accord à chaque fois, car l'adresse peut contenir la conversation. Courte, elle passe si la saisie est permise sur ce site |
+| Écrire dans un champ | Accord avec le texte affiché, puis libre sur ce site pour 200 caractères en tout, adresses comprises. Ensuite, nouvel accord |
+| Envoyer un formulaire POST, ou cliquer sur un bouton ou un lien court « acheter », « publier », « supprimer », etc. | Accord à chaque fois, un seul pour le clic et l'envoi qui suit |
+| Mot de passe, code reçu, carte bancaire, fichier | Interdit : l'utilisateur s'en charge |
+| Réseau local, adresse IP, `file:`, pages internes | Interdit |
+
+- **Outils :** `ouvrir`, `lire`, `cliquer`, `remplir`, `retour`, `onglets`, `fermer`. Il n'existe ni script, ni cookie, ni capture d'écran.
+- **Arrêt :** le bouton d'arrêt, un refus de la session ou trois refus de suite ferment l'accès. Seul l'utilisateur le rouvre, depuis le navigateur.
+- **Accords affichés par le navigateur,** jamais par MCP : l'assistant pourrait y répondre lui-même.
+- **Envoi de formulaire :** le navigateur annule tout envoi sans accord, même lancé par un script. La session demande, puis refait le clic : il se produit donc deux fois dans la page, l'envoi une seule. Un envoi déjà parti n'est jamais refait.
+- **Canal :** la passerelle vérifie une preuve lue dans `ia/acces` avant d'envoyer une commande. Un programme d'un autre compte qui reprendrait le nom du canal après un plantage n'apprend rien.
+- **Lecture :** arbre d'accessibilité du moteur et attributs HTML, sans script dans la page. Le texte masqué est écarté (caché, transparent, hors de l'écran, caractères invisibles), pas le texte de la couleur du fond. Un bouton ou un lien transparent n'est pas proposé, un lien hors de l'écran l'est. Les cadres intégrés ne sont pas lus. Un clic est refusé si l'élément a changé depuis la lecture.
+- **Journal :** `ia/journal.jsonl`, en local, 2 Mo au plus. Il garde l'heure, l'action, le site et le résultat, ni l'adresse entière ni le texte. C'est une trace sur le disque des sites visités par l'assistant, alors que ses onglets n'en laissent pas. Si le journal ne peut pas s'écrire, l'action est annulée.
+- **Limites :** la liste de mots sensibles est contournable par un site. Seul un chargement de page en POST est retenu à coup sûr : un envoi par script (`fetch`) ou en GET ne l'est pas. Un envoi que la page lance d'elle-même est annulé sans recours, ce qui arrête certains paiements et connexions entre sites. Une case transparente posée sous un dessin n'est pas proposée. Les champs secrets mal déclarés sont reconnus à leur nom, donc pas tous. Un nom de domaine public qui pointe vers le réseau local n'est pas détecté. Un élément cliquable sans rôle ni accès au clavier n'est pas proposé.
+- **Activation :** page « Claude » du menu ☰. L'accès est coupé à chaque démarrage, c'est donc un choix à refaire. La même page donne la configuration à coller dans Claude Desktop ou Claude Code.
+- **Onglets de l'assistant :** orange, marqués « [Claude] », ouverts en arrière-plan sans prendre l'affichage ni le clavier. Ils sont en **connexion directe, sans compte**, dans un contexte en mémoire effacé à la fin de la session. Tor est écarté pour l'instant : ses onglets vivent dans un autre processus, et beaucoup de sites y refusent un visiteur automatisé. Conséquence : les sites voient l'adresse IP. Téléchargements, choix de fichier, autorisations et boîtes de dialogue y sont refusés, et une pop-up se charge dans le même onglet.
+- **Commande des pages :** méthodes DevTools appelées à l'intérieur du processus (`send_dev_tools_message`), sur une liste fixe et sans port ouvert. Essayé avec CEF par `tests-e2e/assistant.mjs`.
+
 ## Moteur livré
 
 - L'application est compilée avec le crate `cef`, puis livrée avec la libcef épinglée dans `moteur.json`, plus récente et de la même branche. L'API de CEF est versionnée, et le démarrage échoue si elle ne correspond pas.
@@ -167,6 +197,7 @@ Relevées sous Linux avec le journal réseau du moteur, profil neuf, au repos su
 | `sb-ssl.google.com` : Safe Browsing, à chaque téléchargement | Coupée : sans clé Google il ne protège pas, mais il enverrait l'adresse et l'empreinte du fichier |
 | `raw.githubusercontent.com` : liste des sites dangereux, au plus toutes les 12 h, sans cookie | Ajoutée : GitHub voit l'adresse IP et l'heure, jamais les sites visités. La fenêtre Tor ne la demande pas |
 | Microsoft, seulement si Netflix est ouvert : WebView2 envoie des [données de diagnostic](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-privacy), dont une part obligatoire | Exception à « aucune télémétrie », impossible à couper. SmartScreen et l'envoi des plantages sont coupés. Les hôtes contactés restent à relever |
+| Adresse des mises à jour (à choisir), au plus une fois par jour, par `naviguateur-maj` | Ajoutée, inactive tant que l'adresse et la clé manquent. En direct, comme tout l'espace Comptes, jamais depuis l'instance Tor : le serveur voit l'adresse IP et l'heure, sans identifiant, ni version, ni cookie |
 | Icône de chaque site visité | Gardée : demandée au site lui-même, dans le contexte de l'onglet |
 
 Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mises à jour de composants (`update.googleapis.com`, `redirector.gvt1.com`) y sont demandées à travers Tor.
@@ -188,11 +219,45 @@ Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mise
 
 ## Mises à jour signées
 
-- **Fait :** le crate `maj` cherche une version plus récente et la télécharge. Ses essais prouvent qu'il refuse un paquet ou des métadonnées modifiés, une autre clé, une publication périmée et un retour à une ancienne version. Il n'est pas livré et rien ne l'appelle.
+**Pas encore en service :** il manque l'adresse publique et la clé. Sans elles, le navigateur ne se connecte à rien et la page Réglages le dit.
+
+- **Un programme à part, `naviguateur-maj`,** cherche, vérifie et échange les dossiers. Le navigateur n'embarque donc pas le client TUF, et Windows peut déplacer son dossier une fois qu'il est fermé. Le navigateur lit seulement l'état laissé dans `maj/`, dans le dossier de données.
+- **Recherche :** quelques secondes après le démarrage, puis au plus une fois par jour, démarrages compris, une seule pour tous les profils. Elle s'arrête avec le navigateur.
+- **Vérification :** un paquet ou des métadonnées modifiés, une autre clé, une publication périmée et un retour à une ancienne version sont refusés (essais du crate `maj`).
 - **Une date limite signée** empêche de cacher une mise à jour en resservant l'ancienne publication. En échange, il faut signer de nouveau avant chaque échéance, même sans nouvelle version.
-- **Installation :** le nouveau dossier est extrait à côté, puis échangé avec l'ancien par renommage. Si la nouvelle version ne démarre pas, l'ancienne est remise en place. Sous Linux dans `/opt`, le dossier appartient à root : le navigateur ne pourra que signaler la mise à jour.
-- **À faire :** le brancher au démarrage du navigateur, quand aucune autre fenêtre n'est ouverte, retenir une version refusée pour ne pas la réessayer, et l'afficher dans l'interface. Si une nouvelle version a déjà converti la base de données avant d'échouer, l'ancienne devra savoir la lire. Pour publier, l'outil `tuftool` du même projet crée les clés et signe : nous n'écrivons pas cette partie.
-- **Il faut Guillaume pour :** garder la clé de signature hors ligne, et choisir une adresse publique, car le dépôt est privé.
+- **Installation, seulement après un clic** sur « Redémarrer pour mettre à jour » : le nouveau dossier, déjà extrait à côté, est échangé avec l'ancien par renommage une fois toutes les fenêtres fermées. Les onglets ouverts ne reviennent pas.
+- **Retour en arrière :** la nouvelle version a deux minutes pour créer le fichier `maj/demarree`, ce qu'elle fait cinq secondes après l'ouverture de sa fenêtre. Sinon, l'ancienne est remise et rouverte, et la version refusée n'est plus proposée. **Chaque version future doit continuer à créer ce fichier.** Si une nouvelle version a déjà converti la base de données avant d'échouer, l'ancienne devra savoir la lire.
+- **Dossier non modifiable** (`/opt` sous Linux) : la nouvelle version est signalée, pas téléchargée.
+
+**Pour publier**, avec `tuftool`, du même projet que `tough` (nous n'écrivons pas la signature) :
+
+1. Mettre dans `maj/publication/` la racine publique `racine.json` et `adresse.txt`, une ligne en `https`. `empaqueter.py` les ajoute au paquet. La clé privée reste hors ligne et n'entre jamais dans le dépôt.
+2. Augmenter `version` dans `Cargo.toml`, puis assembler les paquets.
+3. Les renommer `naviguateur-linux64-1.2.3.tar.gz` et `naviguateur-windows64-1.2.3.zip` : la version est lue dans ce nom, qui est signé. Les signer avec `tuftool create`, puis `tuftool update`.
+4. Mettre en ligne `metadata/` et `targets/` sous l'adresse choisie.
+
+La première version qui contient ces deux fichiers doit encore être installée à la main.
+
+## Coffre (V3, expérimental)
+
+Le programme `coffre/` est livré à côté du navigateur, qui le lance au premier besoin (`src/coffre.rs`, `src/moteur/coffre.rs`). Il n'a pas été audité, et l'interface le dit.
+
+- **Fichier :** KDBX 4.1, clé dérivée par Argon2id (256 Mio, 4 passages). Ouverture en 0,4 s et enregistrement en 0,8 s environ, mesurés sur une machine Linux à 4 cœurs. L'échange avec KeePassXC 2.7.6 a été essayé dans les deux sens. Les formats KeePass plus anciens que KDBX 4 sont refusés.
+- **Enregistrement :** l'écriture de `keepass-rs` est annoncée comme expérimentale. Le coffre relit donc et compare ce qu'il va écrire avant de remplacer l'ancien fichier, en une seule opération. Si un autre programme a changé le fichier entre-temps, il refuse d'enregistrer. Un fichier dont les réglages de clé demanderaient plus de 1 Gio ou un temps démesuré est refusé avant tout calcul.
+- **Suppression :** le compte va dans la corbeille du fichier, visible dans KeePassXC.
+- **Origine :** un mot de passe ne sort que pour le schéma, l'hôte et le port exacts de son entrée, en HTTPS. Un sous-domaine est un autre site. Le coffre refait ce contrôle lui-même.
+- **Verrouillage :** après dix minutes sans action de l'utilisateur, et à la fin du navigateur. Les demandes automatiques d'une page ne prolongent pas ce délai.
+- **Limites :** ouvert, le coffre garde le mot de passe maître en mémoire, car chaque enregistrement dérive une nouvelle clé. L'effacement de la mémoire est fait au mieux : les bibliothèques gardent des copies. Sous Linux, les autres programmes de l'utilisateur ne peuvent pas lire cette mémoire. Windows n'a pas encore d'équivalent. L'absence de réseau tient au code, pas à une barrière du système.
+
+Dans le navigateur :
+- Un mot de passe ne sort que sur un geste (menu ou Ctrl+Maj+L), pour l'origine que donne le moteur. Le script de remplissage revérifie l'origine dans la page, qui a pu changer entre-temps.
+- Un document isolé par `CSP: sandbox` a l'adresse du site sans être le site, par exemple un fichier déposé par un inconnu. Le navigateur lit cet en-tête et ne remplit plus rien pour ce site dans cet onglet.
+- La page « Mots de passe » attend le coffre hors du fil réseau. Un coffre bloqué est arrêté après deux minutes.
+- Onglets Comptes seulement : rien sous Tor ni dans les onglets éphémères.
+- Les secrets se tapent dans une fenêtre native, jamais dans une page. Ils traversent le processus principal, qui efface ses copies au mieux : le moteur garde les siennes.
+- Sans mot de passe tapé, le coffre en crée un de 20 caractères et la page le reçoit.
+- La page « Mots de passe » liste les comptes sans leurs mots de passe. Pour en lire un ou changer le mot de passe maître, il faut KeePassXC.
+- **Pas encore fait :** verrouiller à la mise en veille et au verrouillage de la session (sous Linux, le délai s'arrête pendant la veille), proposer d'enregistrer ce qu'on vient de taper, importer depuis un autre navigateur.
 
 ## Modèle de menace
 
@@ -202,6 +267,7 @@ Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mise
 
 ## Tests
 
+- `mcp/tests/passerelle.rs` lance la vraie passerelle face à un navigateur simulé. Les pages piégées de `mcp/tests/pieges` sont enregistrées avec un vrai Chromium par `enregistrer.mjs`, à relancer quand le moteur change de branche.
 - Isolation, sandbox et fuites Tor : rejouées à chaque mise à jour du moteur.
 - `tests-e2e/fuites.sh` (Linux, compteurs du noyau) et `tests-e2e/fuites.ps1` (journaux de Windows) prouvent que rien ne sort hors du proxy. La même page ouverte en direct sert de témoin : si la mesure ne voit pas ses fuites, l'essai échoue.
 - Capture réseau au démarrage, au repos et en navigation. Une connexion inconnue bloque la version.
@@ -219,7 +285,5 @@ Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mise
 | Passkey Google avec Windows Hello : essayer le contournement sur le PC d'essai, sinon lire le journal WebAuthN de Windows | Avant la V1 |
 | Protection contre l'hameçonnage et les fichiers malveillants (Safe Browsing est coupé) | Avant la V1 |
 | Adresse publique des mises à jour et garde de la clé de signature | Avant la première version publiée |
-| Joindre au paquet les licences des bibliothèques Rust (celles de Chromium y sont déjà) | Avant toute distribution |
 | Obligations européennes (CRA), à faire confirmer par un juriste | Avant toute distribution |
-| Format du coffre | V3 |
 | Extensions tierces | Après la V3 |

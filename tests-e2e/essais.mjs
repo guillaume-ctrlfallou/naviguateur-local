@@ -3,11 +3,13 @@
 //   node tests-e2e/essais.mjs --refus DOSSIER   (sur une machine sans sandbox utilisable)
 // DOSSIER_ESSAIS est un paquet compilé avec `--features essais`, l'autre est la version distribuée.
 import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { setTimeout as attendre } from "node:timers/promises";
 import { DELAI, Session, WINDOWS, executer, jusqua, lancer, portLibre, portOuvert, relier, rendusConfines, temporaire } from "./outils.mjs";
+import { Publication } from "./tuf.mjs";
 
 const essais = [];
 const essai = (nom, corps) => essais.push([nom, corps]);
@@ -388,6 +390,200 @@ if (premier === "--refus") {
     await autre.fini;
     await s.quitter();
   });
+
+  essai("une mise à jour signée s'installe sur demande, et l'ancienne revient si la nouvelle est cassée", async () => {
+    const nom = path.basename(path.resolve(premier));
+    // Chemin fixe : sous Ubuntu, le profil AppArmor de la CI l'autorise.
+    const base = path.resolve(premier, "../../dist-maj");
+    const installation = path.join(base, nom);
+    const [donnees, envoi] = [temporaire(), temporaire()];
+    fs.rmSync(installation, { recursive: true, force: true });
+    fs.cpSync(premier, installation, { recursive: true });
+    const version = path.join(installation, "maj", "version.txt");
+    const depart = fs.readFileSync(version, "utf8");
+    const paquet = (v) => `${nom}-${v}${WINDOWS ? ".zip" : ".tar.gz"}`;
+    const tar = WINDOWS ? "C:\\Windows\\System32\\tar.exe" : "/usr/bin/tar";
+    const archiver = (dossier, archive) => execFileSync(tar, ["-cf", archive, "-C", dossier, nom]);
+
+    const publication = new Publication();
+    fs.writeFileSync(path.join(installation, "maj", "racine.json"), publication.racine);
+    fs.writeFileSync(path.join(installation, "maj", "adresse.txt"), await publication.servir());
+    fs.writeFileSync(version, "99.0.1");
+    archiver(base, path.join(envoi, "bonne"));
+    fs.writeFileSync(version, depart);
+    // Un programme qui s'arrête aussitôt en erreur.
+    fs.mkdirSync(path.join(envoi, nom, "maj"), { recursive: true });
+    fs.writeFileSync(path.join(envoi, nom, "maj", "version.txt"), "99.0.0");
+    if (WINDOWS) fs.copyFileSync("C:\\Windows\\System32\\where.exe", path.join(envoi, nom, "naviguateur.exe"));
+    else fs.writeFileSync(path.join(envoi, nom, "naviguateur"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    archiver(envoi, path.join(envoi, "cassee"));
+
+    const etat = path.join(donnees, "maj", "etat.txt");
+    const attendreEtat = (voulu) =>
+      jusqua(`état « ${voulu} »`, () => fs.readFileSync(etat, "utf8") === voulu, 60_000);
+    const reglages = async (s) => {
+      // Pas `/json/new` : cette page serait hors de la fenêtre, et la garderait ouverte.
+      const accueil = await s.page("naviguateur://");
+      await accueil.envoyer("Page.navigate", { url: "naviguateur://reglages/" });
+      return s.page("naviguateur://reglages/");
+    };
+    const redemarrer = async (s, voulue) => {
+      const page = await reglages(s);
+      assert.match(await page.evaluer("document.body.innerText"), new RegExp(`La version ${voulue} est prête`));
+      assert.equal(fs.readFileSync(version, "utf8"), depart, "rien ne s'installe sans clic");
+      page.evaluer("document.querySelector('[value=mettre-a-jour]').click()").catch(() => {});
+      const fin = await Promise.race([s.processus.fini, attendre(DELAI)]);
+      assert.deepEqual(fin, { code: 0, signal: null }, "le navigateur se ferme de lui-même");
+    };
+
+    publication.publier(1, paquet("99.0.0"), path.join(envoi, "cassee"));
+    let s = await Session.ouvrir(installation, donnees);
+    await attendreEtat("prete 99.0.0");
+    await redemarrer(s, "99.0.0");
+    await attendreEtat("refusee 99.0.0");
+    // Rouvert par le programme de mise à jour, avec le même port d'essais.
+    let page = await jusqua("retour de l'ancienne version", () => reglages(s));
+    assert.match(await page.evaluer("document.body.innerText"), /La version 99\.0\.0 n'a pas démarré/);
+    assert.equal(fs.readFileSync(version, "utf8"), depart);
+    const fermer = async () => {
+      for (const c of await s.pages()) await fetch(`http://127.0.0.1:${s.port}/json/close/${c.id}`);
+      await jusqua("fermeture", async () => !(await portOuvert(s.port)));
+      await attendre(1000);
+    };
+    await fermer();
+
+    // Le lendemain, la version refusée n'est plus proposée, ni téléchargée.
+    const hier = () => fs.utimesSync(etat, new Date(), new Date(Date.now() - 25 * 3600_000));
+    const telecharges = () => publication.demandes.filter((d) => d.url.startsWith("/targets/")).length;
+    hier();
+    const avant = telecharges();
+    s = await Session.ouvrir(installation, donnees);
+    await jusqua("nouvelle recherche", () => Date.now() - fs.statSync(etat).mtimeMs < 3600_000);
+    assert.equal(fs.readFileSync(etat, "utf8"), "refusee 99.0.0");
+    assert.equal(telecharges(), avant);
+    await s.quitter();
+
+    hier();
+    publication.publier(2, paquet("99.0.1"), path.join(envoi, "bonne"));
+    s = await Session.ouvrir(installation, donnees);
+    await attendreEtat("prete 99.0.1");
+    await redemarrer(s, "99.0.1");
+    page = await jusqua("nouvelle version ouverte", () => reglages(s));
+    assert.match(await page.evaluer("document.body.innerText"), /Le navigateur est à jour/);
+    assert.equal(fs.readFileSync(version, "utf8"), "99.0.1");
+    await jusqua("ancienne version effacée", () => fs.readdirSync(base).length === 1);
+    await fermer();
+
+    // Rien ne dit qui demande, ni avec quelle version.
+    const entetes = new Set(publication.demandes.flatMap((d) => Object.keys(d.entetes)));
+    assert.deepEqual([...entetes].sort(), ["accept", "host"]);
+    assert(publication.demandes.every((d) => !d.url.includes("?")));
+    for (const d of [installation, envoi]) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
+  });
+  // Les petites fenêtres natives ne se pilotent pas par le port de débogage : vrai clavier, sur un
+  // écran à part pour ne pas gêner les autres essais. Linux seulement.
+  if (!WINDOWS) {
+    essai("coffre : créé, rempli avec un mot de passe inventé, et muet pour un autre site", async () => {
+      const ecran = spawn("Xvfb", ["-displayfd", "3", "-screen", "0", "1280x900x24"], { stdio: ["ignore", "ignore", "ignore", "pipe"] });
+      try {
+        const DISPLAY = await new Promise((ok) => ecran.stdio[3].once("data", (d) => ok(`:${String(d).trim()}`)));
+        const xdotool = (...args) => execFileSync("xdotool", args, { env: { ...process.env, DISPLAY }, encoding: "utf8" });
+        const fenetre = (titre) => jusqua(`fenêtre « ${titre} »`, () => xdotool("search", "--onlyvisible", "--name", titre).trim().split("\n")[0]);
+        // Sans gestionnaire de fenêtres, c'est à nous de donner le clavier.
+        const taper = async (titre, ...touches) => {
+          xdotool("windowfocus", "--sync", await fenetre(titre));
+          await attendre(300);
+          for (const t of touches) xdotool(...(t.startsWith("=") ? ["type", t.slice(1)] : ["key", t]));
+        };
+        const s = await Session.ouvrir(premier, temporaire(), `${SITE}/comptes`, `${SITE}/ephemere`, { DISPLAY });
+        const [page, ephemere] = [await s.page(`${SITE}/comptes`), await s.page(`${SITE}/ephemere`)];
+        const aller = async (onglet, url, entetes = [], tete = "") => {
+          await onglet.envoyer("Fetch.enable", { patterns: [{ urlPattern: "https://*" }] });
+          onglet.envoyer("Page.navigate", { url }).catch(() => {});
+          const { params } = await jusqua(url, () => {
+            const i = onglet.evenements.findIndex((e) => e.method === "Fetch.requestPaused" && e.params.request.url === url);
+            return i >= 0 && onglet.evenements.splice(i, 1)[0];
+          });
+          const html = tete + "<title>Connexion</title><form><input name=nom><input type=password name=secret><input type=password style='display:none' name=cache></form>";
+          await onglet.envoyer("Fetch.fulfillRequest", {
+            requestId: params.requestId,
+            responseCode: 200,
+            responseHeaders: [{ name: "Content-Type", value: "text/html" }, ...entetes],
+            body: Buffer.from(html).toString("base64"),
+          });
+          await jusqua(`${url} affichée`, () => onglet.evaluer(`location.href === "${url}" && document.readyState === "complete"`));
+        };
+        const champs = (onglet) => onglet.evaluer("[...document.querySelectorAll('input')].map((c) => c.value)");
+        const MAITRE = "agrafe pile cheval";
+
+        // L'onglet éphémère est devant : le coffre refuse sans même s'ouvrir.
+        await aller(ephemere, "https://essai.test/");
+        await taper("Naviguateur", "ctrl+shift+l");
+        await attendre(1000);
+        assert.throws(() => xdotool("search", "--onlyvisible", "--name", "coffre de mots"), "aucune fenêtre du coffre");
+
+        await taper("Naviguateur", "ctrl+Tab");
+        await aller(page, "https://essai.test/");
+        await taper("Naviguateur", "ctrl+shift+s");
+        await taper("Créer le coffre", `=${MAITRE}`, "Tab", "=autre chose", "Return");
+        await taper("Créer le coffre", `=${MAITRE}`, "Tab", `=${MAITRE}`, "Return");
+        await taper("Enregistrer un mot de passe", "=moi", "Return");
+        const [nom, secret, cache] = await jusqua("page remplie", async () => (await champs(page))[1] && champs(page));
+        assert.equal(nom, "moi");
+        assert.equal(secret.length, 20);
+        assert.equal(cache, "", "un champ invisible n'est pas rempli");
+
+        await aller(page, "https://autre.test/");
+        await taper("Naviguateur", "ctrl+shift+l");
+        await attendre(1000);
+        assert.deepEqual(await champs(page), ["", "", ""], "rien pour un autre site");
+
+        await aller(page, "https://essai.test/retour");
+        await taper("Naviguateur", "ctrl+shift+l");
+        await jusqua("deuxième remplissage", async () => (await champs(page))[1] === secret);
+
+        // Un document isolé a l'adresse du site, pas son origine, et peut mentir sur celle-ci.
+        const csp = (value) => ({ name: "Content-Security-Policy", value });
+        const mensonge = "<script>window.origin = 'https://essai.test'</script>";
+        await aller(page, "https://essai.test/isole", [csp("script-src 'unsafe-inline'"), csp("sandbox allow-scripts")], mensonge);
+        assert.equal(await page.evaluer("self.origin"), "https://essai.test", "la page ment");
+        await taper("Naviguateur", "ctrl+shift+l");
+        await attendre(1000);
+        assert.deepEqual(await champs(page), ["", "", ""], "rien dans un document isolé");
+
+        await page.envoyer("Fetch.disable");
+        await page.envoyer("Page.navigate", { url: "naviguateur://motsdepasse/" });
+        const liste = await s.page("naviguateur://motsdepasse/");
+        const html = await liste.evaluer("document.documentElement.outerHTML");
+        assert.match(html, /moi/);
+        assert.match(html, /https:\/\/essai\.test/);
+        assert(!html.includes(secret), "la page ne contient pas le mot de passe");
+        // Un coffre bloqué ne doit pas geler les autres onglets.
+        const coffre = execFileSync("pgrep", ["-P", String(s.processus.pid), "-f", "naviguateur-coffre"], { encoding: "utf8" }).trim();
+        process.kill(Number(coffre), "SIGSTOP");
+        await liste.envoyer("Page.reload");
+        await attendre(500);
+        await ephemere.envoyer("Fetch.disable");
+        await ephemere.envoyer("Page.navigate", { url: `${SITE}/libre` });
+        await jusqua("autre onglet libre", () => ephemere.evaluer("location.pathname === '/libre' && document.readyState === 'complete'"), 5000);
+        process.kill(Number(coffre), "SIGCONT");
+        await jusqua("page revenue", () => liste.evaluer("document.readyState === 'complete' && document.body.innerText.includes('essai.test')"));
+        const presser = (nom) => liste.evaluer(`document.querySelector('button[value=${nom}]').click()`, true);
+        await presser("verrouiller");
+        await jusqua("coffre fermé", () => liste.evaluer("document.body.innerText.includes('Le coffre est fermé')"));
+        await presser("ouvrir");
+        await taper("Ouvrir le coffre", "=mauvais mot de passe", "Return");
+        await attendre(1500);
+        await taper("Ouvrir le coffre", `=${MAITRE}`, "Return");
+        await jusqua("coffre rouvert", () => liste.evaluer("document.body.innerText.includes('essai.test')"));
+        await presser("supprimer");
+        await jusqua("compte supprimé", () => liste.evaluer("document.body.innerText.includes('Le coffre est vide')"));
+        await s.quitter();
+      } finally {
+        ecran.kill();
+      }
+    });
+  }
 
   if (second) {
     essai("la version distribuée ignore les options dangereuses", async () => {
