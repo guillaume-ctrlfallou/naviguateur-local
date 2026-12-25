@@ -39,7 +39,9 @@ jobs:
       - run: npm install --prefix $env:RUNNER_TEMP/apps --ignore-scripts --no-audit --no-fund monaco-editor@0.58.0 swagger-ui-dist@5.36.0 plotly.js-dist-min@4.4.0 mermaid@13.0.0
       - run: node tests-e2e/memoire.mjs dist-essais/naviguateur-windows64 $env:RUNNER_TEMP/apps
         timeout-minutes: 6
+        env:
+          NAVIGUATEUR_ESSAI_VEILLE: 1800,2
       - run: node tests-e2e/memoire.mjs dist-essais/naviguateur-windows64 $env:RUNNER_TEMP/apps
         timeout-minutes: 6
-      - run: node tests-e2e/memoire.mjs --chrome "C:/Program Files/Google/Chrome/Application/chrome.exe" $env:RUNNER_TEMP/apps
-        timeout-minutes: 6
+        env:
+          NAVIGUATEUR_ESSAI_VEILLE: 1800,2
