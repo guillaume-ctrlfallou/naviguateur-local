@@ -10,13 +10,10 @@ use std::collections::HashMap;
 pub enum Teinte {
     Cadre,
     Barre,
-    BarreTor,
     Champ,
-    ChampTor,
     Encre,
     Discret,
     Onglet,
-    OngletTor,
     Page,
     Tor,
     SurTor,
@@ -27,14 +24,13 @@ pub enum Teinte {
     Survol,
 }
 
-pub type Theme = [u32; 17];
+pub type Theme = [u32; 14];
 
 /// Toujours sombre : un noir violacé, un rouge vif pour ce qui est direct, un violet pour Tor.
 /// Contrastes d'au moins 4,5:1 entre chaque encre et ses fonds : vérifiés par un test.
 pub const THEME: Theme = [
-    0xFF0D0A13, 0xFF1C1626, 0xFF271B45, 0xFF0D0A13, 0xFF150E29, 0xFFF5F2F9, 0xFFB0A7C0, 0xFF17121F,
-    0xFF1E1536, 0xFF120E19, 0xFFB99CFF, 0xFF1A0F33, 0xFFFF4D6D, 0xFF22040C, 0xFF2B1F4D, 0xFF35131F,
-    0xFF3A2F4D,
+    0xFF0D0A13, 0xFF1C1626, 0xFF0D0A13, 0xFFF5F2F9, 0xFFB0A7C0, 0xFF17121F, 0xFF120E19, 0xFFB99CFF,
+    0xFF1A0F33, 0xFFFF4D6D, 0xFF22040C, 0xFF2B1F4D, 0xFF35131F, 0xFF3A2F4D,
 ];
 
 /// Couleurs des groupes d'onglets, toutes lisibles sous `SUR_GROUPE`.
@@ -334,19 +330,9 @@ mod tests {
             0.2126 * r + 0.7152 * v + 0.0722 * b
         };
         let encres: [(Teinte, &[Teinte]); 6] = [
-            (
-                Encre,
-                &[
-                    Cadre, Barre, BarreTor, Champ, ChampTor, Page, FondTor, FondDirect,
-                ],
-            ),
-            (
-                Discret,
-                &[
-                    Cadre, Barre, BarreTor, Champ, ChampTor, Onglet, OngletTor, Page,
-                ],
-            ),
-            (Tor, &[FondTor, OngletTor, BarreTor]),
+            (Encre, &[Cadre, Barre, Champ, Page, FondTor, FondDirect]),
+            (Discret, &[Cadre, Barre, Champ, Onglet, Page]),
+            (Tor, &[FondTor]),
             (Direct, &[FondDirect, Barre, Onglet]),
             (SurTor, &[Tor]),
             (SurDirect, &[Direct]),

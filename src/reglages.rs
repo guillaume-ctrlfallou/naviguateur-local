@@ -5,11 +5,11 @@ use std::path::Path;
 
 const FICHIER: &str = "reglages.txt";
 
-/// Que faire quand un clic sous Tor mène à un service où l'on a un compte.
+/// Que faire quand un clic sous Tor mène à un service qui s'ouvre en connexion directe.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Bascule {
-    #[default]
     Demander,
+    #[default]
     Compte,
     Tor,
 }
@@ -41,7 +41,8 @@ pub struct Reglages {
     pub services: Vec<(String, Bascule)>,
     /// Minutes avant de mettre en veille un onglet inactif.
     pub veille: u32,
-    /// Sites rouverts dans Comptes avec l'accord de l'utilisateur (« Se connecter avec Google »).
+    /// Sites que l'utilisateur ouvre en connexion directe, ajoutés dans la page Réglages ou en
+    /// acceptant « Se connecter avec Google ».
     pub autorises: Vec<String>,
     /// Accord pour le moteur d'Edge, qui envoie des données à Microsoft.
     pub edge: bool,
@@ -75,19 +76,29 @@ pub fn veille_valide(valeur: &str) -> Option<u32> {
     valeur.parse().ok().filter(|v| VEILLES.contains(v))
 }
 
-/// Fichier absent, illisible ou valeur inconnue : on retombe sur « demander », le plus prudent.
+/// Fichier illisible ou valeur inconnue : on retombe sur « demander », le plus prudent.
 pub fn lire(racine: &Path) -> Reglages {
-    let texte = std::fs::read_to_string(racine.join(FICHIER)).unwrap_or_default();
     let mut reglages = Reglages::default();
+    let texte = std::fs::read_to_string(racine.join(FICHIER)).unwrap_or_else(|erreur| {
+        if erreur.kind() != std::io::ErrorKind::NotFound {
+            reglages.bascule = Bascule::Demander;
+        }
+        String::new()
+    });
     for ligne in texte.lines() {
         match ligne.split_once('=') {
-            Some(("bascule", choix)) => {
-                reglages.bascule = Bascule::lire(choix).unwrap_or_default();
+            // Ancien nom. « demander » y était écrit d'office, sans que personne l'ait choisi.
+            Some(("bascule", "demander")) => {}
+            Some(("bascule" | "passage", choix)) => {
+                reglages.bascule = Bascule::lire(choix).unwrap_or(Bascule::Demander);
             }
             // Un choix inconnu demande : il ne doit pas suivre un réglage général plus permissif.
             Some(("service", valeur)) => {
                 if let Some((service, choix)) = valeur.split_once(':') {
-                    reglages.regler(service, Some(Bascule::lire(choix).unwrap_or_default()));
+                    reglages.regler(
+                        service,
+                        Some(Bascule::lire(choix).unwrap_or(Bascule::Demander)),
+                    );
                 }
             }
             Some(("veille", valeur)) => {
@@ -103,7 +114,7 @@ pub fn lire(racine: &Path) -> Reglages {
 
 pub fn ecrire(racine: &Path, reglages: &Reglages) -> std::io::Result<()> {
     let mut texte = format!(
-        "bascule={}\nveille={}\n",
+        "passage={}\nveille={}\n",
         reglages.bascule.nom(),
         reglages.veille
     );
@@ -145,7 +156,19 @@ mod tests {
             "bascule=direct\nveille=7\nn'importe quoi",
         )
         .unwrap();
-        assert_eq!(lire(&dossier), Reglages::default());
+        let prudent = Reglages {
+            bascule: Bascule::Demander,
+            ..Reglages::default()
+        };
+        assert_eq!(lire(&dossier), prudent);
+        for (ligne, attendu) in [
+            ("bascule=demander", Bascule::Compte),
+            ("bascule=tor", Bascule::Tor),
+            ("passage=demander", Bascule::Demander),
+        ] {
+            std::fs::write(dossier.join(FICHIER), ligne).unwrap();
+            assert_eq!(lire(&dossier).bascule, attendu, "{ligne}");
+        }
         std::fs::write(
             dossier.join(FICHIER),
             "bascule=compte\nservice=google:direct",

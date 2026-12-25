@@ -11,7 +11,7 @@ use url::Url;
 use url::form_urlencoded::{Serializer, parse};
 
 use crate::adresse::{self, nettoyer};
-use crate::bascule::SERVICES;
+use crate::bascule::{SERVICES, nom_de_site};
 use crate::coffre;
 use crate::maj::{self, Etat as Maj};
 use crate::profils;
@@ -73,16 +73,16 @@ const PAR_PAGE: usize = 100;
 /// Choix, titre, explication et glyphe du trajet.
 const BASCULES: [(Bascule, &str, &str, &str); 3] = [
     (
+        Bascule::Compte,
+        "Passer en direct sans demander",
+        "Le service voit votre adresse IP. Le site d'où vient le lien peut vous reconnaître grâce à une adresse fabriquée pour vous. Une page qui y mène toute seule, sans clic, demande quand même.",
+        r#"<svg class="trajet dir" aria-hidden="true" viewBox="-1 0 40 17" fill="currentColor"><path d="M3 8H35" stroke="currentColor" stroke-width="1.7"/><circle cx="3" cy="8" r="2.6"/><circle cx="35" cy="8" r="2.6"/></svg>"#,
+    ),
+    (
         Bascule::Demander,
         "Demander à chaque fois",
         "Vous choisissez avant l'ouverture.",
         r#"<span class="trajet" aria-hidden="true">?</span>"#,
-    ),
-    (
-        Bascule::Compte,
-        "Ouvrir dans Comptes sans demander",
-        "Le site d'où vient le lien peut vous reconnaître grâce à une adresse fabriquée pour vous.",
-        r#"<svg class="trajet dir" aria-hidden="true" viewBox="-1 0 40 17" fill="currentColor"><path d="M3 8H35" stroke="currentColor" stroke-width="1.7"/><circle cx="3" cy="8" r="2.6"/><circle cx="35" cy="8" r="2.6"/></svg>"#,
     ),
     (
         Bascule::Tor,
@@ -361,10 +361,15 @@ fn agir(stockage: &Stockage, racine: &Path, page: &str, corps: &[u8]) -> rusqlit
         }
         ("telechargements", "retirer", Some(id)) => stockage.oublier_telechargement(id)?,
         ("telechargements", "vider", _) => stockage.oublier_telechargements()?,
-        ("reglages", "enregistrer" | "retirer" | "refuser-edge", _) => {
+        ("reglages", "enregistrer" | "ajouter" | "retirer" | "refuser-edge", _) => {
             let mut voulus = reglages::lire(racine);
             if action == "refuser-edge" {
                 voulus.edge = false;
+            } else if action == "ajouter" {
+                let site = champ("site").and_then(|s| nom_de_site(&s));
+                if let Some(site) = site.filter(|s| !voulus.autorises.contains(s)) {
+                    voulus.autorises.push(site);
+                }
             } else if action == "retirer" {
                 voulus
                     .autorises
@@ -743,7 +748,7 @@ fn etat_maj(etat: Maj, autre_profil: bool) -> String {
 fn page_reglages(racine: &Path) -> String {
     let actuels = reglages::lire(racine);
     let mut html = String::from(
-        "<form method=\"post\"><fieldset><legend>Clic sous Tor vers un service où vous avez un compte</legend>\n",
+        "<form method=\"post\"><fieldset><legend>Clic sous Tor vers un service en connexion directe</legend>\n",
     );
     for (bascule, titre, texte, glyphe) in BASCULES {
         let coche = if bascule == actuels.bascule {
@@ -766,7 +771,7 @@ fn page_reglages(racine: &Path) -> String {
         );
         for (bascule, texte) in [
             (Bascule::Demander, "Demander"),
-            (Bascule::Compte, "Ouvrir dans Comptes"),
+            (Bascule::Compte, "Passer en direct"),
             (Bascule::Tor, "Rester sous Tor"),
         ] {
             let choisi = if propre == Some(bascule) {
@@ -813,10 +818,9 @@ fn page_reglages(racine: &Path) -> String {
         "<h2>Mises à jour</h2>\n{}",
         etat_maj(maj, maj::autre_profil_ouvert(racine))
     );
-    html += "<h2>Sites rouverts dans Comptes</h2>\n";
+    html += "<h2>Vos sites en connexion directe</h2>\n<p>YouTube, les services Google à compte et Netflix y sont d'office. Ajoutez ici un site qui refuse Tor : il verra votre adresse IP. Un site où vous vous connectez avec Google s'y ajoute avec votre accord.</p>\n<form method=\"post\"><input name=\"site\" required placeholder=\"exemple.fr\" aria-label=\"Site à ouvrir en direct\"><button name=\"action\" value=\"ajouter\">Ajouter</button></form>\n";
     if actuels.autorises.is_empty() {
-        return html
-            + "<p>Aucun. Un site apparaît ici quand vous acceptez de l'ouvrir sans Tor pour vous y connecter avec Google.</p>\n";
+        return html;
     }
     html += "<ul class=\"liste\">\n";
     for site in &actuels.autorises {
@@ -964,6 +968,10 @@ mod tests {
         post(&s, &d, page, "action=enregistrer&youtube=general");
         lus = reglages::lire(&d);
         assert!(lus.services.is_empty());
+        for site in ["www.a.fr", "https://b.fr/x", "b.fr", "fr"] {
+            post(&s, &d, page, &format!("action=ajouter&site={site}"));
+        }
+        assert_eq!(reglages::lire(&d).autorises, ["a.fr", "b.fr"]);
         lus.autorises = vec!["a.fr".into(), "b.fr".into()];
         reglages::ecrire(&d, &lus).unwrap();
         post(&s, &d, page, "action=retirer&site=a.fr");

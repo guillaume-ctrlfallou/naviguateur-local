@@ -4,7 +4,7 @@ Navigateur de bureau local, gratuit et open source, pour Windows et Linux. L'app
 
 L'idée : naviguer par Tor par défaut, et ouvrir en connexion directe les services où l'on est connecté (Google, YouTube, Gmail). Les deux espaces ne partagent ni cookies ni stockage.
 
-**État : proto 2 en cours d'essai.** Une recherche ou une adresse tapée s'ouvre sous Tor, dans un onglet violet. Les services Google s'ouvrent en connexion directe, dans la même fenêtre, et « + Direct » fait de même pour un site qui refuse Tor. À ne pas utiliser comme navigateur principal, ni quand votre sécurité dépend de l'anonymat : pour cela, utilisez Tor Browser.
+**État : proto 2 en cours d'essai.** Une recherche ou une adresse tapée s'ouvre sous Tor. YouTube, les services Google, Netflix et les sites que vous ajoutez dans Réglages passent en connexion directe, dans le même onglet et sans question : ils voient alors votre vraie adresse IP. La barre d'adresse dit toujours « Tor » ou « Direct ». À ne pas utiliser comme navigateur principal, ni quand votre sécurité dépend de l'anonymat : pour cela, utilisez Tor Browser.
 
 ## Essayer
 
@@ -29,7 +29,7 @@ sudo apparmor_parser -r /etc/apparmor.d/naviguateur
 
 Un onglet éphémère ne garde rien et ne voit pas les comptes connectés, mais il est en connexion directe.
 
-Sous Tor, un lien vers un service Google demande où s'ouvrir. La page Réglages règle ce choix : demander, ouvrir dans Comptes ou rester sous Tor. Les traqueurs connus sont bloqués dans tous les onglets.
+Sous Tor, un clic vers un service Google passe en direct sans question. Une redirection ou un script, sans clic de votre part, demande toujours. La page Réglages permet de tout faire demander, ou de rester sous Tor. Les traqueurs connus sont bloqués dans tous les onglets.
 
 La page de nouvel onglet, le hub, a une recherche au centre et un tableau de bord de vos sites, chacun sous Tor ou en direct. L'étoile de la barre y ajoute la page. Les onglets se rangent en groupes de couleur : ceux de Comptes reviennent, en veille, au démarrage. Historique, téléchargements, mots de passe, profils et réglages sont dans le menu en haut à droite.
 
