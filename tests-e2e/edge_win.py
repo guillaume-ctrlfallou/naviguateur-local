@@ -23,7 +23,10 @@ u.ClientToScreen.argtypes = [W.HWND, C.POINTER(W.POINT)]
 MAJ, CTRL, ALT, ECHAP, ENTREE, TAB = 16, 17, 18, 27, 13, 9
 
 
-def jusqua(quoi, condition, delai=30):
+echecs = []
+
+
+def jusqua(quoi, condition, delai=12):
     fin, erreur = time.time() + delai, None
     while time.time() < fin:
         try:
@@ -33,7 +36,10 @@ def jusqua(quoi, condition, delai=30):
         except (OSError, ValueError, websocket.WebSocketException) as e:
             erreur = e
         time.sleep(0.2)
-    raise AssertionError(f"délai dépassé : {quoi} ({erreur!r})")
+    # Continuer : un seul passage montre tous les échecs.
+    print("ÉCHEC", quoi, repr(erreur), "| premier plan", u.GetForegroundWindow(), flush=True)
+    image(f"echec{len(echecs)}")
+    echecs.append(quoi)
 
 
 def touches(*vs):
@@ -111,12 +117,12 @@ exe = os.path.join(os.path.abspath(sys.argv[1]), "naviguateur.exe")
 donnees = tempfile.mkdtemp()
 p = subprocess.Popen([exe, "--donnees=" + donnees, "https://www.netflix.com/"], env=env)
 try:
-    P = jusqua("fenêtre commune", lambda: u.FindWindowW(None, "Naviguateur"))
+    P = jusqua("fenêtre commune", lambda: u.FindWindowW(None, "Naviguateur"), 30)
     jusqua("avis avant le premier démarrage", lambda: "edge" == evaluer("document.querySelector('a[href*=jeton]') && location.host", commune))
     image("avis")
     assert not reste(), "le moteur d'Edge ne démarre pas sans accord"
     evaluer("document.querySelector('a[href*=jeton]').click()", commune)
-    E = jusqua("fenêtre Netflix", lambda: u.FindWindowW("NaviguateurEdge", None))
+    E = jusqua("fenêtre Netflix", lambda: u.FindWindowW("NaviguateurEdge", None), 30)
     jusqua("Netflix visible", lambda: u.IsWindowVisible(E))
     assert u.GetWindow(E, 4) == P, "possédée par la fenêtre commune"
     u.SetWindowPos(P, None, 10, 10, 980, 700, 0x14)
@@ -124,6 +130,7 @@ try:
     def en_place():
         (g, h, d, b), (G, H, D, B) = cadre(E), interieur(P)
         return abs(g - G) < 3 and abs(d - D) < 3 and H + 40 < h < H + 200 and b <= B + 2 and b - h > 300
+    print("commune", P, "Netflix", E)
     jusqua("Netflix sous la barre d'adresse", en_place)
     jusqua("page chargée", lambda: evaluer("document.readyState=='complete' && location.host.endsWith('netflix.com')"))
     time.sleep(2)
@@ -183,7 +190,8 @@ try:
     u.PostMessageW(P, 0x10, 0, 0)
     assert p.wait(20) == 0, "arrêt propre"
     print("ok   arrêt propre")
-    jusqua("plus de processus Edge", lambda: not reste(), 15)
+    jusqua("plus de processus Edge", lambda: not reste())
+    assert not echecs, echecs
 except BaseException:
     image("echec")
     print(subprocess.run(["powershell", "-c", "Get-CimInstance Win32_Process -Filter \"name='msedgewebview2.exe'\" | "
