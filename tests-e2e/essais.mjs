@@ -754,7 +754,8 @@ if (premier === "--refus") {
     await cliquerLien(direct);
     await tor.page("http://exemple.example/suite");
     await attendre(1000);
-    await taper("^Naviguateur$", "alt+Left");
+    // Sous Windows, la fenêtre de la page Tor affichée prend le clavier dès que la nôtre passe devant.
+    await taper(WINDOWS ? "^Naviguateur : Tor" : "^Naviguateur$", "alt+Left");
     await jusqua("page Tor du dessus fermée", async () => (await adresses(tor)).join() === "http://exemple.example/depart");
     assert.equal(await direct.evaluer("window.marque"), 1, "la page en direct n'a pas été rechargée");
     await attendre(1000);
@@ -769,6 +770,29 @@ if (premier === "--refus") {
     await fetch(`http://127.0.0.1:${s.port}/json/close/${id}`);
     const fin = await Promise.race([s.processus.fini, attendre(DELAI)]);
     assert.deepEqual(fin, { code: 0, signal: null });
+  });
+
+  auClavier("un onglet Tor retrouvé d'un clic reprend le clavier", async ({ DISPLAY, taper, cliquer }) => {
+    const portTor = await portLibre();
+    const s = await Session.ouvrir(premier, temporaire(), `${SITE}/comptes`, undefined, {
+      DISPLAY,
+      NAVIGUATEUR_PORT_ESSAIS_TOR: String(portTor),
+      NAVIGUATEUR_ESSAI_SOCKS: "9",
+    });
+    const page = await s.page(`${SITE}/comptes`);
+    await taper("Naviguateur", "ctrl+t");
+    await s.page("naviguateur://hub/");
+    await taper("Naviguateur", "ctrl+l", "=http://exemple.example/", "Return");
+    const tor = Object.assign(new Session(), { port: portTor });
+    const ouvert = (adresse) => jusqua(adresse, async () => (await tor.pages()).some((c) => c.url.startsWith(adresse)));
+    await ouvert("http://exemple.example/");
+    await attendre(2000);
+    await cliquer(80, 22);
+    await jusqua("page en direct affichée", () => page.evaluer("document.visibilityState === 'visible'"));
+    await cliquer(330, 22, "ctrl+l", "=http://suite.example/", "Return");
+    await ouvert("http://suite.example/");
+    s.processus.kill();
+    await s.processus.fini;
   });
 
   auClavier("un groupe se crée et se nomme au-dessus d'une page Tor", async ({ DISPLAY, taper, cliquer }) => {
