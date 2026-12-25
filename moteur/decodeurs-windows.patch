@@ -1,0 +1,114 @@
+diff --git a/media/BUILD.gn b/media/BUILD.gn
+index 9577151..bd34f17 100644
+--- a/media/BUILD.gn
++++ b/media/BUILD.gn
+@@ -89,11 +89,8 @@ buildflag_header("media_buildflags") {
+   }
+ }
+ 
+-if (proprietary_codecs && media_use_ffmpeg) {
+-  assert(
+-      ffmpeg_branding != "Chromium",
+-      "proprietary codecs and ffmpeg_branding set to Chromium are incompatible")
+-}
++# naviguateur: H.264 and AAC are decoded by the operating system, so FFmpeg is
++# built without its decoders (ffmpeg_branding="Chromium").
+ 
+ # Common configuration for targets in the media directory; these must not be
+ # exported since things like USE_NEON have different meanings elsewhere in the
+diff --git a/media/base/supported_types.cc b/media/base/supported_types.cc
+index c68f663..e89f583 100644
+--- a/media/base/supported_types.cc
++++ b/media/base/supported_types.cc
+@@ -473,8 +473,8 @@ bool IsDefaultDecoderSupportedVideoType(const VideoType& type) {
+   switch (type.codec) {
+     case VideoCodec::kTheora:
+       return IsDecoderBuiltInVideoCodec(type.codec);
++    // naviguateur: no software decoder, so only what the GPU process reported.
+     case VideoCodec::kH264:
+-      return true;
+     case VideoCodec::kVP8:
+       return IsDecoderBuiltInVideoCodec(type.codec)
+                  ? true
+diff --git a/media/filters/win/media_foundation_audio_decoder.cc b/media/filters/win/media_foundation_audio_decoder.cc
+index ed9529f..79ba5ea 100644
+--- a/media/filters/win/media_foundation_audio_decoder.cc
++++ b/media/filters/win/media_foundation_audio_decoder.cc
+@@ -100,7 +100,8 @@ std::optional<MFT_REGISTER_TYPE_INFO> GetTypeInfo(
+ #endif
+ #if BUILDFLAG(USE_PROPRIETARY_CODECS)
+     case AudioCodec::kAAC:
+-      if (config.profile() == AudioCodecProfile::kXHE_AAC &&
++      // naviguateur: every AAC profile, only xHE-AAC needs Windows 11 22H2.
++      if (config.profile() != AudioCodecProfile::kXHE_AAC ||
+           base::win::GetVersion() >= base::win::Version::WIN11_22H2) {
+         return MFT_REGISTER_TYPE_INFO{MFMediaType_Audio, MFAudioFormat_AAC};
+       }
+@@ -115,7 +116,25 @@ std::optional<MFT_REGISTER_TYPE_INFO> GetTypeInfo(
+   }
+ }
+ 
+-bool PopulateInputSample(IMFSample* sample, const DecoderBuffer& input) {
++// naviguateur: the demuxers prepend an ADTS header to AAC frames, but
++// GetAacAudioType() announces raw frames. Same as
++// MediaFoundationAACAudioStream::TransformSample().
++base::span<const uint8_t> GetFrame(const AudioDecoderConfig& config,
++                                   const DecoderBuffer& input) {
++  base::span<const uint8_t> frame = input;
++  if (config.codec() != AudioCodec::kAAC ||
++      config.profile() == AudioCodecProfile::kXHE_AAC || frame.size() < 7u ||
++      frame[0] != 0xff || (frame[1] & 0xf6) != 0xf0) {
++    return frame;
++  }
++  // 7 bytes, plus 2 for the checksum unless "protection_absent" is set.
++  const size_t header_size = (frame[1] & 1) ? 7u : 9u;
++  return frame.size() > header_size ? frame.subspan(header_size) : frame;
++}
++
++bool PopulateInputSample(IMFSample* sample,
++                         const DecoderBuffer& input,
++                         base::span<const uint8_t> frame) {
+   Microsoft::WRL::ComPtr<IMFMediaBuffer> buffer;
+   HRESULT hr = sample->GetBufferByIndex(0, &buffer);
+   RETURN_ON_HR_FAILURE(hr, "Failed to get buffer from sample", false);
+@@ -131,11 +150,11 @@ bool PopulateInputSample(IMFSample* sample, const DecoderBuffer& input) {
+   auto destination = UNSAFE_BUFFERS(base::span(destination_ptr, max_length));
+ 
+   RETURN_ON_FAILURE(!current_length, "Input length is zero", false);
+-  RETURN_ON_FAILURE(input.size() <= max_length, "Input length is too long",
++  RETURN_ON_FAILURE(frame.size() <= max_length, "Input length is too long",
+                     false);
+-  destination.copy_prefix_from(input);
++  destination.copy_prefix_from(frame);
+ 
+-  hr = buffer->SetCurrentLength(input.size());
++  hr = buffer->SetCurrentLength(frame.size());
+   RETURN_ON_HR_FAILURE(hr, "Failed to set buffer length", false);
+ 
+   hr = buffer->Unlock();
+@@ -263,13 +282,14 @@ void MediaFoundationAudioDecoder::Decode(scoped_refptr<DecoderBuffer> buffer,
+     has_reset_ = false;
+   }
+ 
+-  auto sample = CreateEmptySampleWithBuffer(buffer->size(), 0);
++  const base::span<const uint8_t> frame = GetFrame(config_, *buffer);
++  auto sample = CreateEmptySampleWithBuffer(frame.size(), 0);
+   if (!sample) {
+     std::move(decode_cb_bound).Run(DecoderStatus::Codes::kFailed);
+     return;
+   }
+ 
+-  if (!PopulateInputSample(sample.Get(), *buffer)) {
++  if (!PopulateInputSample(sample.Get(), *buffer, frame)) {
+     std::move(decode_cb_bound).Run(DecoderStatus::Codes::kFailed);
+     return;
+   }
+@@ -381,6 +401,8 @@ HRESULT MediaFoundationAudioDecoder::CreateDecoder() {
+   if (config_.codec() == AudioCodec::kAAC) {
+ #if BUILDFLAG(USE_PROPRIETARY_CODECS)
+     RETURN_IF_FAILED(GetAacAudioType(config_, &input_type));
++    // naviguateur: without its decoder, FFmpeg's demuxer announces 32 bits.
++    RETURN_IF_FAILED(input_type->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16));
+ #else
+     return E_NOTIMPL;
+ #endif

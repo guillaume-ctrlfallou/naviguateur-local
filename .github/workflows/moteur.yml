@@ -1,0 +1,285 @@
+name: Moteur
+
+# Compile notre CEF pour Windows (moteur/compiler.sh) : environ 21 heures la
+# première fois, moins ensuite. Un travail GitHub dure six heures au plus : chacun
+# compile cinq heures, emballe l'arbre dans un artefact, et le suivant reprend.
+# Le dernier laisse l'archive dans l'artefact cef-distrib-windows64. Rien n'est
+# publié. Après un incident (machine perdue), « Re-run failed jobs » suffit.
+#
+# Adapté de https://github.com/KodeinKoders/BoCEFwPC (moteur/LICENSE-MIT).
+
+on:
+  workflow_dispatch:
+  # GitHub ne lance à la main que les fichiers de la branche par défaut : d'ici
+  # là, changer l'un de ces fichiers sur cette branche lance la compilation.
+  push:
+    branches: [claude/project-thread-870y5r]
+    paths: [moteur/CEF_VERSION, moteur/decodeurs-windows.patch]
+
+permissions:
+  contents: read
+  actions: write # effacer les arbres que le travail suivant a repris
+
+concurrency:
+  group: moteur
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # A job may run for 360 minutes. The build stops 300 minutes after the job
+  # started, which leaves time to pack and upload the tree.
+  BUILD_UNTIL_MINUTE: "300"
+  # The number of the last build job below. It fails when the build is still
+  # not done; add jobs if that happens.
+  LAST_PART: "08"
+
+jobs:
+  build-01:
+    name: Check out and build 01
+    runs-on: windows-2025
+    timeout-minutes: 360
+    env:
+      PART: "01"
+      PREVIOUS: ""
+    outputs:
+      status: ${{ steps.build.outputs.status }}
+    steps:
+      - &clock
+        name: Note when the job started
+        run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # For automate-git.py and depot_tools: the image's default Python can be
+      # newer than they support.
+      - &python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - &config
+        name: Print what is built
+        run: moteur/compiler.sh print-config
+
+      - &prepare
+        name: Prepare the runner (toolchain, disk space)
+        run: moteur/compiler.sh prepare
+
+      - name: Look for the objects of the previous build
+        id: objects
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: moteur/compiler.sh find-objects
+
+      # A failure here only costs build time: fetch builds everything when the
+      # objects are not there.
+      - name: Download them
+        if: steps.objects.outputs.run != ''
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ steps.objects.outputs.name }}
+          path: ${{ runner.temp }}/cef-objects
+          run-id: ${{ steps.objects.outputs.run }}
+          github-token: ${{ github.token }}
+
+      - name: Check out CEF and Chromium, patch and configure
+        run: moteur/compiler.sh fetch
+
+      - &build
+        name: Build
+        id: build
+        run: moteur/compiler.sh build
+
+      - &check-codecs
+        name: Check the codecs
+        if: steps.build.outputs.status == 'finished'
+        run: moteur/compiler.sh check-codecs
+
+      - &distrib
+        name: Make the minimal distribution
+        if: steps.build.outputs.status == 'finished'
+        run: moteur/compiler.sh distrib
+
+      - &upload-distrib
+        name: Upload the distribution
+        if: steps.build.outputs.status == 'finished'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cef-distrib-windows64
+          path: ${{ runner.temp }}/cef-distrib/
+          if-no-files-found: error
+          retention-days: 30
+
+      # The objects of the build, for the next one to start from. Last, as save-objects
+      # deletes the output directory as it packs it; a failure costs the next
+      # build its time, not this one its distribution.
+      - &save-objects
+        name: Pack the objects for the next build
+        id: save-objects
+        if: steps.build.outputs.status == 'finished'
+        continue-on-error: true
+        # It starts a few minutes after the build stopped at the latest (minute
+        # 300): the job ends by minute 345 or so.
+        timeout-minutes: 30
+        run: moteur/compiler.sh save-objects
+
+      - &upload-objects
+        name: Upload the objects
+        id: upload-objects
+        if: steps.save-objects.outputs.saved == 'true'
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.save-objects.outputs.name }}
+          path: ${{ runner.temp }}/cef-objects/
+          # Already compressed with zstd.
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 90
+
+      - &drop-objects
+        name: Delete the objects of the previous builds
+        if: steps.upload-objects.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: moteur/compiler.sh drop-objects
+
+      - &save
+        name: Pack the build tree for the next job
+        if: steps.build.outputs.status == 'running'
+        run: moteur/compiler.sh save
+
+      - &upload-state
+        name: Upload the build tree
+        if: steps.build.outputs.status == 'running'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cef-state-windows64-${{ env.PART }}
+          path: ${{ runner.temp }}/cef-state/
+          # Already compressed with zstd.
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7
+
+      - &drop-previous
+        name: Delete the build tree of the job before
+        if: steps.build.outputs.status == 'running' && env.PREVIOUS != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: moteur/compiler.sh drop-artifacts "cef-state-windows64-$PREVIOUS"
+
+      - &out-of-jobs
+        name: Give up when no job is left
+        if: steps.build.outputs.status == 'running' && env.PART == env.LAST_PART
+        run: |
+          echo "::error::Not done after $LAST_PART jobs. Add build jobs to this workflow; the tree is in the artifact cef-state-windows64-$PART."
+          exit 1
+
+  build-02:
+    name: Build 02
+    needs: build-01
+    if: needs.build-01.outputs.status == 'running'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    env:
+      PART: "02"
+      PREVIOUS: "01"
+    outputs:
+      status: ${{ steps.build.outputs.status }}
+    steps: &resume
+      - *clock
+      - *checkout
+      - *python
+      - *config
+      - *prepare
+      - name: Download the build tree of the job before
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cef-state-windows64-${{ env.PREVIOUS }}
+          path: ${{ runner.temp }}/cef-state
+      - name: Unpack it
+        run: moteur/compiler.sh restore
+      - *build
+      - *check-codecs
+      - *distrib
+      - *upload-distrib
+      - *save-objects
+      - *upload-objects
+      - *drop-objects
+      - *save
+      - *upload-state
+      - *drop-previous
+      - *out-of-jobs
+
+  # The same as build-02, each one after the one before.
+
+  build-03:
+    name: Build 03
+    needs: build-02
+    if: needs.build-02.outputs.status == 'running'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    env: { PART: "03", PREVIOUS: "02" }
+    outputs: { status: "${{ steps.build.outputs.status }}" }
+    steps: *resume
+
+  build-04:
+    name: Build 04
+    needs: build-03
+    if: needs.build-03.outputs.status == 'running'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    env: { PART: "04", PREVIOUS: "03" }
+    outputs: { status: "${{ steps.build.outputs.status }}" }
+    steps: *resume
+
+  build-05:
+    name: Build 05
+    needs: build-04
+    if: needs.build-04.outputs.status == 'running'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    env: { PART: "05", PREVIOUS: "04" }
+    outputs: { status: "${{ steps.build.outputs.status }}" }
+    steps: *resume
+
+  build-06:
+    name: Build 06
+    needs: build-05
+    if: needs.build-05.outputs.status == 'running'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    env: { PART: "06", PREVIOUS: "05" }
+    outputs: { status: "${{ steps.build.outputs.status }}" }
+    steps: *resume
+
+  build-07:
+    name: Build 07
+    needs: build-06
+    if: needs.build-06.outputs.status == 'running'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    env: { PART: "07", PREVIOUS: "06" }
+    outputs: { status: "${{ steps.build.outputs.status }}" }
+    steps: *resume
+
+  build-08:
+    name: Build 08
+    needs: build-07
+    if: needs.build-07.outputs.status == 'running'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    env: { PART: "08", PREVIOUS: "07" }
+    outputs: { status: "${{ steps.build.outputs.status }}" }
+    steps: *resume
