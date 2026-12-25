@@ -40,11 +40,47 @@ export const portOuvert = (port) =>
     s.on("error", () => ok(false));
   });
 
+/** Proxy SOCKS5 qui envoie tout vers le port local `vrai`. `demandes` : « type hôte:port ». */
+export async function proxy(vrai) {
+  const demandes = [];
+  const ouvertes = new Set();
+  const s = net.createServer((c) => {
+    ouvertes.add(c);
+    c.on("error", () => {}).on("close", () => ouvertes.delete(c));
+    c.once("data", () => {
+      c.write(Buffer.from([5, 0]));
+      c.once("data", (d) => {
+        const nom = d[3] === 3;
+        const hote = nom ? d.subarray(5, 5 + d[4]).toString() : d[3] === 1 ? [...d.subarray(4, 8)].join(".") : "ipv6";
+        const port = d.readUInt16BE(d.length - 2);
+        demandes.push(`${nom ? "nom" : "ip"} ${hote}:${port}`);
+        const vers = net.connect(vrai, "127.0.0.1", () => {
+          c.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0]));
+          c.pipe(vers).pipe(c);
+        });
+        vers.on("error", () => c.destroy());
+        c.on("close", () => vers.destroy());
+      });
+    });
+  });
+  await new Promise((ok) => s.listen(0, "127.0.0.1", ok));
+  return { port: s.address().port, demandes, couper: () => (s.close(), ouvertes.forEach((c) => c.destroy())) };
+}
+
+/** Clic réel : seul un geste de l'utilisateur compte comme un clic. */
+export async function cliquer(page) {
+  await page.evaluer("document.getElementById('lien').style = 'position:fixed;inset:0;z-index:9'; 0");
+  await page.evaluer("new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => ok(0))))");
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await page.envoyer("Input.dispatchMouseEvent", { type, x: 50, y: 50, button: "left", clickCount: 1 });
+  }
+}
+
 export const lances = [];
 
-export function lancer(dossier, args, env = {}) {
+export function lancer(dossier, args, env = {}, options = {}) {
   const exe = path.join(path.resolve(dossier), WINDOWS ? "naviguateur.exe" : "naviguateur");
-  const p = spawn(exe, args, { env: { ...process.env, ...env }, stdio: ["ignore", "inherit", "pipe"] });
+  const p = spawn(exe, args, { env: { ...process.env, ...env }, stdio: ["ignore", "inherit", "pipe"], ...options });
   p.erreurs = "";
   p.stderr.on("data", (d) => (p.erreurs += String(d).replace(/^.*ERROR:dbus.*\n/gm, "")));
   lances.push(p);
@@ -126,8 +162,11 @@ export class Session {
       await fetch(`http://127.0.0.1:${this.port}/json/close/${cible.id}`);
     }
     const fin = await Promise.race([this.processus.fini, attendre(DELAI)]);
+    // Un arrêt manqué est rare et vu seulement sous Windows : dire quel onglet restait.
+    const restes = fin ? [] : await this.pages().catch((e) => [{ url: e.message }]);
     if (!fin) this.processus.kill();
-    assert.deepEqual(fin, { code: 0, signal: null }, "arrêt propre après le dernier onglet");
+    const message = `arrêt propre après le dernier onglet, restait : ${restes.map((c) => c.url)}`;
+    assert.deepEqual(fin, { code: 0, signal: null }, message);
   }
 }
 
@@ -151,11 +190,17 @@ export function rendusConfines(pidPrincipal) {
 
 export const temporaire = () => fs.mkdtempSync(path.join(os.tmpdir(), "naviguateur-"));
 
-/** Chaque essai a son port et son dossier de données : plusieurs peuvent tourner à la fois. */
-export async function executer(essais, enParallele) {
+/** Vrai clavier et vrai écran sous Windows : voir `clavier.ps1`. */
+export const clavier = (...args) =>
+  execFileSync("pwsh", ["-NoProfile", "-Command", `& '${path.join(import.meta.dirname, "clavier.ps1")}' ${args.map(citer).join(" ")}`], {
+    encoding: "utf8",
+  }).trim();
+const citer = (a) => (/^-/.test(a) ? a : a.split(",").map((t) => `'${t.replaceAll("'", "''")}'`).join());
+
+/** Chaque essai a son port et son dossier de données : plusieurs peuvent tourner à la fois. `seuls` passe ensuite, un par un. */
+export async function executer(essais, enParallele, seuls = []) {
   let echecs = 0;
-  const file = essais[Symbol.iterator]();
-  const ouvrier = async () => {
+  const ouvrier = async (file) => {
     for (const [nom, corps] of file) {
       try {
         const limite = attendre(120_000).then(() => {
@@ -169,7 +214,9 @@ export async function executer(essais, enParallele) {
       }
     }
   };
-  await Promise.all(Array.from({ length: enParallele }, ouvrier));
+  const file = essais[Symbol.iterator]();
+  await Promise.all(Array.from({ length: enParallele }, () => ouvrier(file)));
+  await ouvrier(seuls);
   if (echecs) for (const p of lances) console.log(`--- journal du processus ${p.pid}\n${p.erreurs.slice(-3000)}`);
   for (const p of lances) p.kill("SIGKILL");
   process.exit(echecs ? 1 : 0);

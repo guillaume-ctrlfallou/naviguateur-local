@@ -19,7 +19,7 @@ static LISTE: LazyLock<RwLock<Option<Liste>>> =
     LazyLock::new(|| RwLock::new(Liste::ouvrir(&instance().racine)));
 
 /// Le lien « Continuer » doit le rendre : un site ne peut donc pas lever l'avertissement lui-même.
-static JETON: LazyLock<String> = LazyLock::new(|| {
+pub static JETON: LazyLock<String> = LazyLock::new(|| {
     rusqlite::Connection::open_in_memory()
         .and_then(|b| b.query_row("SELECT hex(randomblob(16))", [], |l| l.get(0)))
         .expect("SQLite en mémoire")
@@ -60,19 +60,20 @@ pub fn detour(cible: &str) -> Option<String> {
         .ok()?
         .as_ref()
         .is_some_and(|l| l.contient(&hote));
-    (dangereux && !ACCEPTES.with_borrow(|a| a.contains(&hote))).then(|| adresse("", cible))
+    (dangereux && !ACCEPTES.with_borrow(|a| a.contains(&hote))).then(|| adresse(PAGE, "", cible))
 }
 
-fn adresse(jeton: &str, url: &str) -> String {
+/// `page` attend `url`, et `jeton` prouve que le lien vient de nous.
+pub fn adresse(page: &str, jeton: &str, url: &str) -> String {
     let mut demande = Serializer::new(String::new());
     demande.append_pair("url", url);
     if !jeton.is_empty() {
         demande.append_pair("jeton", jeton);
     }
-    format!("{PAGE}?{}", demande.finish())
+    format!("{page}?{}", demande.finish())
 }
 
-fn lire(demande: &str) -> (String, String) {
+pub fn lire(demande: &str) -> (String, String) {
     let champ = |nom: &str| {
         let demande = demande.trim_start_matches('?').as_bytes();
         parse(demande)
@@ -87,7 +88,7 @@ pub fn page(adresse_page: &str, accueil: &str) -> String {
     let (_, url) = lire(adresse_page.trim_start_matches(PAGE));
     crate::pages::danger(
         &danger::hote(&url).unwrap_or_default(),
-        &adresse(&JETON, &url),
+        &adresse(PAGE, &JETON, &url),
         accueil,
     )
 }

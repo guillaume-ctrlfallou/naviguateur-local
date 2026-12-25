@@ -1,0 +1,18 @@
+[package]
+name = "naviguateur-mcp"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+
+[dependencies]
+# SDK officiel. Sans ses clients ni ses transports réseau : la passerelle ne parle que sur stdio.
+getrandom = "0.4"
+rmcp = { version = "=3.17.0", default-features = false, features = ["server", "macros", "transport-io"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+url = "2"
+
+[lints]
+workspace = true

@@ -1,11 +1,18 @@
 //! Seul point de contact avec CEF.
 
+mod assistant;
 mod clients;
+mod coffre;
 mod danger;
+pub(crate) mod dessin;
 mod donnees;
+mod edge;
 mod fenetre;
 mod filtre;
+mod greffe;
+mod habillage;
 mod instance;
+mod maj;
 #[cfg(any(target_os = "windows", feature = "essais"))]
 mod passkey;
 mod permissions;
@@ -19,6 +26,7 @@ use cef::*;
 use instance::{Espace, instance};
 use std::path::PathBuf;
 
+const WINDOWS: bool = cfg!(target_os = "windows");
 const SCHEMA: &str = "naviguateur";
 const HUB: &str = "naviguateur://hub/";
 const HUB_EPHEMERE: &str = "naviguateur://ephemere/";
@@ -40,6 +48,8 @@ enum Contexte {
     Ephemere,
     /// Par Tor, en mémoire seulement. N'existe que dans l'instance Tor, où il est le seul.
     Tor,
+    /// Direct, en mémoire seulement, piloté par Claude. Sans rien des autres espaces.
+    Assistant,
 }
 
 impl Contexte {
@@ -124,6 +134,7 @@ pub fn lancer(main_args: &MainArgs, sandbox_info: *mut u8) -> i32 {
     }
     run_message_loop();
     danger::arreter();
+    assistant::arreter();
     shutdown();
     // Historique propre à Chromium. Le nôtre fait foi, et « Effacer » ne toucherait pas celui-ci,
     // où les téléchargements s'écrivent malgré le réglage. Un arrêt brutal le laisse jusqu'au
@@ -131,6 +142,7 @@ pub fn lancer(main_args: &MainArgs, sandbox_info: *mut u8) -> i32 {
     for nom in ["History", "History-journal"] {
         let _ = std::fs::remove_file(donnees.join("Default").join(nom));
     }
+    maj::installer();
     0
 }
 
@@ -218,11 +230,24 @@ wrap_app! {
                 toutes = format!("{FONCTIONS_COUPEES_TOR},{toutes}");
             }
             ligne.append_switch_with_value(Some(&nom), Some(&toutes.trim_end_matches(',').into()));
+            // Sans cela, le tour des menus suit le thème du système. Les sites voient aussi « sombre ».
+            ligne.append_switch(Some(&"force-dark-mode".into()));
+            // Sous Wayland, la fenêtre commune passe par XWayland : voir greffe.rs.
+            if cfg!(target_os = "linux") && greffe::possible() {
+                ligne.append_switch_with_value(Some(&"ozone-platform".into()), Some(&"x11".into()));
+            }
             #[cfg(feature = "essais")]
             if let Ok(journal) = std::env::var("NAVIGUATEUR_ESSAI_JOURNAL") {
                 ligne.append_switch_with_value(
                     Some(&"log-net-log".into()),
                     Some(&journal.as_str().into()),
+                );
+            }
+            #[cfg(feature = "essais")]
+            if let Ok(hotes) = std::env::var("NAVIGUATEUR_ESSAI_HOTES") {
+                ligne.append_switch_with_value(
+                    Some(&"host-resolver-rules".into()),
+                    Some(&hotes.as_str().into()),
                 );
             }
             // `command_line_args_disabled` a vidé la ligne de commande. On y remet la seule adresse
@@ -267,7 +292,15 @@ wrap_browser_process_handler! {
                 fenetre::statut(&format!("Historique et favoris indisponibles : {erreur}"));
             }
             if instance().espace == Espace::Tor {
+                if instance().greffe {
+                    greffe::ecouter();
+                }
                 return instance::lancer_tor();
+            }
+            maj::programmer();
+            #[cfg(feature = "essais")]
+            if std::env::var_os("NAVIGUATEUR_ESSAI_ASSISTANT").is_some() {
+                assistant::ouvrir_acces();
             }
             #[cfg(feature = "essais")]
             if let Ok(url) = std::env::var("NAVIGUATEUR_ESSAI_EPHEMERE") {
@@ -285,7 +318,7 @@ wrap_browser_process_handler! {
                 ligne.arguments(Some(&mut arguments));
             }
             let url = arguments.into_iter().find_map(|a| adresse::externe(&a));
-            fenetre::onglet_externe(url);
+            fenetre::onglet_demande(url);
             1
         }
     }

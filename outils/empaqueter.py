@@ -15,6 +15,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+import tomllib
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -39,6 +42,15 @@ Licence annoncée par les auteurs : https://easylist.to/pages/licence.html
 Attribution-ShareAlike 3.0, https://creativecommons.org/licenses/by-sa/3.0/).
 """
 CIBLES = ("linux64", "windows64")
+# Clés publiques (racine TUF) et adresse des mises à jour. Absentes, le navigateur ne cherche rien.
+PUBLICATION = RACINE / "maj" / "publication"
+FICHIERS_PUBLICATION = ("racine.json", "adresse.txt")
+
+NOMS_LICENCES = ("LICEN", "COPYING", "COPYRIGHT", "NOTICE", "UNLICENSE")
+
+# Programmes livrés à côté du navigateur : service Tor, mises à jour, passerelle de
+# Claude et coffre.
+ANNEXES = ("tor", "maj", "mcp", "coffre")
 
 # Fichiers dont l'absence rend le paquet inutilisable.
 COMMUNS = ("icudtl.dat", "resources.pak", "chrome_100_percent.pak",
@@ -76,6 +88,14 @@ def nom_sur(nom, cible):
 
 def ouvrir_url(url):
     requete = urllib.request.Request(url, headers={"User-Agent": "empaqueter"})
+    for attente in (5, 20, 60):
+        try:
+            return urllib.request.urlopen(requete, timeout=60)
+        except urllib.error.HTTPError as erreur:
+            # Serveur saturé : ce n'est pas un refus.
+            if erreur.code < 500:
+                raise
+            time.sleep(attente)
     return urllib.request.urlopen(requete, timeout=60)
 
 
@@ -191,6 +211,15 @@ def copier_listes(epingle, dossier, cache=CACHE_LISTES):
         ATTRIBUTION.format(commit=commit, depot=DEPOT_LISTES), encoding="utf-8", newline="\n")
 
 
+def copier_publication(source, version, dossier):
+    """Écrit la version et, si elles existent, la clé publique et l'adresse des mises à jour."""
+    dossier.mkdir()
+    (dossier / "version.txt").write_text(version + "\n", encoding="utf-8", newline="\n")
+    if any((source / nom).exists() for nom in FICHIERS_PUBLICATION):
+        for nom in FICHIERS_PUBLICATION:
+            shutil.copyfile(exiger(source / nom), dossier / nom)
+
+
 def exiger(chemin):
     if not chemin.is_file():
         raise Erreur(f"fichier attendu absent : {chemin}")
@@ -229,6 +258,30 @@ def compilation(cible, dossier):
     print(f"CEF_PATH prêt : {dossier}")
 
 
+def licences_rust(cible):
+    """Licences des bibliothèques Rust, chaque texte une seule fois."""
+    plateforme = {"linux64": "x86_64-unknown-linux-gnu", "windows64": "x86_64-pc-windows-msvc"}[cible]
+    # La liste compte aussi quelques outils de compilation : trop de licences ne nuit pas.
+    paquets = json.loads(subprocess.run(
+        ["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", plateforme],
+        cwd=RACINE, check=True, stdout=subprocess.PIPE).stdout)["packages"]
+    liste, textes = [], {}
+    for p in sorted(paquets, key=lambda p: (p["name"], p["version"])):
+        if p["source"] is None:
+            continue
+        nom = f"{p['name']} {p['version']}"
+        # Des bibliothèques ne joignent pas le texte : leur licence et leur adresse le désignent.
+        auteurs = ", ".join(p["authors"])
+        liste.append(" ; ".join(x for x in (nom, p["license"], auteurs, p["repository"]) if x))
+        for fichier in sorted(Path(p["manifest_path"]).parent.iterdir()):
+            if fichier.is_file() and fichier.name.upper().startswith(NOMS_LICENCES):
+                texte = fichier.read_text(encoding="utf-8", errors="replace").strip()
+                textes.setdefault(texte, []).append(nom)
+    trait = "\n\n" + "=" * 80 + "\n"
+    return "\n".join(liste) + "".join(
+        f"{trait}{', '.join(noms)}\n\n{texte}" for texte, noms in textes.items()) + "\n"
+
+
 def assembler(cible, cef, binaires, dossier):
     """Copie le moteur extrait (`cef`) et notre binaire dans `dossier`."""
     for source in (cef / "Release", cef / "Resources"):
@@ -243,15 +296,16 @@ def assembler(cible, cef, binaires, dossier):
             shutil.copy2(cef / nom, dossier / nom)
     # LICENSE.txt est celle de CEF.
     shutil.copy2(RACINE / "LICENSE", dossier / "LICENSE-naviguateur.txt")
+    (dossier / "LICENCES-rust.txt").write_text(licences_rust(cible), encoding="utf-8")
 
     if cible == "linux64":
-        for nom in ("naviguateur", "naviguateur-tor"):
+        for nom in ("naviguateur", *(f"naviguateur-{a}" for a in ANNEXES)):
             shutil.copy2(exiger(binaires / nom), dossier / nom)
             (dossier / nom).chmod(0o755)
         shutil.copy2(exiger(RACINE / "outils" / "apparmor" / "naviguateur"),
                      dossier / "naviguateur.apparmor")
     else:
-        for nom in ("naviguateur.dll", "naviguateur-tor.exe"):
+        for nom in ("naviguateur.dll", *(f"naviguateur-{a}.exe" for a in (*ANNEXES, "edge"))):
             shutil.copy2(exiger(binaires / nom), dossier / nom)
         shutil.copy2(exiger(cef / "Release" / "bootstrap.exe"), dossier / "naviguateur.exe")
         shutil.copy2(exiger(RACINE / "outils" / "naviguateur.exe.manifest"),
@@ -276,6 +330,8 @@ def paquet(cible, binaires, sortie):
             tar.extractall(tmp, filter="data")
         assembler(cible, Path(tmp) / chemin.name.rsplit(".tar.", 1)[0], binaires, dossier)
     copier_listes(json.loads(LISTES.read_text(encoding="utf-8")), dossier / "listes")
+    version = tomllib.loads((RACINE / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
+    copier_publication(PUBLICATION, version, dossier / "maj")
 
     if cible == "linux64":
         # Les .so de CEF sont livrés avec leurs symboles : plus d'un Go pour libcef.
@@ -344,6 +400,21 @@ def autotest():
                 pass
             else:
                 raise AssertionError("un épinglage faux a été accepté")
+    with tempfile.TemporaryDirectory() as tmp:
+        source = Path(tmp) / "publication"
+        source.mkdir()
+        copier_publication(source, "1.2.3", Path(tmp) / "sans")
+        assert [f.name for f in (Path(tmp) / "sans").iterdir()] == ["version.txt"]
+        (source / "racine.json").write_text("{}")
+        try:
+            copier_publication(source, "1.2.3", Path(tmp) / "moitie")
+        except Erreur:
+            pass
+        else:
+            raise AssertionError("une clé sans adresse a été acceptée")
+        (source / "adresse.txt").write_text("https://exemple.fr/")
+        copier_publication(source, "1.2.3", Path(tmp) / "avec")
+        assert len(list((Path(tmp) / "avec").iterdir())) == 3
     epingle = json.loads(LISTES.read_text(encoding="utf-8"))
     assert commit_sur(epingle["commit"]) and set(epingle["fichiers"]) == set(NOMS_LISTES)
     print("Autotest réussi")

@@ -1,14 +1,21 @@
 <!doctype html>
 <html lang="fr">
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src '/*empreinte*/'; form-action 'self'; base-uri 'none'">
 <title>Tor</title>
-<style>
-  :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
-  body { max-width: 40rem; margin: 12vh auto; padding: 0 1.5rem; }
+<style>/*commun*/
+  :root { --grille: 185,156,255; }
+  form.barre { margin: 1.5rem 0; }
+  a { color: var(--tor); }
 </style>
+<!--grille-->
+<main class="seul">
+<svg class="trajet tor" aria-hidden="true" viewBox="-1 0 40 17" fill="currentColor"><path d="M3 11L11 4 19 12 27 4 35 9" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="3" cy="11" r="2.6"/><circle cx="11" cy="4" r="2.6"/><circle cx="19" cy="12" r="2.6"/><circle cx="27" cy="4" r="2.6"/><circle cx="35" cy="9" r="2.6"/></svg>
 <h1>Espace Tor</h1>
-<p>Les pages passent par Tor. Les cookies et l'historique sont effacés à la fermeture de cette fenêtre.</p>
+<!--recherche-->
+<p>Les pages passent par Tor. Les cookies et l'historique sont effacés à la fermeture du dernier onglet Tor.</p>
 <p>Le site visité ne voit pas votre adresse IP, mais ce n'est pas l'anonymat de Tor Browser : la langue, la taille de la fenêtre et d'autres détails de votre ordinateur restent visibles.</p>
-<p>Un lien vers YouTube, Gmail ou un autre service Google peut s'ouvrir dans la fenêtre Comptes, avec votre session. Le bouton « Liens vers vos comptes » choisit s'il faut demander, y aller sans demander ou rester sous Tor. Sans demander, le site d'où vient le lien peut vous reconnaître grâce à une adresse fabriquée pour vous.</p>
+<p>Un lien vers YouTube, Gmail, Netflix, un autre service vidéo ou un site de votre liste passe en connexion directe, avec votre session. La page Réglages permet de demander à chaque fois ou de rester sous Tor. Sans demander, le site d'où vient le lien peut vous reconnaître grâce à une adresse fabriquée pour vous.</p>
+</main>
 </html>

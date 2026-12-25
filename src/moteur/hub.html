@@ -1,29 +1,75 @@
 <!doctype html>
 <html lang="fr">
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src '/*empreinte*/'; img-src data:; form-action 'self'; base-uri 'none'">
 <title>Hub</title>
-<style>
-  :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
-  body { max-width: 40rem; margin: 12vh auto; padding: 0 1.5rem; }
-  ul { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: .75rem; }
-  li a { display: block; padding: .9rem 1rem; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: .5rem; text-decoration: none; color: inherit; }
-  li a { overflow-wrap: anywhere; }
-  nav a { margin-right: 1rem; color: inherit; }
-  li a:hover, li a:focus-visible { border-color: currentColor; }
+<style>/*commun*/
+  header { display: flex; justify-content: flex-end; align-items: center; gap: .75rem; margin-top: -1rem; }
+  .profil { display: flex; align-items: center; gap: .5rem; min-width: 0; min-height: 2.5rem; padding: 0 .875rem; border-radius: .75rem; color: var(--txt); font-size: .9375rem; text-decoration: none; }
+  .profil:hover, .menu a:hover { background: var(--hover); }
+  .profil:active, .menu a:active { background: var(--bord); }
+  .profil > span { max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .avatar { flex: none; display: grid; place-items: center; width: 2.5rem; padding: 0; border: 2px solid var(--dir); border-radius: 50%; box-shadow: none; }
+  .menu { position: absolute; flex-direction: column; inset: 4.25rem 1.5rem auto auto; width: 16rem; margin: 0; padding: .5rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--card); color: var(--txt); }
+  .menu:not(:popover-open) { display: none; }
+  .menu a:last-child { margin-top: .5rem; }
+  main { max-width: 62rem; margin: 0 auto; }
+  .centre { display: grid; align-content: center; height: 13rem; margin-bottom: 1.5rem; }
+  .centre p { margin: .75rem auto 0; padding: 0 .75rem; color: var(--mut); font-size: .875rem; text-align: center; }
+  .vide { margin: 0 auto 1.5rem; max-width: 34rem; color: var(--mut); text-align: center; }
+  .sites { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 1rem .75rem; }
+  .sites li { position: relative; width: 9rem; }
+  .sites li > a, .ajout { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .75rem; width: 100%; height: 8.5rem; padding: .75rem; border: 1px solid var(--line); border-radius: .75rem; background: var(--card); color: var(--txt); font-size: .875rem; font-weight: 400; line-height: 1.3; text-align: center; text-decoration: none; }
+  .ajout { border-style: dashed; background: none; color: var(--mut); }
+  .sites li > a { box-shadow: 0 4px 0 var(--bord); }
+  .ajout { box-shadow: none; }
+  .sites li > a:hover, .ajout:enabled:hover { border-color: var(--dir); background: #251D32; color: var(--txt); }
+  .sites li > a:hover { box-shadow: 0 4px 0 var(--dirBord); }
+  .sites li > a:active { box-shadow: 0 0 0 var(--dirBord); }
+  .sites li > a > span:last-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .vignette { flex: none; display: grid; place-items: center; width: 3rem; height: 3rem; border-radius: .625rem; font-size: 1.375rem; font-weight: 600; }
+  img.vignette { padding: .5rem; background: var(--hover); object-fit: contain; }
+  .c0 { background: #1F5F7A; } .c1 { background: #2A6647; } .c2 { background: #7A4A1F; }
+  .c3 { background: #7A2F5C; } .c4 { background: #3B5296; } .c5 { background: #5A5F1E; }
+  .plus { position: absolute; top: .25rem; right: .25rem; min-height: 0; width: 2rem; height: 2rem; padding: 0; background: none; box-shadow: none; color: var(--mut); line-height: 1; }
+  .plus:enabled:hover { background: var(--hover); color: var(--txt); }
+  .fiche { width: min(27rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow: auto; padding: 1.25rem; border: 1px solid var(--line); border-radius: .75rem; background: var(--page); color: var(--txt); }
+  .fiche::backdrop { background: rgb(0 0 0 / .6); }
+  .fiche h3 { margin: 0 0 1rem; font-size: 1.125rem; }
+  .fiche form { display: grid; gap: 1rem; }
+  .fiche form > label { display: grid; gap: .25rem; font-size: .875rem; font-weight: 600; }
+  .fiche input { font-weight: 400; }
+  .fiche legend { margin: 0 0 .5rem; font-size: .875rem; }
+  .fiche .choix { padding: .625rem .875rem; border-radius: .75rem; }
+  .fiche [value=enregistrer] { margin: 0; }
+  .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+  @media (prefers-reduced-motion: no-preference) {
+    .sites li > a:active { transform: translateY(4px); }
+    .sites li > a:active::before { content: ''; position: absolute; inset: -5px 0 0; }
+    .avatar:enabled:active, .plus:enabled:active { transform: scale(.9); }
+  }
+  .actions + .actions { padding-top: 1rem; border-top: 1px solid var(--line); }
+  .groupes { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr)); gap: .75rem; }
+  .groupes > li { display: flex; flex-direction: column; gap: .75rem; min-width: 0; padding: 1rem; border: 1px solid var(--line); border-radius: .75rem; background: var(--card); }
+  .groupes h3 { display: flex; align-items: center; gap: .625rem; margin: 0; font-size: 1rem; line-height: 1.3; }
+  .groupes .fiche h3 { margin: 0 0 1rem; font-size: 1.125rem; }
+  .groupes h3 > small { flex: none; margin-left: auto; font-weight: 400; }
+  .pastille { flex: none; width: .75rem; height: .75rem; border-radius: 50%; forced-color-adjust: none; }
+  .apercu { list-style: none; margin: 0; padding: 0; color: var(--mut); font-size: .875rem; }
+  .groupes h3 > span, .apercu li { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .groupes .actions { margin-top: auto; }
+  .discret { background: none; color: var(--mut); }
 </style>
-<h1>Hub</h1>
-<p>Onglet <strong>Comptes</strong> : connexion directe, session conservée sur ce PC.</p>
-<p><a href="https://accounts.google.com/">Connecter Google</a> ouvre la vraie page de Google. Le navigateur garde la session, jamais votre mot de passe.</p>
-<nav aria-label="Pages du navigateur"><a href="naviguateur://favoris/">Favoris</a> <a href="naviguateur://historique/">Historique</a> <a href="naviguateur://telechargements/">Téléchargements</a> <a href="naviguateur://profils/">Profils</a> <a href="naviguateur://reglages/">Réglages</a></nav>
-<h2>Services</h2>
-<ul>
-  <li><a href="https://www.youtube.com/">YouTube</a>
-  <li><a href="https://mail.google.com/">Gmail</a>
-  <li><a href="https://drive.google.com/">Drive</a>
-  <li><a href="https://docs.google.com/document/">Docs</a>
-  <li><a href="https://calendar.google.com/">Agenda</a>
-</ul>
-<!--favoris-->
-<p>Un lien qui sort de ces services s'ouvre dans la fenêtre Tor. Une adresse tapée ici reste en connexion directe : pour passer par Tor, utilisez « Fenêtre Tor ».</p>
+<!--grille-->
+<!--compte-->
+<main>
+<h1 class="cache">Nouvel onglet</h1>
+<div class="centre">
+<!--recherche-->
+<p>Vos recherches passent par Tor. YouTube, Gmail, les services vidéo comme Netflix ou Twitch et les sites de votre liste s'ouvrent en direct et voient votre adresse IP.</p>
+</div>
+<!--sites-->
+<!--groupes-->
+</main>
 </html>

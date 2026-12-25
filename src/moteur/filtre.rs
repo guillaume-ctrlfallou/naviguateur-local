@@ -1,6 +1,7 @@
 //! Blocage des traqueurs, branché sur chaque contexte plutôt que sur chaque onglet : c'est le seul
 //! endroit où CEF montre aussi les requêtes des service workers.
 
+use super::coffre;
 use crate::blocage::{self, Bloqueur};
 use cef::*;
 use std::sync::LazyLock;
@@ -81,6 +82,21 @@ wrap_resource_request_handler! {
                 })
             });
             if bloquee { ReturnValue::CANCEL } else { ReturnValue::CONTINUE }
+        }
+
+        fn on_resource_response(
+            &self,
+            navigateur: Option<&mut Browser>,
+            _cadre: Option<&mut Frame>,
+            requete: Option<&mut Request>,
+            reponse: Option<&mut Response>,
+        ) -> i32 {
+            if let (Some(navigateur), Some(requete), Some(reponse)) = (navigateur, requete, reponse)
+                && requete.resource_type() == ResourceType::MAIN_FRAME
+            {
+                coffre::noter_reponse(navigateur.identifier(), &texte(&requete.url()), reponse);
+            }
+            0
         }
     }
 }

@@ -4,7 +4,7 @@ Navigateur de bureau local (Windows et Linux), gratuit et open source : applicat
 
 ## État
 
-Proto 1 intégré à `main`. YouTube et la connexion Google par mot de passe marchent sur le PC de Guillaume. Il reste des essais sur un vrai PC (voir `docs/roadmap.md`), et la passkey est reportée avant la V1. Proto 2 demandé par Guillaume et en cours (Tor, blocage, bascule vers Comptes). V1 démarrée le 24 décembre 2026 à sa demande : ce qui est fait et ce qui reste est dans la roadmap. Mettre cette section à jour à chaque changement d'étape.
+Proto 1 intégré à `main`. YouTube et la connexion Google par mot de passe marchent sur le PC de Guillaume. Il reste des essais sur un vrai PC (voir `docs/roadmap.md`), et la passkey est reportée avant la V1. Proto 2 demandé par Guillaume et en cours (Tor, blocage, bascule vers Comptes). Tor par défaut fait. V1 démarrée le 24 décembre 2026 à sa demande : ce qui est fait et ce qui reste est dans la roadmap. V3 commencée : Claude pilote ses propres onglets par MCP, et le coffre de mots de passe (`coffre/`) est branché dans l'espace Comptes. Les deux sont expérimentaux et restent à essayer sur un vrai PC. Nouveau design et Netflix (moteur d'Edge, Windows) intégrés. Hub avec tableau de bord, avatar, groupes d'onglets et thème sombre seul ajoutés, à essayer sur un vrai PC. Onglets et groupes déplacés à la souris, groupes fermés mais gardés dans le hub : à essayer sur un vrai PC. Veille intelligente des onglets ajoutée (trois restent éveillés), à éprouver à l'usage. Mettre cette section à jour à chaque changement d'étape.
 
 ## À lire avant de travailler
 
@@ -22,7 +22,7 @@ En cas de contradiction, la roadmap et l'architecture l'emportent sur le cahier 
 - Un contexte ne change jamais de réseau ni d'identité. On en ouvre un autre, sans transférer cookies, stockage ni page d'origine.
 - L'identité du navigateur est honnête : ne pas se faire passer pour Chrome.
 - Aucun port de débogage ouvert dans une version distribuée.
-- Aucune télémétrie. Toute connexion de fond du moteur est inventoriée et justifiée.
+- Aucune télémétrie. Toute connexion de fond du moteur est inventoriée et justifiée. Seule exception, acceptée par Guillaume : le moteur d'Edge pour les services vidéo de `src/video.rs`, qui ne démarre qu'après l'accord de l'utilisateur, service par service.
 - Ne pas écrire de cryptographie maison.
 - Une mise à jour n'est publiée qu'avec l'accord de Guillaume.
 
@@ -45,6 +45,12 @@ En cas de contradiction, la roadmap et l'architecture l'emportent sur le cahier 
 - **Vidéos saccadées sous NVIDIA :** la limite d'images en arrière-plan du pilote touche tout exécutable sans fiche à son nom, donc aussi une copie renommée. Voir `outils/fiche-nvidia.ps1`.
 - **Tor :** Chromium ne gère pas l'authentification SOCKS5, et les adresses locales contournent le proxy par défaut.
 - **Filtre de requêtes :** le contexte global de CEF n'accepte pas de `RequestContextHandler`, et il écrit sur le disque même sans `cache_path`. Passer par un contexte partagé (Comptes) ou en mémoire (Tor).
+- **Clic droit :** CEF Views n'annonce pas le clic droit sur ses boutons. Un menu s'ouvre par un bouton visible.
+- **Fenêtre commune :** la fenêtre Tor appartient à un autre processus. Toute action de `fenetre.rs` doit dire de quel côté elle s'exécute (`de_la_page`, `de_la_fenetre`). Sous Linux, elle impose X11.
+- **Netflix, Twitch et autres services de `src/video.rs` :** l'onglet est affiché par un autre processus, avec le moteur d'Edge (`edge/`). Sous l'onglet, la page CEF existe encore : pour l'adresse affichée, utiliser `url_active()`.
+- **Couleurs de la fenêtre :** Chromium remet les siennes à l'affichage et à chaque changement de thème. Passer par `Habillage`, que `colorer` applique de nouveau.
+- **Boutons de la fenêtre :** un bouton cliqué prendrait le clavier et Chromium l'entourerait d'un cadre carré. Le délégué de chaque bouton appelle `habillage::reagir`, qui l'évite et anime le dessin confié à `animer`.
+- **Souris sur la barre d'onglets :** CEF Views n'annonce pas les mouvements sur un bouton. `fenetre/glisser.rs` lit la position auprès du système tant que le bouton est enfoncé, puis avale le clic qui termine un déplacement.
 - **rusqlite et Arti :** les deux lient la même bibliothèque SQLite, et Cargo n'en accepte qu'une. Monter rusqlite seulement avec Arti.
 - **Pages internes :** une redirection 307 permet à un site d'y envoyer un formulaire, avec une origine nulle. Tout formulaire doit porter le jeton de `stockage.jeton()`.
 - **`CefStringMultimap` du crate `cef` :** une copie est vide, donc les en-têtes confiés à `StreamResourceHandler` disparaissent sans erreur. Passer par `response.set_header_by_name`.
@@ -64,19 +70,24 @@ LD_LIBRARY_PATH="$(dirname "$(find "$CEF_PATH" -name libcef.so -print -quit)")" 
 python3 outils/empaqueter.py --test
 
 # Version distribuée
-cargo build --release --locked && cargo build --release --locked -p naviguateur-tor
+cargo build --release --locked && cargo build --release --locked -p naviguateur-tor -p naviguateur-maj -p naviguateur-mcp -p naviguateur-coffre
 python3 outils/empaqueter.py paquet --cible linux64 --binaires target/release --sortie dist
 
 # Version d'essais : port de débogage, jamais distribuée
 cargo build --release --locked --features essais --target-dir target-essais
-cp target/release/naviguateur-tor target-essais/release/
+cp target/release/naviguateur-{tor,maj,mcp,coffre} target-essais/release/
 python3 outils/empaqueter.py paquet --cible linux64 --binaires target-essais/release --sortie dist-essais
 
-# Essais de bout en bout, sans être root (la sandbox l'exige)
+# Essais de bout en bout, sans être root (la sandbox l'exige). Paquets xvfb et xdotool
 xvfb-run -a node tests-e2e/essais.mjs dist-essais/naviguateur-linux64 dist/naviguateur-linux64
+xvfb-run -a node tests-e2e/assistant.mjs dist-essais/naviguateur-linux64
 
 # Fuites de la fenêtre Tor, en root (paquets iproute2, nftables et xvfb). Le navigateur tourne sous « nobody »
 tests-e2e/fuites.sh dist-essais/naviguateur-linux64
 ```
+
+Mémoire avec 8 onglets, en root sous Linux : `node tests-e2e/memoire.mjs DOSSIER_ESSAIS MODULES` (voir l'en-tête du fichier). `NAVIGUATEUR_ESSAI_VEILLE=1800,2` endort les onglets en trop après 2 secondes.
+
+Passerelle MCP seule, sans CEF : `cargo test --locked -p naviguateur-mcp`. Réenregistrer ses pages piégées : `node mcp/tests/pieges/enregistrer.mjs CHROMIUM`.
 
 Mettre à jour le moteur : `python3 outils/empaqueter.py epingler`, puis relancer les essais, fuites comprises. Mettre à jour les listes de blocage : `python3 outils/empaqueter.py listes`.

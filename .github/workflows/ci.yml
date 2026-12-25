@@ -54,12 +54,12 @@ jobs:
           libcef=$(find "$CEF_PATH" -name libcef.so -print -quit)
           LD_LIBRARY_PATH=$(dirname "$libcef") cargo test --locked --workspace
       - run: cargo build --release --locked
-      - run: cargo build --release --locked -p naviguateur-tor
+      - run: cargo build --release --locked -p naviguateur-tor -p naviguateur-maj -p naviguateur-mcp -p naviguateur-coffre
       - run: python3 outils/empaqueter.py paquet --cible linux64 --binaires target/release --sortie dist
       - name: Version d'essais
         run: |
           cargo build --release --locked --features essais --target-dir target-essais
-          cp target/release/naviguateur-tor target-essais/release/
+          cp target/release/naviguateur-{tor,maj,mcp,coffre} target-essais/release/
           python3 outils/empaqueter.py paquet --cible linux64 --binaires target-essais/release --sortie dist-essais
       - name: Refus de démarrer sans sandbox utilisable
         run: |
@@ -67,11 +67,14 @@ jobs:
           xvfb-run -a node tests-e2e/essais.mjs --refus dist/naviguateur-linux64
       - name: Profil AppArmor (la sandbox reste active)
         run: |
-          sed "s|/opt/naviguateur/naviguateur|$PWD/{dist,dist-essais}/naviguateur-linux64/naviguateur|" outils/apparmor/naviguateur |
+          sed "s|/opt/naviguateur/naviguateur|$PWD/{dist,dist-essais,dist-maj}/naviguateur-linux64/naviguateur|" outils/apparmor/naviguateur |
             sudo tee /etc/apparmor.d/naviguateur > /dev/null
           sudo apparmor_parser -r /etc/apparmor.d/naviguateur
+      - run: sudo apt-get update -q && sudo apt-get install -yq xdotool
       - run: xvfb-run -a node tests-e2e/essais.mjs dist-essais/naviguateur-linux64 dist/naviguateur-linux64
         timeout-minutes: 8
+      - run: xvfb-run -a node tests-e2e/assistant.mjs dist-essais/naviguateur-linux64
+        timeout-minutes: 5
       - name: Aucune fuite de la fenêtre Tor (mesure du noyau)
         run: sudo env "PATH=$PATH" tests-e2e/fuites.sh dist-essais/naviguateur-linux64 "$USER"
         timeout-minutes: 5
@@ -107,18 +110,32 @@ jobs:
           workspaces: |
             . -> target
             . -> target-essais
+      - name: Tests de la passerelle MCP (canal nommé)
+        run: cargo test --locked -p naviguateur-mcp
       - run: python outils/empaqueter.py compilation --cible windows64 --dossier .cache/cef-build
+      - run: cargo test --locked -p naviguateur-coffre
       - run: cargo build --release --lib --locked
-      - run: cargo build --release --locked -p naviguateur-tor
+      - run: cargo build --release --locked -p naviguateur-tor -p naviguateur-maj -p naviguateur-mcp -p naviguateur-coffre -p naviguateur-edge
       # Windows ne déplace pas un dossier ouvert : l'installation s'y essaie pour de vrai.
       - run: cargo test --release --locked -p naviguateur-maj
       - run: python outils/empaqueter.py paquet --cible windows64 --binaires target/release --sortie dist
       - run: cargo build --release --lib --locked --features essais --target-dir target-essais
       - run: |
-          Copy-Item target/release/naviguateur-tor.exe target-essais/release/
+          Copy-Item target/release/naviguateur-tor.exe, target/release/naviguateur-maj.exe, target/release/naviguateur-mcp.exe, target/release/naviguateur-coffre.exe, target/release/naviguateur-edge.exe target-essais/release/
           python outils/empaqueter.py paquet --cible windows64 --binaires target-essais/release --sortie dist-essais
       - run: node tests-e2e/essais.mjs dist-essais/naviguateur-windows64 dist/naviguateur-windows64
         timeout-minutes: 8
+      - run: node tests-e2e/assistant.mjs dist-essais/naviguateur-windows64
+        timeout-minutes: 5
+      - name: Netflix dans le moteur d'Edge
+        run: |
+          node tests-e2e/edge.mjs target/release/naviguateur-edge.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pip install --only-binary :all: pillow==13.0.0 websocket-client==1.9.2
+          python tests-e2e/edge_win.py dist-essais/naviguateur-windows64
+        env:
+          PYTHONIOENCODING: utf-8
+        timeout-minutes: 6
       - name: Aucune fuite de la fenêtre Tor (journal de Windows)
         run: tests-e2e/fuites.ps1 dist-essais/naviguateur-windows64
         timeout-minutes: 6
