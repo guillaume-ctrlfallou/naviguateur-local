@@ -790,8 +790,8 @@ if (premier === "--refus") {
     await glisser(30, 400);
     await cliquer(100, 22);
 
-    // Les trois points, au bout de la puce : « Fermer et garder dans le hub ».
-    await cliquer(296, 22, "Down", "Down", "Down", "Down", "Return");
+    // Les trois points, au bout de la puce (l'écran de la CI Windows, plus étroit, serre les onglets) : « Fermer et garder dans le hub ».
+    await cliquer(WINDOWS ? 278 : 296, 22, "Down", "Down", "Down", "Down", "Return");
     await attendu(1, "deux un");
     assert.equal(garde(0), "");
     await jusqua("onglets du groupe fermés", async () => (await s.pages()).every((c) => c.url === `${SITE}/trois`));
@@ -906,7 +906,7 @@ if (premier === "--refus") {
     await attendre(1500);
     assert(!(await portOuvert(portTor)), "Tor ne démarre pas tout seul");
     await cliquer(30, 22);
-    await cliquer(500, 22);
+    await cliquer(400, 22);
     await jusqua("onglet rouvert sous Tor", async () => (await tor.pages()).some((c) => c.url.startsWith("http://exemple.example/")));
     assert(!(await s.pages()).some((c) => c.url.includes("exemple.example")), "jamais en direct");
     await attendre(1000);
