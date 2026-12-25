@@ -14,7 +14,7 @@ import { Publication } from "./tuf.mjs";
 const essais = [];
 // Ceux qui demandent le clavier, passés un par un.
 const seuls = [];
-const TOUCHES = { "ctrl+t": "^t", "ctrl+shift+l": "^+l", "ctrl+shift+s": "^+s", "ctrl+Tab": "^{TAB}", Tab: "{TAB}", Return: "{ENTER}", Down: "{DOWN}", "ctrl+l": "^l", "alt+Left": "%{LEFT}", "alt+Right": "%{RIGHT}" };
+const TOUCHES = { "ctrl+t": "^t", "ctrl+shift+l": "^+l", "ctrl+shift+s": "^+s", "ctrl+Tab": "^{TAB}", Tab: "{TAB}", Return: "{ENTER}", Down: "{DOWN}", Escape: "{ESC}", "ctrl+l": "^l", "alt+Left": "%{LEFT}", "alt+Right": "%{RIGHT}" };
 const essai = (nom, corps) => essais.push([nom, corps]);
 
 const serveur = http.createServer((req, res) => {
