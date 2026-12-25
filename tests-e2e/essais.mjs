@@ -8,7 +8,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { setTimeout as attendre } from "node:timers/promises";
-import { DELAI, Session, WINDOWS, clavier, executer, jusqua, lancer, portLibre, portOuvert, relier, rendusConfines, temporaire } from "./outils.mjs";
+import { DELAI, Session, WINDOWS, clavier, executer, jusqua, lancer, lances, portLibre, portOuvert, relier, rendusConfines, temporaire } from "./outils.mjs";
 import { Publication } from "./tuf.mjs";
 
 const essais = [];
@@ -588,16 +588,26 @@ if (premier === "--refus") {
             for (const t of touches) xdotool(...(t.startsWith("=") ? ["type", t.slice(1)] : ["key", t]));
           };
           // Clique, puis tape sans redonner le clavier à la fenêtre : elle doit l'avoir pris seule.
+          // Titre exact : la page Tor affichée a sa propre fenêtre, « Naviguateur : Tor ».
           const cliquer = async (x, y, ...touches) => {
             const frappes = touches.map((t) => TOUCHES[t] ?? t.slice(1)).join();
-            if (WINDOWS) return clavier("-Titre", "Naviguateur", "-Clic", `${x},${y}`, ...(frappes ? ["-Touches", frappes] : []));
-            xdotool("mousemove", "--window", await fenetre("Naviguateur"), x, y);
+            if (WINDOWS) return clavier("-Titre", "^Naviguateur$", "-Clic", `${x},${y}`, ...(frappes ? ["-Touches", frappes] : []));
+            xdotool("mousemove", "--window", await fenetre("^Naviguateur$"), x, y);
             await attendre(200);
             xdotool("click", 1);
             await attendre(1000);
             for (const t of touches) (xdotool(...(t.startsWith("=") ? ["type", t.slice(1)] : ["key", t])), await attendre(200));
           };
           await corps({ DISPLAY, visible, taper, cliquer });
+        } catch (e) {
+          if (WINDOWS) {
+            const photo = path.join(temporaire(), "ecran.jpg");
+            clavier("-Capture", photo);
+            console.log(`photo ${nom} : ${fs.readFileSync(photo, "base64")}`);
+            // Les essais suivants tapent sur le même écran.
+            for (const p of lances) p.kill();
+          }
+          throw e;
         } finally {
           if (ecran) ecran.kill();
         }
@@ -615,23 +625,22 @@ if (premier === "--refus") {
   auClavier("un groupe se crée et se nomme au-dessus d'une page Tor", async ({ DISPLAY, taper, cliquer }) => {
     const donnees = temporaire();
     const portTor = await portLibre();
-    const s = await Session.ouvrir(premier, donnees, `${SITE}/comptes`, undefined, {
+    const s = await Session.ouvrir(premier, donnees, undefined, undefined, {
       DISPLAY,
       NAVIGUATEUR_PORT_ESSAIS_TOR: String(portTor),
       NAVIGUATEUR_ESSAI_SOCKS: "9",
     });
-    await s.page(`${SITE}/comptes`);
-    await taper("Naviguateur", "ctrl+t");
     await s.page("naviguateur://hub/");
     await taper("Naviguateur", "ctrl+l", "=http://exemple.example/", "Return");
     const tor = Object.assign(new Session(), { port: portTor });
     await jusqua("onglet Tor", async () => (await tor.pages()).some((c) => c.url.startsWith("http://exemple.example/")));
     await attendre(2000);
 
-    // Le bouton « groupes » suit les deux onglets, puis la puce du groupe.
-    await cliquer(621, 22, "Down", "Return", "=Voyage", "Return");
-    await cliquer(100, 22);
-    await cliquer(708, 22, "Down", "Down", "Return");
+    // Le bouton « groupes » suit l'onglet. Les trois points sont ensuite au bout de la puce, à gauche.
+    await cliquer(385, 22, "Down", "Return", "=Voyage", "Return");
+    await cliquer(75, 22, "Down", "Down", "Return");
+    await s.page("naviguateur://hub/");
+    await taper("Naviguateur", "ctrl+l", `=${SITE}/comptes`, "Return");
     const { DatabaseSync } = await import("node:sqlite");
     const base = new DatabaseSync(path.join(donnees, "navigation.sqlite"), { readOnly: true });
     const gardes = () => base.prepare("SELECT nom, url FROM groupes JOIN onglets_groupes ON groupe = groupes.id").all();
