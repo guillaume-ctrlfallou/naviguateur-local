@@ -28,9 +28,10 @@ const fn service(
     }
 }
 
-pub const SERVICES: [Service; 9] = [
+pub const SERVICES: [Service; 10] = [
     service("netflix", "Netflix", &["netflix.com"]),
     service("twitch", "Twitch", &["twitch.tv"]),
+    service("kick", "Kick", &["kick.com"]),
     Service {
         connexion: &["amazon.fr/ap/", "amazon.com/ap/"],
         ..service(

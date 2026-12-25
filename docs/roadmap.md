@@ -63,6 +63,7 @@ Le résultat est comparé à Brave et à Tor Browser, sans promettre leur niveau
 - [x] Tor par défaut pour ce qu'on tape et pour les liens venus d'autres programmes.
 - [ ] Passkey Google sur un vrai PC.
 - [ ] Netflix sous Windows, par le moteur d'Edge : intégré. Il reste à lire un film avec un compte dans le navigateur lui-même.
+- [ ] Twitch, Kick et autres services vidéo par le même moteur : intégrés, avec un accord par service. Il reste à les essayer avec un compte.
 - [ ] Non prévu pour l'instant, à décider : restauration des onglets hors groupe au démarrage, suggestions dans la barre d'adresse.
 
 **Sortie quand :** les tests des protos passent à chaque version, après 4 semaines d'usage réel sans perte de données.
@@ -88,4 +89,4 @@ La V1 sort en bêta et affiche qu'elle n'a pas été auditée. Sans certificat, 
 
 ## Plus tard, à rediscuter
 
-Extensions tierces, synchronisation chiffrée, autres vidéos protégées (Prime Video, Disney+), Netflix sous Linux.
+Extensions tierces, synchronisation chiffrée, H.264 et AAC dans notre moteur (TikTok, Facebook, Arte, Linux), Netflix sous Linux.

@@ -15,7 +15,7 @@ Synthèse du plan technique du 24 décembre 2026. Les protos 1 et 2 sont codés 
 - L'interface affiche « Routé par Tor », pas « anonyme ».
 - Une seule fenêtre réunit les onglets Comptes, éphémères et Tor (voir « Une fenêtre, deux moteurs »). Le navigateur s'ouvre sur le hub, une page locale.
 
-- **Tor par défaut :** une recherche, une adresse tapée ou un lien venu d'un autre programme part sous Tor. Restent en direct les services Google, Netflix, les sites autorisés, les appareils du réseau local (Tor ne peut pas les joindre) et une autre page du site déjà affiché. Pour un site qui refuse Tor, « + Direct » ouvre un onglet où tout ce qu'on tape reste en direct. Un site du tableau de bord s'ouvre avec la connexion choisie pour lui : Tor par défaut, ou directe.
+- **Tor par défaut :** une recherche, une adresse tapée ou un lien venu d'un autre programme part sous Tor. Restent en direct les services Google, les services vidéo de `src/video.rs`, les sites autorisés, les appareils du réseau local (Tor ne peut pas les joindre) et une autre page du site déjà affiché. Pour un site qui refuse Tor, « + Direct » ouvre un onglet où tout ce qu'on tape reste en direct. Un site du tableau de bord s'ouvre avec la connexion choisie pour lui : Tor par défaut, ou directe.
 
 ## Passer de Tor à Comptes
 
@@ -33,7 +33,7 @@ La décision se prend avant l'envoi de la moindre requête.
 
 La règle est dans `src/bascule.rs`, sans dépendance au moteur. L'adresse passe d'une instance à l'autre par le canal décrit ci-dessous. Aucun cookie ni page d'origine ne passe, et l'adresse s'ouvre comme un lien venu d'un autre site, donc sans les cookies `SameSite=Strict`.
 
-- **Services pris sous Tor :** YouTube et les sous-domaines Google à compte (Gmail, Drive, Docs, Agenda, etc.), plus Netflix. La recherche Google n'en fait pas partie.
+- **Services pris sous Tor :** YouTube et les sous-domaines Google à compte (Gmail, Drive, Docs, Agenda, etc.), plus les services vidéo de `src/video.rs`. La recherche Google n'en fait pas partie.
 - **Rebond :** un service qui redirige aussitôt vers un site quelconque l'ouvre sous Tor, jamais en direct.
 - **« Se connecter avec Google » :** le site accepté est retenu dans `reglages.txt`. C'est la seule trace qu'un passage par Tor laisse sur le disque, avec l'accord de l'utilisateur.
 - **Limite :** un formulaire envoyé vers l'autre espace perd son contenu.
@@ -77,18 +77,26 @@ L'instance Comptes tient la fenêtre et la barre d'onglets. Elle lance l'instanc
 | Groupes au démarrage | Les onglets de Comptes d'un groupe sont rouverts repliés et en veille. Ceux de Tor et les éphémères ne sont **jamais** écrits | Rien n'est chargé sans geste, et Tor comme l'éphémère ne laissent pas de trace |
 | Couleurs | Toujours sombre : noir violacé, rouge vif pour le direct, violet pour Tor. `force-dark-mode` le dit aussi aux menus, donc aux sites | Choix de Guillaume : un style proche d'Opera GX. Sans ce drapeau, le tour des menus suit le thème du système. Tous les utilisateurs annoncent ainsi le même thème |
 
-## Netflix : le moteur d'Edge
+## Services vidéo : le moteur d'Edge
 
-Le moteur de CEF ne lit pas Netflix : il n'a ni H.264, ni AAC, ni Widevine signé. Sous Windows, un onglet de Comptes qui va sur `netflix.com` l'affiche donc avec WebView2, le moteur d'Edge livré avec Windows 11. Choix de Guillaume le 24 décembre 2026, après un essai réussi avec son compte.
+Le moteur de CEF n'a ni H.264, ni AAC, ni Widevine signé. Sous Windows, un onglet de Comptes qui va sur un service de `src/video.rs` l'affiche donc avec WebView2, le moteur d'Edge livré avec Windows 11. Choix de Guillaume pour Netflix le 24 décembre 2026, après un essai réussi avec son compte.
 
-- **Accord d'abord :** la première fois, une page prévient que ce moteur envoie des données à Microsoft. Il ne démarre jamais sans cet accord, retenu dans `reglages.txt` et retirable dans les réglages.
+| Service | Ce qui manque à notre moteur | État |
+|---|---|---|
+| Netflix | Vidéo protégée | Un film lu par Guillaume avec un programme d'essai |
+| Twitch, Kick | H.264 et AAC | Directs lus dans Edge, pas dans notre moteur (Windows Server 2025, 25 décembre 2026) |
+| Prime Video, Disney+, Canal+, Spotify, Crunchyroll, TF1+, M6+ | Contenu protégé, d'après leur aide ou des témoignages | Lecture jamais essayée : il faut un compte. Un tiers signale un écran noir de Crunchyroll dans WebView2 |
+
+TikTok, Facebook, franceinfo et Arte échouent aussi faute de H.264. Ils n'y sont pas : ce moteur ne bloque pas les traqueurs, et la liste n'aurait pas de fin. Leur vraie solution est de compiler CEF avec ces formats (voir « Contraintes »).
+
+- **Accord d'abord :** la première fois pour chaque service, une page prévient que ce moteur envoie des données à Microsoft. Il ne démarre jamais sans cet accord, retenu dans `reglages.txt` et retirable dans les réglages.
 - **Un processus par onglet** (`edge/`, `naviguateur-edge.exe`), piloté par `src/moteur/edge.rs`. Sa fenêtre est posée sur la page, comme celle de Tor sous Windows, et il parle par l'entrée et la sortie standard. Il s'arrête avec l'onglet.
-- **Netflix seulement :** les deux côtés vérifient l'adresse. Un lien vers un autre site s'ouvre dans notre moteur, avec les règles de bascule habituelles.
-- **Jamais sous Tor ni en éphémère :** WebView2 ne connaît pas nos contextes. Avec le réglage « Tor » pour Netflix, la page reste sous Tor et les vidéos n'y passent pas.
+- **Ces services seulement :** les deux côtés vérifient l'adresse, et un processus n'affiche que le service pour lequel il a été ouvert, plus sa page de connexion. Un lien vers un autre site s'ouvre dans notre moteur, avec les règles de bascule habituelles.
+- **Jamais sous Tor ni en éphémère :** WebView2 ne connaît pas nos contextes. Avec le réglage « Tor » pour un service, la page reste sous Tor et les vidéos n'y passent pas.
 - **Données à part :** cookies et stockage sont dans le dossier `edge` du profil, sans rien de commun avec notre moteur ni avec le navigateur Edge. Effacer le profil les efface.
 - **Refusés :** outils de développement, téléchargements, permissions, enregistrement des mots de passe, schémas externes. Notre blocage des traqueurs ne s'applique pas à cette page.
 - **Ce qui dépend de Microsoft :** les mises à jour et la sandbox de ce moteur. Voir aussi « Connexions de fond ».
-- **Limites :** ni recherche dans la page, ni zoom, ni impression. Pas de mise en veille. Rien sous Linux. Les autres sites en H.264 ne sont pas concernés.
+- **Limites :** ni recherche dans la page, ni zoom, ni impression. Pas de mise en veille. Rien sous Linux. « Se connecter avec Google » ne marche pas dans cet onglet.
 
 ## Modules
 
@@ -127,7 +135,7 @@ Le moteur de CEF ne lit pas Netflix : il n'a ni H.264, ni AAC, ni Widevine sign�
 - Sous Windows, la sandbox impose [une DLL chargée par l'exécutable de CEF](https://chromiumembedded.github.io/cef/sandbox_setup) depuis la version 138.
 - Ubuntu peut bloquer les espaces de noms utilisateur, d'où [un profil AppArmor à livrer](https://ubuntu.com/blog/ubuntu-23-10-restricted-unprivileged-user-namespaces).
 - Deux contextes CEF différents ne partagent pas de processus de rendu ([en-tête CEF](https://github.com/chromiumembedded/cef/blob/master/include/cef_request_context.h)).
-- H.264 et AAC sont absents des builds officiels de CEF : mesuré sur la version 156.0.35. VP9, AV1, Opus et MP3 sont présents. Les sites qui ne servent que du H.264 n'afficheront pas leurs vidéos. Netflix passe par le moteur d'Edge (voir plus haut). Les ajouter demande de compiler CEF nous-mêmes et de régler la question des brevets.
+- H.264 et AAC sont absents des builds officiels de CEF : mesuré sur la version 156.0.35. VP9, AV1, Opus et MP3 sont présents. Les sites qui ne servent que du H.264 n'afficheront pas leurs vidéos. Quelques services passent par le moteur d'Edge (voir plus haut). Les ajouter demande de compiler CEF nous-mêmes ([option de compilation](https://github.com/chromium/chromium/blob/156.0.8078.149/build/config/features.gni), sans réglage à l'exécution) et de régler la question des brevets. [BoCEFwPC](https://github.com/KodeinKoders/BoCEFwPC) le fait gratuitement sur GitHub et annonce 12 h 30 pour Linux et 21 h 30 pour Windows : non vérifié chez nous.
 - Le pilote NVIDIA peut limiter les applications en arrière-plan (20 images par seconde dès que l'option est activée). Il compte notre processus graphique parmi elles, car la fenêtre appartient à un autre processus : les vidéos saccadent. Mesuré sur un PC avec une RTX 4060, avec le même défaut dans le `cefclient` officiel. Chrome et Edge y échappent, car le pilote les reconnaît à leur nom. Le réglage `0x1077A11A` à 0 dans une fiche à notre nom lève la limite : `outils/fiche-nvidia.ps1` la crée, une fois, en administrateur. Ce réglage n'est pas documenté par NVIDIA, une mise à jour du pilote peut donc le changer. Mettre le processus graphique dans celui de la fenêtre lève aussi la limite, mais retire sa sandbox : exclu. L'installateur de la V1 créera la fiche et la retirera à la désinstallation.
 - Une fenêtre CEF n'accepte qu'une seule vue de style Chrome. Des onglets dans une même fenêtre imposent donc le style Alloy, sans les écrans de Chrome (permissions, extensions).
 
@@ -209,7 +217,7 @@ Relevées sous Linux avec le journal réseau du moteur, profil neuf, au repos su
 | Préchargement des pages et résolutions DNS anticipées | Coupés |
 | `sb-ssl.google.com` : Safe Browsing, à chaque téléchargement | Coupée : sans clé Google il ne protège pas, mais il enverrait l'adresse et l'empreinte du fichier |
 | `raw.githubusercontent.com` : liste des sites dangereux, au plus toutes les 12 h, sans cookie | Ajoutée : GitHub voit l'adresse IP et l'heure, jamais les sites visités. La fenêtre Tor ne la demande pas |
-| Microsoft, seulement si Netflix est ouvert : WebView2 envoie des [données de diagnostic](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-privacy), dont une part obligatoire | Exception à « aucune télémétrie », impossible à couper. SmartScreen et l'envoi des plantages sont coupés. Les hôtes contactés restent à relever |
+| Microsoft, seulement si un service vidéo accepté est ouvert : WebView2 envoie des [données de diagnostic](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-privacy), dont une part obligatoire | Exception à « aucune télémétrie », impossible à couper. SmartScreen et l'envoi des plantages sont coupés. Les hôtes contactés restent à relever |
 | Adresse des mises à jour (à choisir), au plus une fois par jour, par `naviguateur-maj` | Ajoutée, inactive tant que l'adresse et la clé manquent. En direct, comme tout l'espace Comptes, jamais depuis l'instance Tor : le serveur voit l'adresse IP et l'heure, sans identifiant, ni version, ni cookie |
 | Icône de chaque site visité | Gardée : demandée au site lui-même, dans le contexte de l'onglet |
 
@@ -230,7 +238,7 @@ Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mise
 
   L'historique propre à Chromium est coupé, et son fichier est supprimé à l'arrêt. « Effacer l'historique » ne touche ni les cookies, ni le cache, ni le tableau de bord, ni les groupes.
 - **Profils :** un profil est un dossier de données entier (`profils/1`, etc.), avec ses propres fenêtres Comptes et Tor, donc un navigateur séparé. Aucun code de séparation n'est à maintenir, au prix de la mémoire d'une instance de plus par profil ouvert. Un verrou dans le dossier dit que le profil est ouvert : il ne peut alors pas être effacé. Un profil ne protège pas d'une autre personne qui utilise la même session de l'ordinateur.
-- **Réglages par service :** YouTube, les autres services Google et Netflix peuvent avoir chacun leur choix (demander, Comptes, Tor). Sinon, ils suivent le réglage général. « Toujours » ne vaut que pour le service du lien.
+- **Réglages par service :** YouTube, les autres services Google et chaque service vidéo peuvent avoir leur choix (demander, Comptes, Tor). Sinon, ils suivent le réglage général. « Toujours » ne vaut que pour le service du lien.
 - **Sites dangereux :** avant chaque navigation, le nom du site est cherché dans une liste publique gardée sur le PC. S'il y figure, un avertissement remplace la page et rien n'est envoyé au site. « Ouvrir quand même » vaut jusqu'à la fermeture du navigateur, et porte un jeton secret pour qu'un site ne puisse pas s'en servir. La liste est [Threat Intelligence Feeds de HaGeZi](https://github.com/hagezi/dns-blocklists) (GPL-3.0, 871 159 noms, refaite trois fois par jour), téléchargée par le navigateur et non livrée avec lui.
   - **Limite mesurée** le 24 décembre 2026 sur les 262 sites du flux public d'OpenPhish, qui n'est pas dans ses sources : 73 reconnus (28 %), contre 4 pour Phishing.Database. Un seul jour, un seul flux : c'est un ordre de grandeur. La protection aide, elle ne garantit rien.
   - **Non couvert :** les cadres intégrés dans une page, les adresses IP, une page piégée hébergée sur un service honnête, et la fenêtre Tor tant que la fenêtre Comptes n'a jamais été ouverte. La liste n'est pas signée : quelqu'un qui contrôlerait sa source pourrait bloquer ou débloquer des sites, rien de plus.
