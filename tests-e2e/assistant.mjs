@@ -379,4 +379,5 @@ essai("la fin de la passerelle ferme ses onglets et oublie ses accords et ses co
 });
 
 // ESSAI=mot : seulement les essais dont le nom contient ce mot.
-await executer(essais.filter(([nom]) => nom.includes(process.env.ESSAI ?? "")), 3);
+// Un à la fois : sur un même écran, une fenêtre qui en couvre une autre rend sa page « hidden ».
+await executer(essais.filter(([nom]) => nom.includes(process.env.ESSAI ?? "")), 1);

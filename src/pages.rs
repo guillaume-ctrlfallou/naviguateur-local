@@ -38,49 +38,126 @@ pub enum Reponse {
 /// L'accès de Claude est ouvert.
 pub static ACCES_ASSISTANT: AtomicBool = AtomicBool::new(false);
 
-const PAGES: [(&str, &str); 7] = [
-    ("favoris", "Favoris"),
-    ("historique", "Historique"),
-    ("telechargements", "Téléchargements"),
-    ("motsdepasse", "Mots de passe"),
-    ("profils", "Profils"),
-    ("reglages", "Réglages"),
-    ("assistant", "Claude"),
+/// Adresse, titre et tracé de l'icône (20x20).
+const PAGES: [(&str, &str, &str); 7] = [
+    (
+        "favoris",
+        "Favoris",
+        "M10 3l2.1 4.400 4.800.6-3.500 3.300.9 4.800L10 13.800l-4.300 2.300.9-4.800-3.500-3.300 4.800-.6z",
+    ),
+    (
+        "historique",
+        "Historique",
+        "M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14M10 6v4l3 2",
+    ),
+    (
+        "telechargements",
+        "Téléchargements",
+        "M10 3v9M6 9l4 4 4-4M4 16h12",
+    ),
+    (
+        "motsdepasse",
+        "Mots de passe",
+        "M7 9a4 4 0 1 0 0 8 4 4 0 0 0 0-8M10 10l7-7M14 6l2 2",
+    ),
+    (
+        "profils",
+        "Profils",
+        "M10 4a3 3 0 1 0 0 6 3 3 0 0 0 0-6M4 17c.5-3.500 3-5 6-5s5.500 1.500 6 5",
+    ),
+    (
+        "reglages",
+        "Réglages",
+        "M3 6h8M15 6h2M3 14h2M9 14h8M13 4v4M7 12v4",
+    ),
+    ("assistant", "Claude", "M4 4h12v9H9l-3 3v-3H4z"),
 ];
 const PAR_PAGE: usize = 100;
-const BASCULES: [(Bascule, &str); 3] = [
-    (Bascule::Demander, "Demander à chaque fois"),
+/// Choix, titre, explication et glyphe du trajet.
+const BASCULES: [(Bascule, &str, &str, &str); 3] = [
+    (
+        Bascule::Demander,
+        "Demander à chaque fois",
+        "Vous choisissez avant l'ouverture.",
+        r#"<span class="trajet" aria-hidden="true">?</span>"#,
+    ),
     (
         Bascule::Compte,
-        "Ouvrir dans Comptes sans demander. Le site d'où vient le lien peut vous reconnaître grâce à une adresse fabriquée pour vous.",
+        "Ouvrir dans Comptes sans demander",
+        "Le site d'où vient le lien peut vous reconnaître grâce à une adresse fabriquée pour vous.",
+        r#"<svg class="trajet dir" aria-hidden="true" viewBox="-1 0 40 17" fill="currentColor"><path d="M3 8H35" stroke="currentColor" stroke-width="1.7"/><circle cx="3" cy="8" r="2.6"/><circle cx="35" cy="8" r="2.6"/></svg>"#,
     ),
-    (Bascule::Tor, "Rester sous Tor, sans votre compte"),
+    (
+        Bascule::Tor,
+        "Rester sous Tor",
+        "Sans votre compte.",
+        r#"<svg class="trajet tor" aria-hidden="true" viewBox="-1 0 40 17" fill="currentColor"><path d="M3 11L11 4 19 12 27 4 35 9" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="3" cy="11" r="2.6"/><circle cx="11" cy="4" r="2.6"/><circle cx="19" cy="12" r="2.6"/><circle cx="27" cy="4" r="2.6"/><circle cx="35" cy="9" r="2.6"/></svg>"#,
+    ),
 ];
 
-const STYLE: &str = "
-:root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
-body { max-width: 48rem; margin: 0 auto; padding: 0 1rem 3rem; overflow-wrap: anywhere; }
-nav { display: flex; flex-wrap: wrap; gap: .25rem; padding: .75rem 0; border-bottom: 1px solid color-mix(in srgb, currentColor 30%, transparent); }
-nav a { padding: .35rem .7rem; border-radius: .5rem; color: inherit; text-decoration: none; }
-nav a[aria-current] { font-weight: 600; background: color-mix(in srgb, currentColor 12%, transparent); }
-nav a:hover { text-decoration: underline; }
-ul.liste { list-style: none; padding: 0; }
-ul.liste > li { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: start; justify-content: space-between; padding: .75rem 0; border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent); }
+/// Commun à toutes les pages internes. Les bordures transparentes apparaissent en couleurs forcées.
+pub const STYLE: &str = "
+:root { color-scheme: light dark; font: 16px/1.5 'Segoe UI Variable', 'Segoe UI', Inter, system-ui, sans-serif;
+  --page: #F7F6FA; --card: #FFFFFF; --txt: #1D1A27; --mut: #575266; --line: #C6C1D3; --hover: #E6E2EE;
+  --tor: #5633C0; --torInk: #FFFFFF; --torS: #EEE7FF; --dir: #8A5200; }
+@media (prefers-color-scheme: dark) { :root {
+  --page: #211F2A; --card: #2E2B39; --txt: #F1EFF6; --mut: #B8B3C6; --line: #454154; --hover: #3A3746;
+  --tor: #C3AEFF; --torInk: #1E1238; --torS: #33274F; --dir: #F5BF5A; } }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 2rem 1.5rem 3rem; background: var(--page); color: var(--txt); overflow-wrap: anywhere; }
+h1 { margin: 0 0 1rem; font-size: 1.75rem; line-height: 1.2; letter-spacing: -.02em; font-weight: 600; }
+h2, legend { margin: 2rem 0 .75rem; padding: 0; font-size: 1.125rem; font-weight: 600; }
+a { color: var(--tor); }
+a:hover { color: var(--txt); }
+svg { flex: none; width: 1.25rem; height: 1.25rem; }
+small { display: block; color: var(--mut); font-size: .8125rem; }
+.cadre { display: flex; flex-wrap: wrap; gap: 2.25rem; max-width: 58rem; margin: 0 auto; }
+.cadre > main { flex: 1 1 26rem; min-width: 0; }
+.seul { max-width: 40rem; margin: 6vh auto 0; }
+nav { flex: 0 0 12rem; display: flex; flex-direction: column; gap: .25rem; align-self: start; }
+nav a { display: flex; align-items: center; gap: .75rem; min-height: 2.75rem; padding: 0 .875rem; border: 1px solid transparent; border-radius: .875rem; color: var(--txt); text-decoration: none; font-size: .875rem; }
+nav a svg { color: var(--mut); }
+nav a:hover { background: var(--hover); }
+nav a[aria-current] { font-weight: 600; background: var(--card); }
+nav a[aria-current] svg { color: var(--txt); }
+@media (max-width: 44rem) { .cadre { gap: 1.25rem; } nav { flex: 1 1 100%; flex-direction: row; flex-wrap: wrap; } }
+@media (forced-colors: active) { nav a[aria-current] { border-color: Highlight; } }
+ul.liste { list-style: none; margin: 1rem 0; padding: 0; display: grid; gap: .5rem; }
+ul.liste > li { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: start; justify-content: space-between; padding: .875rem 1.125rem; border: 1px solid transparent; border-radius: 1rem; background: var(--card); }
 ul.liste div { flex: 1 1 16rem; min-width: 0; }
-small { display: block; opacity: .8; }
-pre { white-space: pre-wrap; padding: .75rem; border-radius: .5rem; background: color-mix(in srgb, currentColor 8%, transparent); }
+pre { white-space: pre-wrap; padding: .75rem 1rem; border-radius: 1rem; background: var(--card); }
 form { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
-input, button, select { font: inherit; color: inherit; padding: .35rem .7rem; border: 1px solid color-mix(in srgb, currentColor 55%, transparent); border-radius: .5rem; background: transparent; }
-button, summary { cursor: pointer; }
+input, button, select, .bouton { min-height: 2.5rem; padding: .375rem .875rem; border: 1px solid var(--mut); border-radius: .75rem; background: var(--page); color: var(--txt); font: inherit; font-size: .9375rem; }
+button, .bouton { border-color: transparent; background: var(--hover); font-weight: 600; cursor: pointer; }
+button:hover, .bouton:hover { box-shadow: inset 0 0 0 1px var(--txt); }
+button[value=enregistrer], button[value=creer], .bouton { background: var(--tor); color: var(--torInk); }
+button[value=enregistrer] { padding: .5rem 1.25rem; margin-top: 1rem; }
+.bouton { display: inline-flex; align-items: center; text-decoration: none; }
+.bouton:hover { color: var(--torInk); }
 input[type=search], input[type=text] { flex: 1 1 12rem; min-width: 0; }
-input[type=radio] { margin: 0; }
+input[type=radio] { flex: none; width: 1.125rem; height: 1.125rem; min-height: 0; margin: 0; padding: 0; accent-color: var(--tor); }
+summary { min-height: 2.5rem; padding: .5rem 0; cursor: pointer; }
 details, form[role=search] { margin: .5rem 0; }
 details form { margin-top: .5rem; }
-legend { font-weight: 600; }
-fieldset { flex-basis: 100%; border: 0; padding: 0; margin: 0 0 1rem; display: grid; gap: .5rem; }
-:focus-visible { outline: 3px solid Highlight; outline-offset: 2px; }
+fieldset { flex-basis: 100%; min-width: 0; border: 0; padding: 0; margin: 0; display: grid; gap: .625rem; }
+fieldset + fieldset { margin-top: 1.5rem; }
+.choix { display: flex; align-items: center; gap: 1rem; padding: .875rem 1.125rem; border: 1px solid transparent; border-radius: 1rem; background: var(--card); font-weight: 600; cursor: pointer; }
+.choix:has(:checked) { box-shadow: inset 0 0 0 2px var(--txt); }
+.choix small { margin-top: .125rem; font-weight: 400; }
+.trajet { width: 2.75rem; height: 1.25rem; text-align: center; font-size: 1.5rem; line-height: 1.25rem; }
+.dir { color: var(--dir); }
+.tor { color: var(--tor); }
+.ligne { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem .75rem; padding: .5rem 0; border-top: 1px solid var(--line); }
+select { max-width: 100%; min-width: 13rem; }
+:focus-visible { outline: 3px solid var(--txt); outline-offset: 2px; }
 .cache { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 ";
+
+fn icone(trace: &str) -> String {
+    format!(
+        r#"<svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="{trace}"/></svg>"#
+    )
+}
 
 /// `racine` : dossier des réglages, partagés avec la fenêtre Tor. `None` : adresse inconnue. Le corps d'un POST est en `application/x-www-form-urlencoded`.
 pub fn repondre(
@@ -94,7 +171,7 @@ pub fn repondre(
         return Ok(None);
     };
     let page = PAGES.iter().find(|p| url.host_str() == Some(p.0));
-    let Some(&(page, titre)) = page else {
+    let Some(&(page, titre, _)) = page else {
         return Ok(None);
     };
     if url.scheme() != "naviguateur" || !matches!(url.path(), "" | "/") {
@@ -166,8 +243,11 @@ fn habiller(page: &str, titre: &str, contenu: &str, jeton: &str) -> String {
         r#"<form method="post">"#,
         &format!(r#"<form method="post"><input type="hidden" name="jeton" value="{jeton}">"#),
     );
-    let mut liens = r#"<a href="naviguateur://hub/">Hub</a>"#.to_string();
-    for (nom, libelle) in PAGES {
+    let mut liens = format!(
+        r#"<a href="naviguateur://hub/">{}Hub</a>"#,
+        icone("M3 9l7-6 7 6v8H3z")
+    );
+    for (nom, libelle, trace) in PAGES {
         let courant = if nom == page {
             r#" aria-current="page""#
         } else {
@@ -175,7 +255,8 @@ fn habiller(page: &str, titre: &str, contenu: &str, jeton: &str) -> String {
         };
         let _ = write!(
             liens,
-            r#"<a href="naviguateur://{nom}/"{courant}>{libelle}</a>"#
+            r#"<a href="naviguateur://{nom}/"{courant}>{}{libelle}</a>"#,
+            icone(trace)
         );
     }
     format!(
@@ -186,10 +267,12 @@ fn habiller(page: &str, titre: &str, contenu: &str, jeton: &str) -> String {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'">
 <title>{titre}</title>
 <style>{STYLE}</style>
+<div class="cadre">
 <nav aria-label="Pages du navigateur">{liens}</nav>
 <main>
 <h1>{titre}</h1>
 {contenu}</main>
+</div>
 </html>
 "#
     )
@@ -206,10 +289,10 @@ pub fn danger(hote: &str, continuer: &str, accueil: &str) -> String {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
 <title>Site dangereux</title>
 <style>{STYLE}</style>
-<main>
+<main class="seul">
 <h1>Ce site est signalé comme dangereux</h1>
 <p><strong>{hote}</strong> figure dans une liste publique de sites qui volent des mots de passe ou installent des logiciels malveillants. La page n'a pas été ouverte.</p>
-<p><a href="{accueil}">Revenir à l'accueil</a></p>
+<p><a class="bouton" href="{accueil}">Revenir à l'accueil</a></p>
 <details><summary>Je pense que c'est une erreur</summary>
 <p>La liste peut se tromper. N'entrez aucun mot de passe ni numéro de carte si vous avez un doute.</p>
 <p><a href="{continuer}">Ouvrir quand même {hote}</a></p></details>
@@ -336,7 +419,10 @@ pub fn favoris_du_hub(stockage: &Stockage) -> rusqlite::Result<String> {
         .favoris()?
         .iter()
         .filter(|f| adresse::externe(&f.url).is_some())
-        .map(|f| format!("<li>{}\n", lien(&f.url, &libelle(&f.titre, &f.url))))
+        .map(|f| {
+            let texte = format!("{}{}", icone(PAGES[0].2), libelle(&f.titre, &f.url));
+            format!("<li>{}\n", lien(&f.url, &texte))
+        })
         .collect())
 }
 
@@ -483,13 +569,6 @@ fn page_profils(racine: &Path) -> String {
 "#
 }
 
-fn option(nom: &str, valeur: &str, texte: &str, actuel: bool) -> String {
-    let coche = if actuel { " checked" } else { "" };
-    format!(
-        "<label><input type=\"radio\" name=\"{nom}\" value=\"{valeur}\"{coche}> {texte}</label>\n"
-    )
-}
-
 fn etat_danger(racine: &Path) -> String {
     let Some(date) = crate::danger::date(racine) else {
         return "Protection inactive : la liste n'est pas encore téléchargée. Vérifiez la connexion.".into();
@@ -564,15 +643,24 @@ fn page_reglages(racine: &Path) -> String {
     let mut html = String::from(
         "<form method=\"post\"><fieldset><legend>Clic sous Tor vers un service où vous avez un compte</legend>\n",
     );
-    for (bascule, texte) in BASCULES {
-        html += &option("bascule", bascule.nom(), texte, bascule == actuels.bascule);
+    for (bascule, titre, texte, glyphe) in BASCULES {
+        let coche = if bascule == actuels.bascule {
+            " checked"
+        } else {
+            ""
+        };
+        let _ = writeln!(
+            html,
+            r#"<label class="choix"><input type="radio" name="bascule" value="{}"{coche}>{glyphe}<span>{titre}<small>{texte}</small></span></label>"#,
+            bascule.nom()
+        );
     }
     html += "</fieldset>\n<fieldset><legend>Exceptions par service</legend>\n";
     for (service, nom) in SERVICES {
         let propre = actuels.propre(service);
         let _ = write!(
             html,
-            r#"<label>{nom} : <select name="{service}"><option value="general">Comme ci-dessus</option>"#
+            r#"<label class="ligne">{nom}<select name="{service}"><option value="general">Comme ci-dessus</option>"#
         );
         for (bascule, texte) in [
             (Bascule::Demander, "Demander"),
@@ -592,20 +680,23 @@ fn page_reglages(racine: &Path) -> String {
         }
         html += "</select></label>\n";
     }
-    html += "</fieldset>\n<fieldset><legend>Mise en veille des onglets inactifs</legend>\n";
+    html += "</fieldset>\n<fieldset><legend>Onglets</legend>\n<label class=\"ligne\">Mettre en veille les onglets inactifs<select name=\"veille\">";
     for minutes in reglages::VEILLES {
         let texte = match minutes {
             0 => "Jamais".into(),
             _ => format!("Après {minutes} minutes"),
         };
-        html += &option(
-            "veille",
-            &minutes.to_string(),
-            &texte,
-            minutes == actuels.veille,
+        let choisi = if minutes == actuels.veille {
+            " selected"
+        } else {
+            ""
+        };
+        let _ = write!(
+            html,
+            r#"<option value="{minutes}"{choisi}>{texte}</option>"#
         );
     }
-    html += "<small>Un onglet en veille libère sa mémoire et se recharge quand vous y revenez. Un onglet qui joue un média, utilise la caméra ou contient une saisie reste actif.</small></fieldset>\n<button name=\"action\" value=\"enregistrer\">Enregistrer</button></form>\n";
+    html += "</select></label>\n<small>Un onglet en veille libère sa mémoire et se recharge quand vous y revenez. Un onglet qui joue un média, utilise la caméra ou contient une saisie reste actif.</small></fieldset>\n<button name=\"action\" value=\"enregistrer\">Enregistrer</button></form>\n";
     let _ = writeln!(
         html,
         "<h2>Sites dangereux</h2>\n<p>{}</p>",

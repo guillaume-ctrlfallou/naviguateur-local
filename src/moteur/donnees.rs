@@ -172,13 +172,21 @@ wrap_scheme_handler_factory! {
                     let favoris = self.comptes.then(|| avec(pages::favoris_du_hub)).flatten();
                     let liste = favoris
                         .filter(|liste| !liste.is_empty())
-                        .map(|liste| format!("<h2>Favoris</h2>\n<ul>\n{liste}</ul>"))
+                        .map(|liste| format!("<h2>Favoris</h2>\n<ul class=\"pastilles\">\n{liste}</ul>"))
                         .unwrap_or_default();
-                    let hub = include_str!("hub.html").replace("<!--favoris-->", &liste);
+                    let hub = include_str!("hub.html")
+                        .replace("/*commun*/", pages::STYLE)
+                        .replace("<!--favoris-->", &liste);
                     return reponse(200, hub.as_bytes(), None);
                 }
-                HUB_EPHEMERE => return reponse(200, include_bytes!("ephemere.html"), None),
-                HUB_TOR => return reponse(200, include_bytes!("tor.html"), None),
+                HUB_EPHEMERE => {
+                    let page = include_str!("ephemere.html").replace("/*commun*/", pages::STYLE);
+                    return reponse(200, page.as_bytes(), None);
+                }
+                HUB_TOR => {
+                    let page = include_str!("tor.html").replace("/*commun*/", pages::STYLE);
+                    return reponse(200, page.as_bytes(), None);
+                }
                 _ if url.starts_with(danger::PAGE) => {
                     let accueil = match (self.comptes, instance().espace) {
                         (true, _) => HUB,

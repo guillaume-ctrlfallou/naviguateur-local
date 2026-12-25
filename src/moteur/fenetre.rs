@@ -4,8 +4,10 @@
 //! Règle : ne jamais appeler une méthode CEF qui peut rappeler ce module pendant que `ETAT` est
 //! emprunté. On copie d'abord les poignées (ce sont des références comptées), puis on agit.
 
+use super::dessin::{self, Icone, Teinte};
 use super::filtre::{self, Filtre};
 use super::greffe::{self, Cadre, Nouvelle, Ordre};
+use super::habillage::{self, Habillage, police};
 use super::instance::{Espace, EtatTor, instance, ouvrir_espace};
 use super::permissions::{self, Reponse};
 use super::{
@@ -17,6 +19,7 @@ use crate::bascule::{self, Decision};
 use crate::reglages::{self, Bascule, Reglages};
 use cef::*;
 use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 struct Onglet {
@@ -24,8 +27,10 @@ struct Onglet {
     numero: i32,
     /// `None` : en veille, la page est détruite. Ou bien elle est dans l'instance Tor.
     vue: Option<BrowserView>,
-    /// Bouton de l'onglet et sa croix, dans la barre.
+    /// L'onglet dans la barre : ses deux bouts ronds, son titre et sa croix.
     cadre: Panel,
+    fond: Panel,
+    bouts: [LabelButton; 2],
     bouton: LabelButton,
     fermer: LabelButton,
     titre: String,
@@ -66,12 +71,22 @@ struct Question {
     site: Option<String>,
     nouvel_onglet: bool,
     posee: Instant,
+    /// « Toujours faire ce choix » est coché.
+    toujours: bool,
 }
 
 #[derive(Clone)]
 struct Interface {
     fenetre: Window,
+    habillage: Rc<Habillage>,
     barre_onglets: Panel,
+    /// Onglets et boutons « + ».
+    onglets: Panel,
+    /// Place vide entre les onglets et les boutons de la fenêtre, pour la déplacer.
+    vide: Panel,
+    maximiser: LabelButton,
+    /// Tout ce qui est sous les onglets.
+    corps: Panel,
     barre_outils: Panel,
     retour: LabelButton,
     avance: LabelButton,
@@ -89,17 +104,26 @@ struct Interface {
     question: Panel,
     texte_question: LabelButton,
     /// Avec le compte, sous Tor.
-    reponses: [LabelButton; 2],
-    toujours: [LabelButton; 2],
+    cartes: [Carte; 2],
+    toujours: LabelButton,
     /// Session de Claude : ce qu'il fait ou demande, et le bouton d'arrêt.
     assistant: Panel,
     texte_assistant: LabelButton,
     detail_assistant: Textfield,
-    accords_assistant: [LabelButton; 2],
+    accords_assistant: Panel,
     zone: Panel,
     pied: Panel,
     statut: LabelButton,
-    annuler: LabelButton,
+    annuler: Panel,
+}
+
+/// Une réponse à la question, avec ce qu'elle change.
+#[derive(Clone)]
+struct Carte {
+    marque: LabelButton,
+    textes: [LabelButton; 2],
+    /// Espace au-dessus de la réponse.
+    air: Panel,
 }
 
 #[derive(Default)]
@@ -154,8 +178,8 @@ enum Action {
     ReglerBascule,
     OuvrirCompte,
     ResterTor,
-    ToujoursCompte,
-    ToujoursTor,
+    Toujours,
+    AnnulerQuestion,
     Favori,
     Favoris,
     Historique,
@@ -179,9 +203,12 @@ enum Action {
     AssistantAutoriser,
     AssistantRefuser,
     AssistantArreter,
+    Minimiser,
+    Maximiser,
+    FermerFenetre,
 }
 
-const TOUTES: [Action; 39] = [
+const TOUTES: [Action; 42] = [
     Action::NouvelOnglet,
     Action::NouvelEphemere,
     Action::FermerOnglet,
@@ -196,8 +223,8 @@ const TOUTES: [Action; 39] = [
     Action::ReglerBascule,
     Action::OuvrirCompte,
     Action::ResterTor,
-    Action::ToujoursCompte,
-    Action::ToujoursTor,
+    Action::Toujours,
+    Action::AnnulerQuestion,
     Action::Favori,
     Action::Favoris,
     Action::Historique,
@@ -221,6 +248,9 @@ const TOUTES: [Action; 39] = [
     Action::AssistantAutoriser,
     Action::AssistantRefuser,
     Action::AssistantArreter,
+    Action::Minimiser,
+    Action::Maximiser,
+    Action::FermerFenetre,
 ];
 
 /// (action, touche Windows, maj, ctrl, alt). L'indice sert d'identifiant de commande.
@@ -470,24 +500,30 @@ fn inserer(
     let ui = interface()?;
     let construit = (|| {
         let cadre = panel_create(Some(&mut CadreOnglet::new()))?;
-        let disposition = cadre.set_to_box_layout(Some(&BoxLayoutSettings {
-            horizontal: 1,
-            cross_axis_alignment: AxisAlignment::CENTER,
-            ..Default::default()
-        }))?;
+        cadre.set_to_fill_layout()?;
+        let fond = panel_create(None)?;
+        let disposition = rangee(&fond, Insets::default(), 0)?;
         let bouton = bouton("Chargement…", "Chargement…")?;
         bouton.set_horizontal_alignment(HorizontalAlignment::LEFT);
+        bouton.set_insets(Some(&Insets::default()));
+        bouton.set_font_list(Some(&police(false, 13)));
         let fermer = bouton_onglet_fermer()?;
+        let bouts = [
+            embout(DelegueBouton::new(), "", 0)?,
+            embout(DelegueBouton::new(), "", 0)?,
+        ];
         let mut vue_bouton = View::from(&bouton);
-        cadre.add_child_view(Some(&mut vue_bouton));
-        cadre.add_child_view(Some(&mut View::from(&fermer)));
+        for vue in [&bouts[0], &bouton, &fermer, &bouts[1]] {
+            fond.add_child_view(Some(&mut View::from(vue)));
+        }
         // Quand la place manque, le titre rétrécit et la croix reste.
         disposition.set_flex_for_view(Some(&mut vue_bouton), 1);
-        Some((cadre, bouton, fermer))
+        cadre.add_child_view(Some(&mut View::from(&fond)));
+        Some((cadre, fond, bouts, bouton, fermer))
     })();
-    let (cadre, bouton, fermer) = construit?;
+    let (cadre, fond, bouts, bouton, fermer) = construit?;
     let place = ETAT.with_borrow(|e| e.onglets.len()) as i32;
-    ui.barre_onglets
+    ui.onglets
         .add_child_view_at(Some(&mut View::from(&cadre)), place);
     if let Some(vue) = &vue {
         ui.zone.add_child_view(Some(&mut View::from(vue)));
@@ -497,6 +533,8 @@ fn inserer(
             numero,
             vue,
             cadre,
+            fond,
+            bouts,
             bouton,
             fermer,
             titre: String::new(),
@@ -513,25 +551,68 @@ fn inserer(
         e.onglets.len() - 1
     });
     ajuster_onglets(&ui);
-    colorer_onglets();
     Some(indice)
 }
 
-/// Au-delà de quelques onglets, les boutons se partagent la largeur au lieu de déborder.
 /// Entre deux éléments d'une barre.
 const ESPACE: i32 = 4;
+const HAUTEUR_ONGLETS: i32 = 44;
+/// Place des boutons « + », de ceux de la fenêtre et du vide qui sert à la déplacer.
+const RESERVE_ONGLETS: i32 = 330;
+/// Sous cette largeur, un onglet perd le dessin de son trajet, puis sa croix.
+const ONGLET_REDUIT: i32 = 116;
+const ONGLET_MINIMAL: i32 = 72;
 
-/// Largeur des onglets : 200, ou moins pour que tous tiennent à côté des boutons « + ».
+/// Largeur des onglets : 232, ou moins pour que tous tiennent à côté des boutons.
 fn largeur_onglet() -> i32 {
     let (nombre, ui) = ETAT.with_borrow(|e| (e.onglets.len() as i32, e.interface.clone()));
     let largeur = ui.map_or(0, |ui| ui.fenetre.bounds().width);
-    ((largeur - 160) / nombre.max(1) - ESPACE).clamp(44, 200)
+    ((largeur - RESERVE_ONGLETS) / nombre.max(1) - ESPACE).clamp(32, 232)
 }
 
 /// Remet tout en place, page Tor comprise.
 fn disposer(ui: &Interface) {
+    // La bordure laisse la souris attraper le bord de la fenêtre, que la page Tor recouvrirait.
+    let entiere = ui.fenetre.is_maximized() == 1 || ui.fenetre.is_fullscreen() == 1;
+    let bord = if entiere || instance().greffe { 0 } else { 4 };
+    ui.corps.set_insets(Some(&Insets {
+        top: 0,
+        left: bord,
+        bottom: bord,
+        right: bord,
+    }));
+    if ui.question.is_visible() == 1 {
+        disposer_question(ui);
+    }
     ui.fenetre.layout();
+    if !instance().greffe {
+        ui.fenetre
+            .set_draggable_regions(Some(&[zone_de_deplacement(ui)]));
+    }
     greffe::placer();
+}
+
+/// Du dernier bouton « + » aux boutons de la fenêtre.
+fn zone_de_deplacement(ui: &Interface) -> DraggableRegion {
+    let (onglets, vide) = (ui.onglets.bounds(), ui.vide.bounds());
+    let dernier = ui
+        .onglets
+        .child_view_at(ui.onglets.child_view_count() as i32 - 1)
+        .map_or(0, |v| v.bounds().x + v.bounds().width);
+    let debut = (onglets.x + dernier).min(vide.x);
+    DraggableRegion {
+        bounds: Rect {
+            x: debut,
+            y: 0,
+            width: vide.x + vide.width - debut,
+            height: if ui.barre_onglets.is_visible() == 1 {
+                HAUTEUR_ONGLETS
+            } else {
+                0
+            },
+        },
+        draggable: 1,
+    }
 }
 
 fn ajuster_onglets(ui: &Interface) {
@@ -539,6 +620,7 @@ fn ajuster_onglets(ui: &Interface) {
     for cadre in &cadres {
         cadre.invalidate_layout();
     }
+    colorer_onglets();
     disposer(ui);
 }
 
@@ -595,12 +677,12 @@ pub fn montrer_tor() {
 /// Où afficher la fenêtre Tor : la nôtre, et la place de la page dedans.
 pub fn place_tor() -> Option<(u64, Cadre)> {
     let ui = interface()?;
-    let zone = ui.zone.bounds();
+    let (corps, zone) = (ui.corps.bounds(), ui.zone.bounds());
     let echelle = ui.fenetre.display()?.device_scale_factor();
     let pixels = |v: i32| (v as f32 * echelle).round() as i32;
     let cadre = Cadre {
-        x: pixels(zone.x),
-        y: pixels(zone.y),
+        x: pixels(corps.x + zone.x),
+        y: pixels(corps.y + zone.y),
         largeur: pixels(zone.width).max(1) as u32,
         hauteur: pixels(zone.height).max(1) as u32,
     };
@@ -912,47 +994,110 @@ pub fn icone(navigateur: i32, image: Option<&mut Image>) {
     }
 }
 
-/// Distingue le bouton de l'onglet actif.
+fn theme(ui: &Interface) -> &'static dessin::Theme {
+    let fond = ColorId::COLOR_PRIMARY_BACKGROUND.get_raw() as i32;
+    dessin::theme(ui.fenetre.theme_color(fond))
+}
+
+/// Remet nos couleurs partout.
+fn colorer() {
+    let Some(ui) = interface() else { return };
+    let theme = theme(&ui);
+    ui.fenetre
+        .set_background_color(theme[Teinte::Cadre as usize]);
+    ui.habillage.appliquer(theme);
+    let icone = if ui.fenetre.is_maximized() == 1 {
+        Icone::Restaurer
+    } else {
+        Icone::Agrandir
+    };
+    let cadre = Teinte::Cadre;
+    habillage::peindre_icone(&ui.maximiser, icone, CONTROLE, cadre, Teinte::Encre, theme);
+    colorer_toujours(&ui);
+    colorer_onglets();
+}
+
+/// L'onglet actif se fond dans la barre d'outils. La couleur et le dessin du trajet disent si la
+/// page passe par Tor : ils ne dépendent pas du titre, qu'un site choisit librement.
 fn colorer_onglets() {
-    let (actif, boutons) = ETAT.with_borrow(|e| {
-        let boutons: Vec<_> = e
+    let Some(ui) = interface() else { return };
+    let theme = theme(&ui);
+    let largeur = largeur_onglet();
+    let (actif, onglets) = ETAT.with_borrow(|e| {
+        let onglets: Vec<_> = e
             .onglets
             .iter()
             .map(|o| {
-                (
-                    o.cadre.clone(),
-                    o.bouton.clone(),
-                    o.fermer.clone(),
-                    o.contexte,
-                )
+                let boutons = (o.bouts.clone(), o.bouton.clone(), o.fermer.clone());
+                (o.cadre.clone(), o.fond.clone(), boutons, o.contexte)
             })
             .collect();
-        (e.actif, boutons)
+        (e.actif, onglets)
     });
-    for (i, (cadre, bouton, fermer, contexte)) in boutons.iter().enumerate() {
-        // La couleur ne dépend pas du titre, qu'un site choisit librement.
-        let (fond, encre) = match (i == actif, contexte) {
-            (true, Contexte::Comptes) => (0xFF1A5FB4, 0xFFFFFFFF),
-            (true, Contexte::Ephemere) => (0xFF613583, 0xFFFFFFFF),
-            (true, Contexte::Tor) => (0xFF1B6B3A, 0xFFFFFFFF),
-            (true, Contexte::Assistant) => (0xFF9C4A00, 0xFFFFFFFF),
-            (false, Contexte::Comptes) => (0xFFDEDDDA, 0xFF241F31),
-            (false, Contexte::Ephemere) => (0xFFE0C8EE, 0xFF241F31),
-            (false, Contexte::Tor) => (0xFFCDE8D6, 0xFF241F31),
-            (false, Contexte::Assistant) => (0xFFFBDDC0, 0xFF241F31),
+    let couleur = |teinte: Teinte| theme[teinte as usize];
+    for (i, (cadre, panneau, boutons, contexte)) in onglets.iter().enumerate() {
+        let ([gauche, droite], bouton, fermer) = boutons;
+        let (actif, tor) = (i == actif, *contexte == Contexte::Tor);
+        let (teinte, encre) = match (actif, tor) {
+            (true, _) if *contexte == Contexte::Assistant => (Teinte::FondDirect, Teinte::Encre),
+            (false, _) if *contexte == Contexte::Assistant => (Teinte::FondDirect, Teinte::Discret),
+            (true, false) => (Teinte::Barre, Teinte::Encre),
+            (true, true) => (Teinte::BarreTor, Teinte::Encre),
+            (false, false) => (Teinte::Onglet, Teinte::Discret),
+            (false, true) => (Teinte::OngletTor, Teinte::Discret),
         };
-        cadre.set_background_color(fond);
-        for bouton in [bouton, fermer] {
-            bouton.set_background_color(fond);
-            bouton.set_enabled_text_colors(encre);
+        let fond = couleur(teinte);
+        cadre.set_background_color(couleur(Teinte::Cadre));
+        cadre.set_insets(Some(&Insets {
+            top: 6,
+            left: 0,
+            bottom: if actif { 0 } else { 4 },
+            right: 0,
+        }));
+        panneau.set_background_color(fond);
+        bouton.set_background_color(fond);
+        bouton.set_enabled_text_colors(couleur(encre));
+        let hauteur = if actif { 38 } else { 34 };
+        // Le bas de l'onglet actif touche la barre : ses coins ronds sortent de l'image.
+        let haute = if actif { hauteur + 20 } else { hauteur };
+        let trajet = largeur >= ONGLET_REDUIT;
+        let l = if trajet { 44 } else { 8 };
+        let mut formes = vec![(dessin::bout(true, l, haute, 10.), fond)];
+        if trajet {
+            let trace = couleur(if tor { Teinte::Tor } else { Teinte::Direct });
+            formes.extend(dessin::trajet(tor, 11., hauteur as f32 / 2., 25., trace));
         }
+        habillage::dimensionner(gauche, l, hauteur);
+        habillage::peindre(gauche, l, hauteur, couleur(Teinte::Cadre), &formes);
+        let bout = [(dessin::bout(false, 8, haute, 10.), fond)];
+        habillage::dimensionner(droite, 8, hauteur);
+        habillage::peindre(droite, 8, hauteur, couleur(Teinte::Cadre), &bout);
+        habillage::peindre_icone(fermer, Icone::Croix, (24, 24), teinte, encre, theme);
+        fermer.set_visible((actif || largeur >= ONGLET_MINIMAL) as i32);
     }
+}
+
+fn colorer_toujours(ui: &Interface) {
+    let coche = ETAT.with_borrow(|e| e.question.as_ref().is_some_and(|q| q.toujours));
+    let theme = theme(ui);
+    let couleur = |teinte: Teinte| theme[teinte as usize];
+    let (page, encre) = (couleur(Teinte::Page), couleur(Teinte::Encre));
+    let mut formes = vec![(dessin::Forme::Rond(1., 1., 18., 18., 5.), encre)];
+    if coche {
+        formes.extend(dessin::icone(Icone::Coche, (10., 10.), 16., page));
+    } else {
+        formes.push((dessin::Forme::Rond(2.5, 2.5, 15., 15., 3.5), page));
+    }
+    let mut image = dessin::image(20, 20, page, &formes);
+    ui.toujours.set_image(ButtonState::NORMAL, image.as_mut());
+    ui.toujours.set_background_color(page);
+    ui.toujours.set_enabled_text_colors(encre);
 }
 
 /// Remet les barres en accord avec l'onglet actif.
 fn rafraichir() {
     // Aussi au chargement : Chromium remet les couleurs du thème quand la fenêtre s'affiche.
-    colorer_onglets();
+    colorer();
     let (Some(ui), Some((vue, contexte))) = (interface(), vue_active()) else {
         return;
     };
@@ -971,13 +1116,13 @@ fn rafraichir() {
 
     let espace = match contexte {
         Contexte::Comptes => match &instance().profil {
-            Some(profil) => format!("Comptes ({profil})"),
-            None => "Comptes".into(),
+            Some(profil) => format!("Direct ({profil})"),
+            None => "Direct".into(),
         },
         Contexte::Ephemere => "Éphémère".into(),
         Contexte::Assistant => "Claude, sans compte".into(),
         Contexte::Tor => match ETAT.with_borrow(|e| e.tor.clone()) {
-            Some(EtatTor::Pret) => "Routé par Tor".into(),
+            Some(EtatTor::Pret) => "Tor".into(),
             Some(EtatTor::Connexion(p)) => format!("Connexion à Tor : {p} %"),
             Some(EtatTor::Arrete) | None => "Tor arrêté".into(),
         },
@@ -992,12 +1137,21 @@ fn rafraichir() {
     let web = contexte == Contexte::Comptes && adresse::externe(&url).is_some();
     let garde = web && donnees::avec(|s| s.est_favori(&url)) == Some(true);
     ui.favori.set_enabled(web as i32);
-    let (etoile, nom) = if garde {
-        ("★", "Retirer des favoris (Ctrl+D)")
+    let (etoile, encre, nom) = if garde {
+        (
+            Icone::EtoilePleine,
+            Teinte::Direct,
+            "Retirer des favoris (Ctrl+D)",
+        )
     } else {
-        ("☆", "Ajouter aux favoris (Ctrl+D)")
+        (
+            Icone::Etoile,
+            Teinte::Discret,
+            "Ajouter aux favoris (Ctrl+D)",
+        )
     };
-    ui.favori.set_text(Some(&etoile.into()));
+    let champ = Teinte::Champ;
+    habillage::peindre_icone(&ui.favori, etoile, ICONE, champ, encre, theme(&ui));
     ui.favori.set_accessible_name(Some(&nom.into()));
     ui.favori.set_tooltip_text(Some(&nom.into()));
     // Ne pas effacer ce que l'utilisateur est en train de taper.
@@ -1095,10 +1249,32 @@ fn agir(action: Action) {
                 ui.barre_outils.layout();
             }
         }
-        Action::OuvrirCompte => repondre(true, None),
-        Action::ResterTor => repondre(false, None),
-        Action::ToujoursCompte => repondre(true, Some(Bascule::Compte)),
-        Action::ToujoursTor => repondre(false, Some(Bascule::Tor)),
+        Action::OuvrirCompte => repondre(true),
+        Action::ResterTor => repondre(false),
+        Action::Toujours => {
+            ETAT.with_borrow_mut(|e| {
+                if let Some(question) = &mut e.question {
+                    question.toujours = !question.toujours;
+                }
+            });
+            if let Some(ui) = interface() {
+                nommer_toujours(&ui);
+                colorer_toujours(&ui);
+            }
+        }
+        Action::AnnulerQuestion => {
+            fermer_question();
+            focus_page();
+        }
+        Action::Minimiser | Action::Maximiser | Action::FermerFenetre => {
+            let Some(ui) = interface() else { return };
+            match action {
+                Action::Minimiser => ui.fenetre.minimize(),
+                Action::FermerFenetre => ui.fenetre.close(),
+                _ if ui.fenetre.is_maximized() == 1 => ui.fenetre.restore(),
+                _ => ui.fenetre.maximize(),
+            }
+        }
         Action::FermerOnglet => {
             if let Some(navigateur) = navigateur_actif() {
                 fermer_page(&navigateur);
@@ -1482,29 +1658,9 @@ pub fn montrer_assistant(texte: Option<&str>, question: Option<Option<&str>>) {
         .set_text(Some(&detail.unwrap_or_default().into()));
     ui.detail_assistant.select_range(Some(&Range::default()));
     ui.detail_assistant.set_visible(detail.is_some() as i32);
-    let [autoriser, refuser] = &ui.accords_assistant;
-    let choix = autoriser.parent_view();
-    // Remises à chaque fois : Chromium reprend celles du thème quand la fenêtre s'affiche.
-    let fond = if question.is_some() {
-        0xFFFFD866
-    } else {
-        0xFFFBDDC0
-    };
-    for vue in [
-        Some(View::from(&ui.assistant)),
-        Some(View::from(&ui.texte_assistant)),
-        ui.texte_assistant.parent_view(),
-        choix.clone(),
-    ] {
-        vue.inspect(|vue| vue.set_background_color(fond));
-    }
-    ui.texte_assistant.set_enabled_text_colors(0xFF241F31);
-    for bouton in [autoriser, refuser] {
-        bouton.set_background_color(0xFFFFFFFF);
-        bouton.set_enabled_text_colors(0xFF241F31);
-    }
-    choix.inspect(|vue| vue.set_visible(question.is_some() as i32));
+    ui.accords_assistant.set_visible(question.is_some() as i32);
     ui.assistant.set_visible(texte.is_some() as i32);
+    colorer();
     disposer(&ui);
 }
 
@@ -1569,16 +1725,20 @@ fn etiqueter(indice: usize) {
     match contexte {
         Contexte::Ephemere => prefixe.push_str("[Éph.] "),
         Contexte::Assistant => prefixe.push_str("[Claude] "),
-        // Dans la fenêtre commune, la couleur seule ne suffirait pas.
-        Contexte::Tor if instance().espace == Espace::Comptes => prefixe.push_str("[Tor] "),
         _ => {}
     }
     if veille {
         prefixe.push_str("[Veille] ");
     }
-    let court = format!("{prefixe}{}", nettoyer(&titre, 24));
+    let court = format!("{prefixe}{}", nettoyer(&titre, 40));
     bouton.set_text(Some(&court.as_str().into()));
-    let complet: CefString = format!("Onglet {prefixe}{}", nettoyer(&titre, 200))
+    // Le dessin du trajet ne se lit pas à voix haute.
+    let tor = if contexte == Contexte::Tor {
+        "Tor "
+    } else {
+        ""
+    };
+    let complet: CefString = format!("Onglet {tor}{prefixe}{}", nettoyer(&titre, 200))
         .as_str()
         .into();
     bouton.set_tooltip_text(Some(&complet));
@@ -1746,6 +1906,7 @@ pub fn aiguiller(
                                 site,
                                 nouvel_onglet,
                                 posee: Instant::now(),
+                                toujours: false,
                             },
                             toujours,
                         );
@@ -1765,44 +1926,82 @@ fn poser(question: Question, toujours: bool) {
             .and_then(|u| u.host_str().map(String::from))
             .unwrap_or_default()
     };
-    let texte = match &question.site {
-        Some(site) => format!("Connexion Google : rouvrir {site} avec votre compte, sans Tor ?"),
-        None => format!(
-            "Ouvrir {} avec votre compte, sans Tor ?",
-            hote(&question.cible)
+    let (nom, texte) = match &question.site {
+        Some(site) => (
+            site.clone(),
+            format!("Connexion Google : rouvrir {site} avec votre compte ?"),
         ),
+        None => {
+            let hote = hote(&question.cible);
+            let nom = hote.strip_prefix("www.").unwrap_or(&hote).to_string();
+            let texte = format!("Ouvrir {nom} avec votre compte ?");
+            (nom, texte)
+        }
     };
     // Le nom vient d'un site : la page ne doit pas pouvoir pousser les boutons hors de la fenêtre.
-    let texte: CefString = nettoyer(&texte, 100).as_str().into();
-    ui.texte_question.set_text(Some(&texte));
-    ui.texte_question.set_accessible_name(Some(&texte));
-    // Des couleurs qu'aucune barre n'a, et celles des onglets pour les réponses. Remises à chaque
-    // fois : Chromium reprend celles du thème quand la fenêtre s'affiche.
-    let [compte, tor] = &ui.reponses;
-    for fond in [
-        Some(View::from(&ui.question)),
-        Some(View::from(&ui.texte_question)),
-        compte.parent_view(),
-    ] {
-        fond.inspect(|vue| vue.set_background_color(0xFFFFD866));
-    }
-    ui.texte_question.set_enabled_text_colors(0xFF241F31);
-    let [toujours_compte, toujours_tor] = &ui.toujours;
-    for (bouton, fond, encre) in [
-        (compte, 0xFF1A5FB4, 0xFFFFFFFF),
-        (tor, 0xFF1B6B3A, 0xFFFFFFFF),
-        (toujours_compte, 0xFFFFFFFF, 0xFF1A5FB4),
-        (toujours_tor, 0xFFFFFFFF, 0xFF1B6B3A),
-    ] {
-        bouton.set_background_color(fond);
-        bouton.set_enabled_text_colors(encre);
-    }
-    for bouton in &ui.toujours {
-        bouton.set_visible(toujours as i32);
-    }
-    ui.question.set_visible(1);
-    disposer(&ui);
+    ecrire(&ui.texte_question, &nettoyer(&texte, 100));
+    let nom = nettoyer(&nom, 40);
+    let [compte, tor] = &ui.cartes;
+    ecrire(&compte.textes[1], &format!("{nom} voit votre adresse IP."));
+    ecrire(
+        &tor.textes[0],
+        &format!("{nom} ne voit pas votre adresse IP."),
+    );
     ETAT.with_borrow_mut(|e| e.question = Some(question));
+    nommer_toujours(&ui);
+    ui.toujours.set_visible(toujours as i32);
+    ui.question.set_visible(1);
+    colorer();
+    disposer(&ui);
+}
+
+fn ecrire(bouton: &LabelButton, texte: &str) {
+    let texte: CefString = texte.into();
+    bouton.set_text(Some(&texte));
+    bouton.set_accessible_name(Some(&texte));
+}
+
+fn nommer_toujours(ui: &Interface) {
+    let (nom, coche) = ETAT.with_borrow(|e| {
+        let question = e.question.as_ref();
+        let maison = question.and_then(|q| bascule::maison(&q.cible));
+        let nom = bascule::SERVICES
+            .iter()
+            .find(|s| Some(s.0) == maison)
+            .map_or("ce service", |s| s.1);
+        (nom, question.is_some_and(|q| q.toujours))
+    });
+    let texte = format!("Toujours faire ce choix pour {nom}");
+    ui.toujours
+        .set_text(Some(&format!(" {texte}").as_str().into()));
+    let etat = if coche { "coché" } else { "non coché" };
+    ui.toujours
+        .set_accessible_name(Some(&format!("{texte}, {etat}").as_str().into()));
+}
+
+/// Deux cartes de même largeur, centrées. Dans une petite fenêtre, il ne reste que les réponses :
+/// elles doivent toujours être visibles.
+fn disposer_question(ui: &Interface) {
+    let cadre = ui.fenetre.bounds();
+    let total = (cadre.width - 48).min(860);
+    let marge = (cadre.width - total) / 2;
+    let complet = cadre.width >= 720 && cadre.height >= 520;
+    let vertical = if complet { 20 } else { 8 };
+    ui.question.set_insets(Some(&Insets {
+        top: vertical,
+        left: marge,
+        bottom: vertical,
+        right: marge,
+    }));
+    let largeur = (total - ENTRE_CARTES) / 2 - 2 * COIN;
+    for carte in &ui.cartes {
+        carte.marque.set_visible(complet as i32);
+        for texte in &carte.textes {
+            texte.set_visible(complet as i32);
+            habillage::dimensionner(texte, largeur, 22);
+        }
+        carte.air.set_visible(complet as i32);
+    }
 }
 
 fn fermer_question() {
@@ -1817,7 +2016,7 @@ fn fermer_question() {
 /// Un clic destiné à la page ne doit pas répondre à une question qui vient d'apparaître dessous.
 const DELAI_REPONSE: Duration = Duration::from_millis(500);
 
-fn repondre(compte: bool, toujours: Option<Bascule>) {
+fn repondre(compte: bool) {
     let trop_tot = |q: &Question| q.posee.elapsed() < DELAI_REPONSE;
     if ETAT.with_borrow(|e| e.question.as_ref().is_none_or(trop_tot)) {
         return;
@@ -1828,6 +2027,12 @@ fn repondre(compte: bool, toujours: Option<Bascule>) {
         disposer(&ui);
     }
     let Some(question) = question else { return };
+    let choix = if compte {
+        Bascule::Compte
+    } else {
+        Bascule::Tor
+    };
+    let toujours = question.toujours.then_some(choix);
     if let Some(service) = bascule::maison(&question.cible).filter(|_| toujours.is_some()) {
         let mut reglages = reglages::lire(&instance().racine);
         reglages.regler(service, toujours);
@@ -2022,7 +2227,7 @@ fn retirer(indice: usize) {
         let contexte = if garder { None } else { e.memoire.take() };
         (onglet, actif, vide, contexte, affiche)
     });
-    ui.barre_onglets
+    ui.onglets
         .remove_child_view(Some(&mut View::from(&onglet.cadre)));
     if let Some(vue) = &onglet.vue {
         ui.zone.remove_child_view(Some(&mut View::from(vue)));
@@ -2057,7 +2262,7 @@ fn bouton(texte: &str, nom: &str) -> Option<LabelButton> {
 }
 
 fn bouton_onglet_fermer() -> Option<LabelButton> {
-    let bouton = label_button_create(Some(&mut BoutonFermer::new()), Some(&"✕".into()))?;
+    let bouton = label_button_create(Some(&mut BoutonFermer::new()), None)?;
     bouton.set_accessible_name(Some(&"Fermer l'onglet".into()));
     bouton.set_tooltip_text(Some(&"Fermer l'onglet".into()));
     bouton.set_focusable(1);
@@ -2071,68 +2276,358 @@ fn bouton_action(texte: &str, nom: &str, action: Action) -> Option<LabelButton> 
     Some(bouton)
 }
 
-fn rangee(panneau: &Panel) -> Option<BoxLayout> {
+/// Morceau arrondi d'un bouton : il répond au clic comme lui, mais le clavier l'ignore.
+fn embout(mut delegue: ButtonDelegate, nom: &str, id: i32) -> Option<LabelButton> {
+    let bouton = label_button_create(Some(&mut delegue), None)?;
+    bouton.set_accessible_name(Some(&nom.into()));
+    bouton.set_focusable(0);
+    bouton.set_id(id);
+    Some(bouton)
+}
+
+/// Texte seul, sans la marge d'un bouton.
+fn etiquette(texte: &str, police: &CefString) -> Option<LabelButton> {
+    let etiquette = label_button_create(Some(&mut DelegueBouton::new()), Some(&texte.into()))?;
+    etiquette.set_accessible_name(Some(&texte.into()));
+    etiquette.set_font_list(Some(police));
+    etiquette.set_horizontal_alignment(HorizontalAlignment::LEFT);
+    etiquette.set_insets(Some(&Insets::default()));
+    Some(etiquette)
+}
+
+fn rangee(panneau: &Panel, marges: Insets, entre: i32) -> Option<BoxLayout> {
     panneau.set_to_box_layout(Some(&BoxLayoutSettings {
         horizontal: 1,
-        inside_border_insets: Insets {
-            top: 4,
-            left: 6,
-            bottom: 4,
-            right: 6,
-        },
-        between_child_spacing: ESPACE,
+        inside_border_insets: marges,
+        between_child_spacing: entre,
         cross_axis_alignment: AxisAlignment::CENTER,
         ..Default::default()
     }))
 }
 
-fn construire(fenetre: &Window) -> Option<Interface> {
-    let barre_onglets = panel_create(None)?;
-    rangee(&barre_onglets)?;
-    let tor = instance().espace == Espace::Tor;
-    let nouveau = bouton_action(
-        "+",
-        if tor {
-            "Nouvel onglet Tor (Ctrl+T)"
-        } else {
-            "Nouvel onglet (Ctrl+T)"
-        },
-        Action::NouvelOnglet,
-    )?;
-    barre_onglets.add_child_view(Some(&mut View::from(&nouveau)));
-    let commune = greffe::possible();
-    if commune && !tor {
-        let direct = bouton_action(
-            "+ Direct",
-            "Nouvel onglet en connexion directe, sans Tor",
-            Action::OngletComptes,
-        )?;
-        direct.set_enabled_text_colors(0xFF1A5FB4);
-        barre_onglets.add_child_view(Some(&mut View::from(&direct)));
+fn marges(vertical: i32, horizontal: i32) -> Insets {
+    Insets {
+        top: vertical,
+        left: horizontal,
+        bottom: vertical,
+        right: horizontal,
     }
+}
+
+/// Bouton rond et plein. `bouton` est déjà nommé, `embouts` sont ses deux extrémités.
+/// `large` : prend toute la place offerte. `teintes` : la sienne, celle de son texte, celle de ce qui l'entoure.
+fn pastille(
+    habillage: &mut Habillage,
+    bouton: &LabelButton,
+    embouts: [LabelButton; 2],
+    hauteur: i32,
+    teintes: [Teinte; 3],
+    large: bool,
+) -> Option<Panel> {
+    let [plein, encre, autour] = teintes;
+    let panneau = panel_create(None)?;
+    let disposition = rangee(&panneau, Insets::default(), 0)?;
+    let largeur = hauteur / 2;
+    let [gauche, droite] = embouts;
+    habillage.fond(&panneau, plein);
+    habillage.bout(&gauche, true, (largeur, hauteur), plein, autour);
+    habillage.bout(&droite, false, (largeur, hauteur), plein, autour);
+    habillage.texte(bouton, plein, encre);
+    bouton.set_insets(Some(&Insets::default()));
+    bouton.set_minimum_size(Some(&Size {
+        width: 0,
+        height: hauteur,
+    }));
+    bouton.set_horizontal_alignment(HorizontalAlignment::CENTER);
+    for vue in [&gauche, bouton, &droite] {
+        panneau.add_child_view(Some(&mut View::from(vue)));
+    }
+    disposition.set_flex_for_view(Some(&mut View::from(bouton)), large as i32);
+    Some(panneau)
+}
+
+fn pastille_action(
+    habillage: &mut Habillage,
+    (texte, nom, action): (&str, &str, Action),
+    hauteur: i32,
+    teintes: [Teinte; 3],
+    large: bool,
+) -> Option<Panel> {
+    let bouton = bouton_action(texte, nom, action)?;
+    bouton.set_font_list(Some(&police(true, 13)));
+    let bout = || embout(DelegueBouton::new(), nom, action as i32 + 1);
+    pastille(
+        habillage,
+        &bouton,
+        [bout()?, bout()?],
+        hauteur,
+        teintes,
+        large,
+    )
+}
+
+/// Teintes de la barre et de son champ : celles de Tor dans une instance Tor.
+fn barre() -> Teinte {
+    match instance().espace {
+        Espace::Comptes => Teinte::Barre,
+        Espace::Tor => Teinte::BarreTor,
+    }
+}
+
+fn champ() -> Teinte {
+    match instance().espace {
+        Espace::Comptes => Teinte::Champ,
+        Espace::Tor => Teinte::ChampTor,
+    }
+}
+
+const ICONE: (i32, i32) = (36, 36);
+/// Réduire, agrandir et fermer la fenêtre.
+const CONTROLE: (i32, i32) = (40, 36);
+const HAUTEUR_CHAMP: i32 = 40;
+/// Rayon et marge des cartes de la question.
+const COIN: i32 = 16;
+const ENTRE_CARTES: i32 = 16;
+
+/// Carte à coins ronds : les coins sont des images, dans une ligne en haut et une en bas.
+fn carte(
+    habillage: &mut Habillage,
+    tor: bool,
+    textes: [&str; 2],
+    reponse: (&str, &str, Action),
+) -> Option<(Panel, Carte)> {
+    let (fond, plein, sur) = if tor {
+        (Teinte::FondTor, Teinte::Tor, Teinte::SurTor)
+    } else {
+        (Teinte::FondDirect, Teinte::Direct, Teinte::SurDirect)
+    };
+    let carte = panel_create(None)?;
+    carte.set_to_box_layout(Some(&BoxLayoutSettings {
+        cross_axis_alignment: AxisAlignment::STRETCH,
+        ..Default::default()
+    }))?;
+    habillage.fond(&carte, fond);
+    let mut ligne = |haut: bool| {
+        let ligne = panel_create(None)?;
+        let disposition = rangee(&ligne, Insets::default(), 0)?;
+        habillage.fond(&ligne, fond);
+        let milieu = panel_create(None)?;
+        habillage.fond(&milieu, fond);
+        for gauche in [true, false] {
+            let coin = embout(DelegueBouton::new(), "", 0)?;
+            habillage.image(&coin, (COIN, COIN), Teinte::Page, move |t| {
+                vec![(dessin::coin(gauche, haut, COIN), t[fond as usize])]
+            });
+            ligne.add_child_view(Some(&mut View::from(&coin)));
+            if gauche {
+                ligne.add_child_view(Some(&mut View::from(&milieu)));
+                disposition.set_flex_for_view(Some(&mut View::from(&milieu)), 1);
+            }
+        }
+        Some(ligne)
+    };
+    let (haut, bas) = (ligne(true)?, ligne(false)?);
+    let milieu = panel_create(None)?;
+    milieu.set_to_box_layout(Some(&BoxLayoutSettings {
+        inside_border_insets: marges(0, COIN),
+        cross_axis_alignment: AxisAlignment::STRETCH,
+        ..Default::default()
+    }))?;
+    habillage.fond(&milieu, fond);
+    let marque = embout(DelegueBouton::new(), "", 0)?;
+    marque.set_horizontal_alignment(HorizontalAlignment::LEFT);
+    habillage.image(&marque, (76, 40), fond, move |t| {
+        dessin::trajet(tor, 1., 16., 70., t[plein as usize])
+    });
+    milieu.add_child_view(Some(&mut View::from(&marque)));
+    let textes = [
+        etiquette(textes[0], &police(false, 14))?,
+        etiquette(textes[1], &police(false, 14))?,
+    ];
+    for texte in &textes {
+        habillage.texte(texte, fond, Teinte::Encre);
+        milieu.add_child_view(Some(&mut View::from(texte)));
+    }
+    let air = panel_create(Some(&mut Vide::new(1, 14)))?;
+    habillage.fond(&air, fond);
+    milieu.add_child_view(Some(&mut View::from(&air)));
+    let reponse = pastille_action(habillage, reponse, 40, [plein, sur, fond], true)?;
+    milieu.add_child_view(Some(&mut View::from(&reponse)));
+    for vue in [&haut, &milieu, &bas] {
+        carte.add_child_view(Some(&mut View::from(vue)));
+    }
+    let contenu = Carte {
+        marque,
+        textes,
+        air,
+    };
+    Some((carte, contenu))
+}
+
+fn construire(fenetre: &Window) -> Option<Interface> {
+    let mut habillage = Habillage::default();
+    let h = &mut habillage;
+    let tor = instance().espace == Espace::Tor;
+    let commune = greffe::possible();
+    let (barre, champ) = (barre(), champ());
+
+    // Les onglets, à la place de la barre de titre.
+    let barre_onglets = panel_create(None)?;
+    let disposition = rangee(&barre_onglets, marges(0, 6), 0)?;
+    h.fond(&barre_onglets, Teinte::Cadre);
+    let onglets = panel_create(None)?;
+    rangee(&onglets, Insets::default(), ESPACE)?;
+    h.fond(&onglets, Teinte::Cadre);
+    let nom = if tor {
+        "Nouvel onglet Tor (Ctrl+T)"
+    } else {
+        "Nouvel onglet (Ctrl+T)"
+    };
+    let nouveau = bouton_action("", nom, Action::NouvelOnglet)?;
+    h.icone(&nouveau, Icone::Plus, ICONE, Teinte::Cadre);
+    onglets.add_child_view(Some(&mut View::from(&nouveau)));
+    if commune && !tor {
+        let direct = pastille_action(
+            h,
+            (
+                "+ Direct",
+                "Nouvel onglet en connexion directe, sans Tor",
+                Action::OngletComptes,
+            ),
+            30,
+            [Teinte::FondDirect, Teinte::Direct, Teinte::Cadre],
+            false,
+        )?;
+        onglets.add_child_view(Some(&mut View::from(&direct)));
+    }
+    let vide = panel_create(Some(&mut Vide::new(24, HAUTEUR_ONGLETS)))?;
+    h.fond(&vide, Teinte::Cadre);
+    let mut vue_onglets = View::from(&onglets);
+    barre_onglets.add_child_view(Some(&mut vue_onglets));
+    barre_onglets.add_child_view(Some(&mut View::from(&vide)));
+    // Trop d'onglets débordent dans leur rangée, sans pousser les boutons de la fenêtre.
+    disposition.set_flex_for_view(Some(&mut vue_onglets), 1);
+    let controle = |nom: &str, action| {
+        let bouton = bouton_action("", nom, action)?;
+        habillage::dimensionner(&bouton, CONTROLE.0, CONTROLE.1);
+        // Au clavier, ces actions ont déjà les raccourcis du système.
+        bouton.set_focusable(0);
+        barre_onglets.add_child_view(Some(&mut View::from(&bouton)));
+        Some(bouton)
+    };
+    let minimiser = controle("Réduire la fenêtre", Action::Minimiser)?;
+    h.icone(&minimiser, Icone::Reduire, CONTROLE, Teinte::Cadre);
+    let maximiser = controle("Agrandir ou rétablir la fenêtre", Action::Maximiser)?;
+    let quitter = controle("Fermer la fenêtre", Action::FermerFenetre)?;
+    h.icone(&quitter, Icone::Croix, CONTROLE, Teinte::Cadre);
 
     let barre_outils = panel_create(None)?;
-    let disposition_outils = rangee(&barre_outils)?;
-    let retour = bouton_action("←", "Page précédente (Alt+Gauche)", Action::Retour)?;
-    let avance = bouton_action("→", "Page suivante (Alt+Droite)", Action::Avance)?;
-    let recharger = bouton_action("⟳", "Recharger la page (F5)", Action::Recharger)?;
+    let disposition_outils = rangee(&barre_outils, marges(7, 8), ESPACE)?;
+    h.fond(&barre_outils, barre);
+    let mut outil = |icone, nom: &str, action| {
+        let bouton = bouton_action("", nom, action)?;
+        h.icone(&bouton, icone, ICONE, barre);
+        Some(bouton)
+    };
+    let retour = outil(
+        Icone::Retour,
+        "Page précédente (Alt+Gauche)",
+        Action::Retour,
+    )?;
+    let avance = outil(Icone::Avance, "Page suivante (Alt+Droite)", Action::Avance)?;
+    let recharger = outil(
+        Icone::Recharger,
+        "Recharger la page (F5)",
+        Action::Recharger,
+    )?;
+    let regler = outil(Icone::Reglages, "Réglages", Action::Reglages)?;
+    let menu = outil(Icone::Menu, "Menu", Action::Menu)?;
+    for bouton in [&retour, &avance, &recharger] {
+        barre_outils.add_child_view(Some(&mut View::from(bouton)));
+    }
+
+    // Champ rond : l'espace et ses autorisations, l'adresse, le favori.
+    let cadre_adresse = panel_create(None)?;
+    let disposition_adresse = rangee(&cadre_adresse, Insets::default(), 0)?;
+    h.fond(&cadre_adresse, champ);
+    let nom_espace = "Connexion et autorisations du site";
+    let (fond_puce, encre_puce) = if tor {
+        (Teinte::FondTor, Teinte::Tor)
+    } else {
+        (Teinte::FondDirect, Teinte::Direct)
+    };
+    let puce = embout(BoutonSite::new(), nom_espace, 0)?;
+    h.image(&puce, (58, HAUTEUR_CHAMP), barre, move |t| {
+        let rayon = HAUTEUR_CHAMP as f32 / 2.;
+        let encre = t[encre_puce as usize];
+        let puce = dessin::Forme::Rond(5., 5., 200., HAUTEUR_CHAMP as f32 - 10., rayon - 5.);
+        let mut formes = vec![
+            (
+                dessin::bout(true, 58, HAUTEUR_CHAMP, rayon),
+                t[champ as usize],
+            ),
+            (puce, t[fond_puce as usize]),
+        ];
+        formes.extend(dessin::trajet(tor, 15., rayon, 32., encre));
+        formes
+    });
     let espace = label_button_create(Some(&mut BoutonSite::new()), None)?;
+    espace.set_accessible_name(Some(&nom_espace.into()));
+    espace.set_tooltip_text(Some(&nom_espace.into()));
+    espace.set_focusable(1);
+    espace.set_font_list(Some(&police(true, 13)));
+    espace.set_insets(Some(&marges(0, 4)));
+    let haut_puce = HAUTEUR_CHAMP - 10;
+    espace.set_minimum_size(Some(&Size {
+        width: 0,
+        height: haut_puce,
+    }));
+    h.texte(&espace, fond_puce, encre_puce);
+    let bout_puce = embout(BoutonSite::new(), nom_espace, 0)?;
+    h.bout(
+        &bout_puce,
+        false,
+        (haut_puce / 2, haut_puce),
+        fond_puce,
+        champ,
+    );
     let adresse = textfield_create(Some(&mut DelegueAdresse::new()))?;
     adresse.set_accessible_name(Some(&"Adresse ou recherche".into()));
     adresse.set_placeholder_text(Some(&"Adresse ou recherche DuckDuckGo".into()));
-    for bouton in [&retour, &avance, &recharger, &espace] {
-        barre_outils.add_child_view(Some(&mut View::from(bouton)));
+    adresse.set_font_list(Some(&police(false, 14)));
+    adresse.set_insets(Some(&marges(4, 8)));
+    let favori = bouton_action("", "Ajouter aux favoris (Ctrl+D)", Action::Favori)?;
+    habillage::dimensionner(&favori, ICONE.0, ICONE.1);
+    favori.set_visible(!tor as i32);
+    let bout_champ = embout(
+        DelegueBouton::new(),
+        "Adresse ou recherche",
+        Action::Adresse as i32 + 1,
+    )?;
+    h.bout(
+        &bout_champ,
+        false,
+        (HAUTEUR_CHAMP / 2, HAUTEUR_CHAMP),
+        champ,
+        barre,
+    );
+    for bouton in [&puce, &espace, &bout_puce] {
+        cadre_adresse.add_child_view(Some(&mut View::from(bouton)));
     }
     let mut vue_adresse = View::from(&adresse);
-    barre_outils.add_child_view(Some(&mut vue_adresse));
-    disposition_outils.set_flex_for_view(Some(&mut vue_adresse), 1);
-    let favori = bouton_action("☆", "Ajouter aux favoris (Ctrl+D)", Action::Favori)?;
-    favori.set_visible(!tor as i32);
-    barre_outils.add_child_view(Some(&mut View::from(&favori)));
+    cadre_adresse.add_child_view(Some(&mut vue_adresse));
+    disposition_adresse.set_flex_for_view(Some(&mut vue_adresse), 1);
+    for bouton in [&favori, &bout_champ] {
+        cadre_adresse.add_child_view(Some(&mut View::from(bouton)));
+    }
+    let mut vue_cadre = View::from(&cadre_adresse);
+    barre_outils.add_child_view(Some(&mut vue_cadre));
+    disposition_outils.set_flex_for_view(Some(&mut vue_cadre), 1);
+
+    // Dans la fenêtre commune, ce choix est dans la page Réglages.
     let reglage = bouton_action("", "", Action::ReglerBascule)?;
     nommer_reglage(&reglage);
-    reglage.set_visible(tor as i32);
-    barre_outils.add_child_view(Some(&mut View::from(&reglage)));
+    reglage.set_visible((tor && !instance().greffe) as i32);
     let autre = bouton_action(
         if tor { "Comptes" } else { "Tor" },
         if tor {
@@ -2143,32 +2638,43 @@ fn construire(fenetre: &Window) -> Option<Interface> {
         Action::AutreEspace,
     )?;
     autre.set_visible(!commune as i32);
-    barre_outils.add_child_view(Some(&mut View::from(&autre)));
-    let menu = bouton_action("☰", "Menu", Action::Menu)?;
-    barre_outils.add_child_view(Some(&mut View::from(&menu)));
+    regler.set_visible((!tor || instance().greffe) as i32);
+    for bouton in [&reglage, &autre] {
+        bouton.set_font_list(Some(&police(false, 13)));
+        h.texte(bouton, barre, Teinte::Encre);
+    }
+    for bouton in [&reglage, &autre, &regler, &menu] {
+        barre_outils.add_child_view(Some(&mut View::from(bouton)));
+    }
 
     let recherche = panel_create(None)?;
-    rangee(&recherche)?;
+    rangee(&recherche, marges(6, 12), ESPACE)?;
+    h.fond(&recherche, barre);
     let texte_recherche = textfield_create(Some(&mut DelegueRecherche::new()))?;
     texte_recherche.set_accessible_name(Some(&"Rechercher dans la page".into()));
     texte_recherche.set_placeholder_text(Some(&"Rechercher dans la page".into()));
+    texte_recherche.set_font_list(Some(&police(false, 14)));
+    texte_recherche.set_insets(Some(&marges(4, 12)));
     recherche.add_child_view(Some(&mut View::from(&texte_recherche)));
-    let resultat = label_button_create(Some(&mut DelegueBouton::new()), None)?;
+    let resultat = etiquette("", &police(false, 13))?;
+    resultat.set_insets(Some(&marges(0, 8)));
+    h.texte(&resultat, barre, Teinte::Encre);
     recherche.add_child_view(Some(&mut View::from(&resultat)));
-    for (texte, nom, action) in [
+    for (icone, nom, action) in [
         (
-            "Précédent",
+            Icone::Haut,
             "Résultat précédent (Maj+F3)",
             Action::ChercherPrecedent,
         ),
-        ("Suivant", "Résultat suivant (F3)", Action::ChercherSuivant),
+        (Icone::Bas, "Résultat suivant (F3)", Action::ChercherSuivant),
         (
-            "Fermer",
+            Icone::Croix,
             "Fermer la recherche (Échap)",
             Action::FinRecherche,
         ),
     ] {
-        let bouton = bouton_action(texte, nom, action)?;
+        let bouton = bouton_action("", nom, action)?;
+        h.icone(&bouton, icone, ICONE, barre);
         recherche.add_child_view(Some(&mut View::from(&bouton)));
     }
     recherche.set_visible(0);
@@ -2176,152 +2682,181 @@ fn construire(fenetre: &Window) -> Option<Interface> {
     // Le texte a sa propre ligne : même long, il ne pousse pas les réponses hors de la fenêtre.
     let question = panel_create(None)?;
     question.set_to_box_layout(Some(&BoxLayoutSettings {
-        inside_border_insets: Insets {
-            top: 10,
-            left: 12,
-            bottom: 10,
-            right: 12,
-        },
-        between_child_spacing: 6,
-        cross_axis_alignment: AxisAlignment::START,
+        between_child_spacing: 12,
+        cross_axis_alignment: AxisAlignment::STRETCH,
         ..Default::default()
     }))?;
-    let gras = CefString::from("sans-serif, Bold 17px");
-    let texte_question = label_button_create(Some(&mut DelegueBouton::new()), None)?;
-    texte_question.set_font_list(Some(&gras));
-    question.add_child_view(Some(&mut View::from(&texte_question)));
-    let reponses = [
-        bouton_action(
-            "Avec mon compte, sans Tor",
+    h.fond(&question, Teinte::Page);
+    let entete = panel_create(None)?;
+    let disposition = rangee(&entete, Insets::default(), ESPACE)?;
+    h.fond(&entete, Teinte::Page);
+    let texte_question = etiquette("", &police(true, 20))?;
+    h.texte(&texte_question, Teinte::Page, Teinte::Encre);
+    let mut vue_question = View::from(&texte_question);
+    entete.add_child_view(Some(&mut vue_question));
+    disposition.set_flex_for_view(Some(&mut vue_question), 1);
+    let annuler_question = bouton_action("", "Ne pas ouvrir ce lien", Action::AnnulerQuestion)?;
+    h.icone(&annuler_question, Icone::Croix, ICONE, Teinte::Page);
+    entete.add_child_view(Some(&mut View::from(&annuler_question)));
+    question.add_child_view(Some(&mut View::from(&entete)));
+    let choix = panel_create(None)?;
+    let disposition = rangee(&choix, Insets::default(), ENTRE_CARTES)?;
+    h.fond(&choix, Teinte::Page);
+    let (vue_compte, compte) = carte(
+        h,
+        false,
+        ["Avec le compte Google enregistré ici.", ""],
+        (
+            "Ouvrir avec mon compte",
             "Ouvrir dans un onglet Comptes, en connexion directe",
             Action::OuvrirCompte,
-        )?,
-        bouton_action(
+        ),
+    )?;
+    let (vue_tor, sous_tor) = carte(
+        h,
+        true,
+        ["", "Votre compte n'est pas utilisé."],
+        (
             "Rester sous Tor",
             "Continuer sous Tor, sans compte",
             Action::ResterTor,
-        )?,
-    ];
-    let toujours = [
-        bouton_action(
-            "Toujours avec mon compte",
-            "Ne plus demander pour ce service : ouvrir dans un onglet Comptes",
-            Action::ToujoursCompte,
-        )?,
-        bouton_action(
-            "Toujours sous Tor",
-            "Ne plus demander pour ce service : rester sous Tor",
-            Action::ToujoursTor,
-        )?,
-    ];
-    let choix = panel_create(None)?;
-    rangee(&choix)?;
-    for bouton in &reponses {
-        bouton.set_font_list(Some(&gras));
-    }
-    for bouton in reponses.iter().chain(&toujours) {
-        bouton.set_minimum_size(Some(&Size {
-            width: 0,
-            height: 38,
-        }));
-        choix.add_child_view(Some(&mut View::from(bouton)));
+        ),
+    )?;
+    for vue in [&vue_compte, &vue_tor] {
+        choix.add_child_view(Some(&mut View::from(vue)));
+        disposition.set_flex_for_view(Some(&mut View::from(vue)), 1);
     }
     question.add_child_view(Some(&mut View::from(&choix)));
+    let toujours = bouton_action("", "", Action::Toujours)?;
+    toujours.set_horizontal_alignment(HorizontalAlignment::LEFT);
+    toujours.set_font_list(Some(&police(false, 14)));
+    toujours.set_insets(Some(&marges(4, 0)));
+    question.add_child_view(Some(&mut View::from(&toujours)));
     question.set_visible(0);
 
     let assistant = panel_create(None)?;
     assistant.set_to_box_layout(Some(&BoxLayoutSettings {
-        inside_border_insets: Insets {
-            top: 6,
-            left: 12,
-            bottom: 6,
-            right: 12,
-        },
-        between_child_spacing: 6,
+        inside_border_insets: marges(8, 14),
+        between_child_spacing: 8,
         cross_axis_alignment: AxisAlignment::STRETCH,
         ..Default::default()
     }))?;
+    h.fond(&assistant, Teinte::FondDirect);
     let ligne = panel_create(None)?;
-    rangee(&ligne)?;
+    rangee(&ligne, Insets::default(), 8)?;
+    h.fond(&ligne, Teinte::FondDirect);
     // Avant le texte : même long, il ne pousse pas l'arrêt hors de la fenêtre.
-    let arreter = bouton_action(
-        "Arrêter Claude",
-        "Arrêter Claude et fermer ses onglets",
-        Action::AssistantArreter,
+    let arreter = pastille_action(
+        h,
+        (
+            "Arrêter Claude",
+            "Arrêter Claude et fermer ses onglets",
+            Action::AssistantArreter,
+        ),
+        34,
+        [Teinte::Direct, Teinte::SurDirect, Teinte::FondDirect],
+        false,
     )?;
     ligne.add_child_view(Some(&mut View::from(&arreter)));
-    let texte_assistant = label_button_create(Some(&mut DelegueBouton::new()), None)?;
+    let texte_assistant = etiquette("", &police(true, 14))?;
+    h.texte(&texte_assistant, Teinte::FondDirect, Teinte::Encre);
     ligne.add_child_view(Some(&mut View::from(&texte_assistant)));
     assistant.add_child_view(Some(&mut View::from(&ligne)));
     let detail_assistant = textfield_create(None)?;
     detail_assistant.set_read_only(1);
     detail_assistant.set_accessible_name(Some(&"Texte entier de la demande de Claude".into()));
     assistant.add_child_view(Some(&mut View::from(&detail_assistant)));
-    let accords_assistant = [
-        bouton_action(
+    let accords_assistant = panel_create(None)?;
+    rangee(&accords_assistant, Insets::default(), 8)?;
+    h.fond(&accords_assistant, Teinte::FondDirect);
+    for textes in [
+        (
             "Autoriser",
             "Autoriser cette demande de Claude",
             Action::AssistantAutoriser,
-        )?,
-        bouton_action(
+        ),
+        (
             "Refuser",
             "Refuser cette demande de Claude",
             Action::AssistantRefuser,
-        )?,
-    ];
-    let choix = panel_create(None)?;
-    rangee(&choix)?;
-    for bouton in &accords_assistant {
-        bouton.set_font_list(Some(&gras));
-        choix.add_child_view(Some(&mut View::from(bouton)));
+        ),
+    ] {
+        let teintes = [Teinte::Survol, Teinte::Encre, Teinte::FondDirect];
+        let bouton = pastille_action(h, textes, 34, teintes, false)?;
+        accords_assistant.add_child_view(Some(&mut View::from(&bouton)));
     }
-    assistant.add_child_view(Some(&mut View::from(&choix)));
+    assistant.add_child_view(Some(&mut View::from(&accords_assistant)));
     assistant.set_visible(0);
 
     let demande = panel_create(None)?;
-    rangee(&demande)?;
-    let texte_demande = label_button_create(Some(&mut DelegueBouton::new()), None)?;
+    rangee(&demande, marges(8, 14), 8)?;
+    h.fond(&demande, Teinte::Page);
+    let texte_demande = etiquette("", &police(true, 14))?;
+    h.texte(&texte_demande, Teinte::Page, Teinte::Encre);
     demande.add_child_view(Some(&mut View::from(&texte_demande)));
     for (texte, reponse) in [
         ("Autoriser", Reponse::Autoriser),
         ("Bloquer", Reponse::Bloquer),
         ("Pas maintenant", Reponse::PlusTard),
     ] {
-        let bouton =
-            label_button_create(Some(&mut BoutonReponse::new(reponse)), Some(&texte.into()))?;
+        let delegue = || BoutonReponse::new(reponse);
+        let bouton = label_button_create(Some(&mut delegue()), Some(&texte.into()))?;
+        bouton.set_accessible_name(Some(&texte.into()));
+        bouton.set_font_list(Some(&police(true, 13)));
         bouton.set_focusable(1);
-        demande.add_child_view(Some(&mut View::from(&bouton)));
+        let bouts = [embout(delegue(), texte, 0)?, embout(delegue(), texte, 0)?];
+        let teintes = [Teinte::Survol, Teinte::Encre, Teinte::Page];
+        let pastille = pastille(h, &bouton, bouts, 34, teintes, false)?;
+        demande.add_child_view(Some(&mut View::from(&pastille)));
     }
     demande.set_visible(0);
 
     let zone = panel_create(None)?;
     zone.set_to_fill_layout()?;
-    let statut = label_button_create(Some(&mut DelegueBouton::new()), None)?;
-    let annuler = bouton_action(
-        "Annuler",
-        "Annuler le téléchargement en cours",
-        Action::AnnulerTelechargement,
+    h.fond(&zone, Teinte::Page);
+    let statut = etiquette("", &police(false, 13))?;
+    h.texte(&statut, barre, Teinte::Encre);
+    let annuler = pastille_action(
+        h,
+        (
+            "Annuler",
+            "Annuler le téléchargement en cours",
+            Action::AnnulerTelechargement,
+        ),
+        28,
+        [Teinte::Survol, Teinte::Encre, barre],
+        false,
     )?;
     let pied = panel_create(None)?;
-    rangee(&pied)?;
+    rangee(&pied, marges(7, 14), 12)?;
+    h.fond(&pied, barre);
     pied.add_child_view(Some(&mut View::from(&statut)));
     pied.add_child_view(Some(&mut View::from(&annuler)));
     pied.set_visible(0);
 
-    let colonne = fenetre.set_to_box_layout(Some(&BoxLayoutSettings {
+    let colonne = BoxLayoutSettings {
         cross_axis_alignment: AxisAlignment::STRETCH,
         ..Default::default()
-    }))?;
-    let mut vue_zone = View::from(&zone);
+    };
+    let corps = panel_create(None)?;
+    let disposition = corps.set_to_box_layout(Some(&colonne))?;
+    h.fond(&corps, Teinte::Cadre);
+    for vue in [
+        &barre_outils,
+        &recherche,
+        &demande,
+        &question,
+        &assistant,
+        &zone,
+        &pied,
+    ] {
+        corps.add_child_view(Some(&mut View::from(vue)));
+    }
+    disposition.set_flex_for_view(Some(&mut View::from(&zone)), 1);
+    let disposition = fenetre.set_to_box_layout(Some(&colonne))?;
     fenetre.add_child_view(Some(&mut View::from(&barre_onglets)));
-    fenetre.add_child_view(Some(&mut View::from(&barre_outils)));
-    fenetre.add_child_view(Some(&mut View::from(&recherche)));
-    fenetre.add_child_view(Some(&mut View::from(&demande)));
-    fenetre.add_child_view(Some(&mut View::from(&question)));
-    fenetre.add_child_view(Some(&mut View::from(&assistant)));
-    fenetre.add_child_view(Some(&mut vue_zone));
-    fenetre.add_child_view(Some(&mut View::from(&pied)));
-    colonne.set_flex_for_view(Some(&mut vue_zone), 1);
+    fenetre.add_child_view(Some(&mut View::from(&corps)));
+    disposition.set_flex_for_view(Some(&mut View::from(&corps)), 1);
 
     for (id, (_, touche, maj, ctrl, alt)) in RACCOURCIS.into_iter().enumerate() {
         fenetre.set_accelerator(id as i32, touche, maj as i32, ctrl as i32, alt as i32, 1);
@@ -2330,7 +2865,12 @@ fn construire(fenetre: &Window) -> Option<Interface> {
     fenetre.set_accelerator(ALT_F4, 0x73, 0, 0, 1, 1);
     Some(Interface {
         fenetre: fenetre.clone(),
+        habillage: Rc::new(habillage),
         barre_onglets,
+        onglets,
+        vide,
+        maximiser,
+        corps,
         barre_outils,
         retour,
         avance,
@@ -2346,7 +2886,7 @@ fn construire(fenetre: &Window) -> Option<Interface> {
         reglage,
         question,
         texte_question,
-        reponses,
+        cartes: [compte, sous_tor],
         toujours,
         assistant,
         texte_assistant,
@@ -2359,6 +2899,32 @@ fn construire(fenetre: &Window) -> Option<Interface> {
     })
 }
 
+wrap_panel_delegate! {
+
+    struct Vide {
+        largeur: i32,
+        hauteur: i32,
+    }
+
+    impl ViewDelegate {
+        fn preferred_size(&self, _vue: Option<&mut View>) -> Size {
+            Size { width: self.largeur, height: self.hauteur }
+        }
+    }
+
+    impl PanelDelegate {}
+}
+
+wrap_task! {
+    struct Colorer;
+
+    impl Task {
+        fn execute(&self) {
+            colorer();
+        }
+    }
+}
+
 wrap_window_delegate! {
     struct DelegueFenetre {}
 
@@ -2367,8 +2933,13 @@ wrap_window_delegate! {
             Size { width: 1200, height: 800 }
         }
 
+        fn on_theme_changed(&self, _vue: Option<&mut View>) {
+            // Après cet appel, Chromium remet la couleur de fond de chaque contrôle.
+            post_task(ThreadId::UI, Some(&mut Colorer::new()));
+        }
+
         fn minimum_size(&self, _vue: Option<&mut View>) -> Size {
-            Size { width: 480, height: 320 }
+            Size { width: 560, height: 400 }
         }
     }
 
@@ -2382,7 +2953,23 @@ wrap_window_delegate! {
         ) {
             if let Some(ui) = interface() {
                 ajuster_onglets(&ui);
+                colorer();
             }
+        }
+
+        fn on_theme_colors_changed(&self, fenetre: Option<&mut Window>, _chrome: i32) {
+            let Some(fenetre) = fenetre else { return };
+            let fond = ColorId::COLOR_PRIMARY_BACKGROUND.get_raw() as i32;
+            let theme = dessin::theme(fenetre.theme_color(fond));
+            // Les champs de texte n'ont pas d'autre réglage de couleur dans le crate `cef`.
+            for (id, teinte) in [
+                (ColorId::COLOR_TEXTFIELD_FOREGROUND, Teinte::Encre),
+                (ColorId::COLOR_TEXTFIELD_FOREGROUND_PLACEHOLDER, Teinte::Discret),
+                (ColorId::COLOR_TEXTFIELD_BACKGROUND, champ()),
+            ] {
+                fenetre.set_theme_color(id.get_raw() as i32, theme[teinte as usize]);
+            }
+            fenetre.set_theme_color(ColorId::COLOR_TEXTFIELD_HOVER.get_raw() as i32, 0);
         }
 
         fn on_window_created(&self, fenetre: Option<&mut Window>) {
@@ -2425,6 +3012,7 @@ wrap_window_delegate! {
             veille::arreter();
             greffe::arreter();
             assistant::fenetre_fermee();
+            dessin::oublier();
             if vide {
                 quit_message_loop();
             }
@@ -2467,7 +3055,8 @@ wrap_window_delegate! {
         }
 
         fn is_frameless(&self, _fenetre: Option<&mut Window>) -> i32 {
-            instance().greffe as i32
+            // Les onglets prennent la place de la barre de titre.
+            1
         }
 
         fn on_window_activation_changed(&self, fenetre: Option<&mut Window>, active: i32) {
@@ -2566,7 +3155,10 @@ wrap_button_delegate! {
             }
             let mut vue = View::from(&*bouton);
             let indice = ETAT.with_borrow(|e| {
-                e.onglets.iter().position(|o| o.bouton.is_same(Some(&mut vue)) == 1)
+                e.onglets.iter().position(|o| {
+                    let mut parties = o.bouts.iter().chain([&o.bouton]);
+                    parties.any(|b| b.is_same(Some(&mut vue)) == 1)
+                })
             });
             if let Some(indice) = indice {
                 // La fermeture de la fenêtre a été refusée par une page.
@@ -2583,7 +3175,7 @@ wrap_panel_delegate! {
 
     impl ViewDelegate {
         fn preferred_size(&self, _vue: Option<&mut View>) -> Size {
-            Size { width: largeur_onglet(), height: 32 }
+            Size { width: largeur_onglet(), height: HAUTEUR_ONGLETS }
         }
     }
 

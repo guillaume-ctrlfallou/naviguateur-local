@@ -46,6 +46,7 @@ En cas de contradiction, la roadmap et l'architecture l'emportent sur le cahier 
 - **Tor :** Chromium ne gère pas l'authentification SOCKS5, et les adresses locales contournent le proxy par défaut.
 - **Filtre de requêtes :** le contexte global de CEF n'accepte pas de `RequestContextHandler`, et il écrit sur le disque même sans `cache_path`. Passer par un contexte partagé (Comptes) ou en mémoire (Tor).
 - **Fenêtre commune :** la fenêtre Tor appartient à un autre processus. Toute action de `fenetre.rs` doit dire de quel côté elle s'exécute (`de_la_page`, `de_la_fenetre`). Sous Linux, elle impose X11.
+- **Couleurs de la fenêtre :** Chromium remet les siennes à l'affichage et à chaque changement de thème. Passer par `Habillage`, que `colorer` applique de nouveau.
 - **rusqlite et Arti :** les deux lient la même bibliothèque SQLite, et Cargo n'en accepte qu'une. Monter rusqlite seulement avec Arti.
 - **Pages internes :** une redirection 307 permet à un site d'y envoyer un formulaire, avec une origine nulle. Tout formulaire doit porter le jeton de `stockage.jeton()`.
 - **`CefStringMultimap` du crate `cef` :** une copie est vide, donc les en-têtes confiés à `StreamResourceHandler` disparaissent sans erreur. Passer par `response.set_header_by_name`.

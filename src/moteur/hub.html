@@ -1,29 +1,56 @@
 <!doctype html>
 <html lang="fr">
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <title>Hub</title>
-<style>
-  :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
-  body { max-width: 40rem; margin: 12vh auto; padding: 0 1.5rem; }
-  ul { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: .75rem; }
-  li a { display: block; padding: .9rem 1rem; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: .5rem; text-decoration: none; color: inherit; }
-  li a { overflow-wrap: anywhere; }
-  nav a { margin-right: 1rem; color: inherit; }
-  li a:hover, li a:focus-visible { border-color: currentColor; }
+<style>/*commun*/
+  main { max-width: 54rem; margin: 0 auto; padding-top: 1.5rem; }
+  h1 { font-size: 2rem; margin-bottom: .375rem; }
+  .entete { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; margin-bottom: 1.25rem; }
+  .entete div { flex: 1 1 18rem; }
+  .entete p { margin: 0; color: var(--mut); font-size: .9375rem; }
+  .entete .bouton { background: var(--card); color: var(--txt); }
+  .tuiles, .pastilles { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .75rem; }
+  .tuiles li { flex: 1 1 7.25rem; }
+  .tuiles a { display: flex; flex-direction: column; justify-content: space-between; gap: 1.5rem; min-height: 7rem; padding: 1rem; border: 1px solid transparent; border-radius: 1.125rem; background: var(--card); color: var(--txt); text-decoration: none; font-weight: 600; }
+  .tuiles svg { width: 1.75rem; height: 1.75rem; color: var(--dir); }
+  .pastilles li { max-width: 100%; }
+  .pastilles a { display: flex; align-items: center; gap: .625rem; min-height: 2.75rem; padding: .375rem 1rem .375rem .75rem; border: 1px solid transparent; border-radius: .875rem; background: var(--card); color: var(--txt); text-decoration: none; font-size: .875rem; }
+  .pastilles svg { color: var(--mut); }
+  .tuiles a:hover, .pastilles a:hover { box-shadow: inset 0 0 0 1px var(--txt); }
+  .panneau { display: flex; flex-wrap: wrap; align-items: center; gap: 1.5rem; margin-top: 2.5rem; padding: 1.5rem; border: 1px solid transparent; border-radius: 1.375rem; background: var(--torS); }
+  .panneau .trajet { width: 6.5rem; height: 2.75rem; }
+  .panneau div { flex: 1 1 17rem; }
+  .panneau h2 { margin: 0 0 .25rem; }
+  .panneau p { margin: 0; font-size: .875rem; }
+  nav { flex-direction: row; flex-wrap: wrap; margin-top: 2.5rem; }
 </style>
-<h1>Hub</h1>
-<p>Vos recherches et les adresses tapées partent sous Tor, dans un onglet vert, sauf depuis un onglet « + Direct ». Les services ci-dessous s'ouvrent en connexion directe, avec votre session gardée sur ce PC.</p>
-<p><a href="https://accounts.google.com/">Connecter Google</a> ouvre la vraie page de Google. Le navigateur garde la session, jamais votre mot de passe.</p>
-<nav aria-label="Pages du navigateur"><a href="naviguateur://favoris/">Favoris</a> <a href="naviguateur://historique/">Historique</a> <a href="naviguateur://telechargements/">Téléchargements</a> <a href="naviguateur://profils/">Profils</a> <a href="naviguateur://reglages/">Réglages</a></nav>
-<h2>Services</h2>
-<ul>
-  <li><a href="https://www.youtube.com/">YouTube</a>
-  <li><a href="https://mail.google.com/">Gmail</a>
-  <li><a href="https://drive.google.com/">Drive</a>
-  <li><a href="https://docs.google.com/document/">Docs</a>
-  <li><a href="https://calendar.google.com/">Agenda</a>
+<main>
+<div class="entete">
+  <div><h1>Vos services</h1>
+  <p>Connexion directe. « Connecter Google » ouvre la vraie page de Google : le navigateur garde la session sur ce PC, jamais votre mot de passe.</p></div>
+  <a class="bouton" href="https://accounts.google.com/">Connecter Google</a>
+</div>
+<ul class="tuiles">
+  <li><a href="https://www.youtube.com/"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5.500h14v9H3zM8.500 8v4l3.500-2z"/></svg>YouTube</a>
+  <li><a href="https://mail.google.com/"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h14v10H3zM3 6l7 5 7-5"/></svg>Gmail</a>
+  <li><a href="https://drive.google.com/"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h5l2 2h7v8H3z"/></svg>Drive</a>
+  <li><a href="https://docs.google.com/document/"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h7l3 3v11H5zM8 9h4M8 12h4"/></svg>Docs</a>
+  <li><a href="https://calendar.google.com/"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h12v11H4zM4 9h12M7 3v3M13 3v3"/></svg>Agenda</a>
 </ul>
+<section class="panneau">
+  <svg class="trajet tor" aria-hidden="true" viewBox="-1 0 40 17" fill="currentColor"><path d="M3 11L11 4 19 12 27 4 35 9" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="3" cy="11" r="2.6"/><circle cx="11" cy="4" r="2.6"/><circle cx="19" cy="12" r="2.6"/><circle cx="27" cy="4" r="2.6"/><circle cx="35" cy="9" r="2.6"/></svg>
+  <div><h2>Le reste passe par Tor</h2>
+  <p>Vos recherches et les adresses tapées ici partent sous Tor, comme un lien qui sort de ces services. Pour un site qui refuse Tor, comme une banque, ouvrez un onglet avec « + Direct » : ce qu'on y tape reste en connexion directe, et le site voit votre adresse IP.</p></div>
+</section>
 <!--favoris-->
-<p>Un lien qui sort de ces services s'ouvre aussi sous Tor. Pour un site qui refuse Tor, comme une banque, ouvrez un onglet avec « + Direct » : ce qu'on y tape reste en connexion directe, et le site voit votre adresse IP.</p>
+<nav aria-label="Pages du navigateur">
+<a href="naviguateur://favoris/"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3l2.1 4.400 4.800.6-3.500 3.300.9 4.800L10 13.800l-4.300 2.300.9-4.800-3.500-3.300 4.800-.6z"/></svg>Favoris</a>
+<a href="naviguateur://historique/"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14M10 6v4l3 2"/></svg>Historique</a>
+<a href="naviguateur://telechargements/"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3v9M6 9l4 4 4-4M4 16h12"/></svg>Téléchargements</a>
+<a href="naviguateur://profils/"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4a3 3 0 1 0 0 6 3 3 0 0 0 0-6M4 17c.5-3.500 3-5 6-5s5.500 1.500 6 5"/></svg>Profils</a>
+<a href="naviguateur://reglages/"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h8M15 6h2M3 14h2M9 14h8M13 4v4M7 12v4"/></svg>Réglages</a>
+</nav>
+</main>
 </html>

@@ -4,10 +4,12 @@ mod assistant;
 mod clients;
 mod coffre;
 mod danger;
+mod dessin;
 mod donnees;
 mod fenetre;
 mod filtre;
 mod greffe;
+mod habillage;
 mod instance;
 mod maj;
 #[cfg(any(target_os = "windows", feature = "essais"))]
