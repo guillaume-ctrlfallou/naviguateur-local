@@ -758,7 +758,8 @@ if (premier === "--refus") {
     const { cibles, service } = await installer(s);
     service.fermer();
     await attendre(1000);
-    await cliquer(1097, 70, "Down", "Return");
+    // Le bouton est à droite, et l'écran de la CI Windows n'a que 1024 points de large.
+    await cliquer(WINDOWS ? 914 : 1097, 70, "Down", "Return");
     await jusqua("petite fenêtre", async () => (await cibles()).some((c) => c.url.endsWith("/popup.html") && c.title === `${SITE}/comptes`));
     s.processus.kill();
   });
