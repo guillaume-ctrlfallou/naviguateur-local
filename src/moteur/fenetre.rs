@@ -21,6 +21,7 @@ use super::{
 use crate::adresse::{self, nettoyer};
 use crate::bascule::{self, Decision};
 use crate::reglages::{self, Bascule, Reglages};
+use crate::video;
 use cef::*;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -71,7 +72,7 @@ struct Onglet {
     /// La plus proche est la dernière.
     avant: Vec<String>,
     apres: Vec<String>,
-    /// Netflix, affiché par le moteur d'Edge au-dessus de `vue`, qui garde les pages d'avant.
+    /// Service vidéo affiché par le moteur d'Edge au-dessus de `vue`, qui garde les pages d'avant.
     edge: Option<Edge>,
     /// Page d'avant, dans l'autre espace : un onglet caché, que « Retour » remet à la place de
     /// celui-ci et qui se ferme avec lui.
@@ -758,7 +759,7 @@ fn activer(indice: usize) {
     montrer_edge();
 }
 
-// --- Netflix, dans le moteur d'Edge ---
+// --- Services vidéo, dans le moteur d'Edge ---
 
 fn montrer_edge() {
     ETAT.with_borrow(|e| {
@@ -789,7 +790,7 @@ fn quitter_edge(indice: usize) {
     }
     drop(edge);
     let navigateur = ETAT.with_borrow(|e| e.onglets.get(indice)?.navigateur());
-    // Un onglet ouvert directement sur Netflix n'a pas de page d'avant.
+    // Un onglet ouvert directement sur un tel service n'a pas de page d'avant.
     if let Some(navigateur) = navigateur
         && ["", "about:blank"].contains(&url_affichee(Some(&navigateur)).as_str())
         && let Some(cadre) = navigateur.main_frame()
@@ -810,7 +811,14 @@ wrap_task! {
         fn execute(&self) {
             let mut navigateur = browser_host_get_browser_by_identifier(self.id);
             let Some(indice) = indice_de(navigateur.as_mut()) else { return };
-            if !edge::accepte() {
+            let Some(service) = video::pour_edge(&self.url) else { return };
+            let autre = ETAT.with_borrow(|e| {
+                e.onglets[indice].edge.as_ref().is_some_and(|edge| edge.service != service)
+            });
+            if autre {
+                quitter_edge(indice);
+            }
+            if !edge::accepte(service) {
                 if let Some(cadre) = navigateur.and_then(|n| n.main_frame()) {
                     cadre.load_url(Some(&edge::avis(&self.url).as_str().into()));
                 }
@@ -827,13 +835,13 @@ wrap_task! {
                 }
                 return;
             }
-            match edge::lancer(&self.url) {
+            match edge::lancer(service, &self.url) {
                 Ok(edge) => {
                     ETAT.with_borrow_mut(|e| e.onglets[indice].edge = Some(edge));
-                    statut("Ouverture de Netflix…");
+                    statut(&format!("Ouverture de {}…", service.affiche));
                     rafraichir();
                 }
-                Err(erreur) => statut(&format!("Impossible d'ouvrir Netflix : {erreur}")),
+                Err(erreur) => statut(&format!("Impossible d'ouvrir {} : {erreur}", service.affiche)),
             }
         }
     }
@@ -847,9 +855,12 @@ pub fn nouvelle_d_edge(serie: u32, nouvelle: Option<&edge::Nouvelle>) {
             .onglets
             .iter()
             .position(|o| o.edge.as_ref().is_some_and(|x| x.serie == serie))?;
-        Some((indice, indice == e.actif))
+        let nom = e.onglets[indice].edge.as_ref()?.service.affiche;
+        Some((indice, indice == e.actif, nom))
     });
-    let Some((indice, actif)) = place else { return };
+    let Some((indice, actif, nom)) = place else {
+        return;
+    };
     let changer = |f: &dyn Fn(&mut Edge)| {
         ETAT.with_borrow_mut(|e| {
             if let Some(edge) = &mut e.onglets[indice].edge {
@@ -860,14 +871,14 @@ pub fn nouvelle_d_edge(serie: u32, nouvelle: Option<&edge::Nouvelle>) {
     match nouvelle {
         None => {
             quitter_edge(indice);
-            statut(
-                "Netflix s'est arrêté. Rouvrez-le, ou installez WebView2 de Microsoft s'il manque.",
-            );
+            statut(&format!(
+                "{nom} s'est arrêté. Rouvrez-le, ou installez WebView2 de Microsoft s'il manque."
+            ));
         }
         Some(Echec(message)) => {
             eprintln!("Moteur d'Edge : {message}");
             quitter_edge(indice);
-            statut(&format!("Netflix n'a pas pu s'ouvrir : {message}"));
+            statut(&format!("{nom} n'a pas pu s'ouvrir : {message}"));
         }
         Some(Fenetre(numero)) => {
             // `place_page` lit l'état : l'emprunter en écriture ici ferait échouer l'appel.
@@ -1571,7 +1582,7 @@ fn rafraichir() {
         nommer_reglage(&ui.reglage);
     }
     let navigateur = vue.browser();
-    let edge = avec_edge(|edge| edge.avance);
+    let edge = avec_edge(|edge| (edge.avance, edge.service.affiche));
     let url = url_active();
     let (avant, apres) = ETAT.with_borrow(|e| {
         let onglet = e.onglets.get(e.actif);
@@ -1585,7 +1596,7 @@ fn rafraichir() {
         etat(navigateur.as_ref().map(|n| n.can_go_back())) | (avant || edge.is_some()) as i32,
     );
     ui.avance.set_enabled(match edge {
-        Some(avance) => avance as i32,
+        Some((avance, _)) => avance as i32,
         None => {
             let apres = apres && navigateur.as_ref().is_some_and(|n| n.can_go_back() == 0);
             etat(navigateur.as_ref().map(|n| n.can_go_forward())) | apres as i32
@@ -1596,10 +1607,10 @@ fn rafraichir() {
     let choisi = ETAT.with_borrow(|e| e.onglets.get(e.actif).is_some_and(|o| o.direct));
     let espace = match contexte {
         Contexte::Comptes if url.starts_with("naviguateur://") && !choisi => "Local".into(),
-        Contexte::Comptes if edge.is_some() => "Netflix, par le moteur d'Edge".into(),
-        Contexte::Comptes => match &instance().profil {
-            Some(profil) => format!("Direct ({profil})"),
-            None => "Direct".into(),
+        Contexte::Comptes => match (edge, &instance().profil) {
+            (Some((_, nom)), _) => format!("{nom}, par le moteur d'Edge"),
+            (None, Some(profil)) => format!("Direct ({profil})"),
+            (None, None) => "Direct".into(),
         },
         Contexte::Ephemere => "Éphémère".into(),
         Contexte::Assistant => "Claude, sans compte".into(),
@@ -1721,7 +1732,7 @@ fn agir_dans_edge(action: Action) -> bool {
         | Action::Reduire
         | Action::TailleNormale
         | Action::Imprimer => {
-            statut("Cette commande n'existe pas encore pour Netflix.");
+            statut("Cette commande n'existe pas encore avec le moteur d'Edge.");
             Some(())
         }
         _ => None,
@@ -2522,7 +2533,8 @@ pub fn aiguiller(
     {
         if accord.is_some() {
             let mut reglages = reglages::lire(&instance().racine);
-            reglages.edge = true;
+            let service = video::pour_edge(accord.as_deref().unwrap_or_default());
+            reglages.edge.extend(service.map(|s| s.nom.to_string()));
             enregistrer(&reglages);
         }
         let url = accord.unwrap_or_else(|| cible.into());
@@ -2780,8 +2792,7 @@ fn nommer_toujours(ui: &Interface) {
     let (nom, coche) = ETAT.with_borrow(|e| {
         let question = e.question.as_ref();
         let maison = question.and_then(|q| bascule::maison(&q.cible));
-        let nom = bascule::SERVICES
-            .iter()
+        let nom = bascule::services()
             .find(|s| Some(s.0) == maison)
             .map_or("ce service", |s| s.1);
         (nom, question.is_some_and(|q| q.toujours))

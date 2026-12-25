@@ -12,13 +12,14 @@ use url::Url;
 use url::form_urlencoded::{Serializer, parse};
 
 use crate::adresse::{self, nettoyer};
-use crate::bascule::{SERVICES, nom_de_site};
+use crate::bascule::{nom_de_site, services};
 use crate::coffre;
 use crate::maj::{self, Etat as Maj};
 use crate::moteur::dessin;
 use crate::profils;
 use crate::reglages::{self, Bascule};
 use crate::stockage::{Etat, Favori, GroupeGarde, Stockage};
+use crate::video;
 
 pub enum Reponse {
     Page(String),
@@ -359,7 +360,7 @@ pub fn danger(hote: &str, continuer: &str, accueil: &str) -> String {
 }
 
 /// Avant le premier démarrage du moteur d'Edge.
-pub fn avis_edge(continuer: &str) -> String {
+pub fn avis_edge(service: &str, continuer: &str) -> String {
     let continuer = echapper(continuer);
     format!(
         r#"<!doctype html>
@@ -367,14 +368,14 @@ pub fn avis_edge(continuer: &str) -> String {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
-<title>Avant d'ouvrir Netflix</title>
+<title>Avant d'ouvrir {service}</title>
 <style>{STYLE}</style>
 <main class="seul">
-<h1>Netflix s'ouvre avec le moteur d'Edge</h1>
-<p>Notre moteur ne sait pas lire les vidéos protégées de Netflix. Cette page, et elle seule, utilise celui de Microsoft Edge, déjà présent dans Windows.</p>
-<p><strong>Quand Netflix est ouvert, ce moteur envoie des données de diagnostic à Microsoft.</strong> Une partie ne peut pas être coupée. Le réglage « Données de diagnostic » de Windows limite le reste. Notre blocage des traqueurs ne s'applique pas à cette page.</p>
-<p>Rien n'a encore démarré. Votre accord est retenu, et se retire dans les réglages.</p>
-<p><a class="bouton" href="{continuer}">Accepter et ouvrir Netflix</a></p>
+<h1>{service} s'ouvre avec le moteur d'Edge</h1>
+<p>Notre moteur ne sait pas lire les vidéos ou la musique de ce site. Cet onglet utilise donc celui de Microsoft Edge, déjà présent dans Windows.</p>
+<p><strong>Quand {service} est ouvert, ce moteur envoie des données de diagnostic à Microsoft, et le site voit votre adresse IP.</strong> Une partie de l'envoi à Microsoft ne peut pas être coupée. Le réglage « Données de diagnostic » de Windows limite le reste. Notre blocage des traqueurs ne s'applique pas à cette page.</p>
+<p>Rien n'a encore démarré. Votre accord ne vaut que pour {service}. Il est retenu, et se retire dans les réglages.</p>
+<p><a class="bouton" href="{continuer}">Accepter et ouvrir {service}</a></p>
 <p><a href="naviguateur://hub/">Revenir à l'accueil</a></p>
 </main>
 </html>
@@ -419,7 +420,7 @@ fn agir(stockage: &Stockage, racine: &Path, page: &str, corps: &[u8]) -> rusqlit
         ("reglages", "enregistrer" | "ajouter" | "retirer" | "refuser-edge", _) => {
             let mut voulus = reglages::lire(racine);
             if action == "refuser-edge" {
-                voulus.edge = false;
+                voulus.edge.clear();
             } else if action == "ajouter" {
                 let site = champ("site").and_then(|s| nom_de_site(&s));
                 if let Some(site) = site.filter(|s| !voulus.autorises.contains(s)) {
@@ -436,7 +437,7 @@ fn agir(stockage: &Stockage, racine: &Path, page: &str, corps: &[u8]) -> rusqlit
                 if let Some(b) = champ("bascule").and_then(|v| Bascule::lire(&v)) {
                     voulus.bascule = b;
                 }
-                for (service, _) in SERVICES {
+                for (service, _) in services() {
                     match champ(service).as_deref() {
                         Some("general") => voulus.regler(service, None),
                         Some(choix) if Bascule::lire(choix).is_some() => {
@@ -663,7 +664,7 @@ fn fiche(f: Option<&Favori>, nom: &str, premier: bool, dernier: bool, jeton: &st
 <label>Nom<input type="text" name="titre" value="{}" autocomplete="off" autofocus></label>
 <label>Adresse<input type="text" name="url" value="{}" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="exemple.fr" required pattern="\s*\S+[.:]\S+\s*" title="Une adresse web, comme exemple.fr"></label>
 <fieldset><legend>Connexion</legend>
-<label class="choix"><input type="radio" name="tor" value="1"{}><span>Tor<small>Le site ne voit pas votre adresse IP. Vos services Google et Netflix s'ouvrent quand même avec votre compte.</small></span></label>
+<label class="choix"><input type="radio" name="tor" value="1"{}><span>Tor<small>Le site ne voit pas votre adresse IP. Vos services Google et vidéo s'ouvrent quand même avec votre compte.</small></span></label>
 <label class="choix"><input type="radio" name="tor" value="0"{}><span>Directe<small>Le site voit votre adresse IP. Utile pour une banque, par exemple.</small></span></label></fieldset>
 <div class="actions"><button name="action" value="enregistrer">Enregistrer</button><button type="button" popovertarget="{cle}" popovertargetaction="hide">Annuler</button></div>{gestion}</form></div>"#,
         f.map_or(String::new(), |f| echapper(&nettoyer(&f.titre, 200))),
@@ -882,7 +883,7 @@ fn page_reglages(racine: &Path) -> String {
         );
     }
     html += "</fieldset>\n<fieldset><legend>Exceptions par service</legend>\n";
-    for (service, nom) in SERVICES {
+    for (service, nom) in services() {
         let propre = actuels.propre(service);
         let _ = write!(
             html,
@@ -928,8 +929,17 @@ fn page_reglages(racine: &Path) -> String {
         "<h2>Sites dangereux</h2>\n<p>{}</p>",
         etat_danger(racine)
     );
-    if actuels.edge {
-        html += "<h2>Netflix</h2>\n<form method=\"post\"><span>Vous avez accepté le moteur d'Edge, qui envoie des données de diagnostic à Microsoft.</span><button name=\"action\" value=\"refuser-edge\">Retirer mon accord</button></form>\n";
+    let acceptes: Vec<_> = video::SERVICES
+        .iter()
+        .filter(|s| actuels.edge.iter().any(|nom| nom == s.nom))
+        .map(|s| s.affiche)
+        .collect();
+    if !acceptes.is_empty() {
+        let _ = writeln!(
+            html,
+            "<h2>Moteur d'Edge</h2>\n<form method=\"post\"><span>Vous l'avez accepté pour {}. Il envoie des données de diagnostic à Microsoft.</span><button name=\"action\" value=\"refuser-edge\">Retirer mon accord</button></form>",
+            acceptes.join(", ")
+        );
     }
     let maj = maj::installation().map_or(Maj::Inactive, |i| maj::etat(&i, racine));
     let _ = writeln!(
@@ -937,7 +947,7 @@ fn page_reglages(racine: &Path) -> String {
         "<h2>Mises à jour</h2>\n{}",
         etat_maj(maj, maj::autre_profil_ouvert(racine))
     );
-    html += "<h2>Vos sites en connexion directe</h2>\n<p>YouTube, les services Google à compte et Netflix y sont d'office. Ajoutez ici un site qui refuse Tor : il verra votre adresse IP. Un site où vous vous connectez avec Google s'y ajoute avec votre accord.</p>\n<form method=\"post\"><input name=\"site\" required placeholder=\"exemple.fr\" aria-label=\"Site à ouvrir en direct\"><button name=\"action\" value=\"ajouter\">Ajouter</button></form>\n";
+    html += "<h2>Vos sites en connexion directe</h2>\n<p>YouTube, les services Google à compte et les services vidéo listés plus haut y sont d'office. Ajoutez ici un site qui refuse Tor : il verra votre adresse IP. Un site où vous vous connectez avec Google s'y ajoute avec votre accord.</p>\n<form method=\"post\"><input name=\"site\" required placeholder=\"exemple.fr\" aria-label=\"Site à ouvrir en direct\"><button name=\"action\" value=\"ajouter\">Ajouter</button></form>\n";
     if actuels.autorises.is_empty() {
         return html;
     }
@@ -1123,7 +1133,7 @@ mod tests {
 
     #[test]
     fn avertissements_sans_script() {
-        for html in [danger("a.fr", "", ""), avis_edge("")] {
+        for html in [danger("a.fr", "", ""), avis_edge("Netflix", "")] {
             assert!(!html.contains("<script") && !html.contains("script-src"));
         }
     }

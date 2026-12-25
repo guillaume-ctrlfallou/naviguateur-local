@@ -4,7 +4,7 @@ Navigateur de bureau local, gratuit et open source, pour Windows et Linux. L'app
 
 L'idée : naviguer par Tor par défaut, et ouvrir en connexion directe les services où l'on est connecté (Google, YouTube, Gmail). Les deux espaces ne partagent ni cookies ni stockage.
 
-**État : proto 2 en cours d'essai.** Une recherche ou une adresse tapée s'ouvre sous Tor. YouTube, les services Google, Netflix et les sites que vous ajoutez dans Réglages passent en connexion directe, dans le même onglet et sans question : ils voient alors votre vraie adresse IP. La barre d'adresse dit toujours « Tor » ou « Direct ». À ne pas utiliser comme navigateur principal, ni quand votre sécurité dépend de l'anonymat : pour cela, utilisez Tor Browser.
+**État : proto 2 en cours d'essai.** Une recherche ou une adresse tapée s'ouvre sous Tor. YouTube, les services Google, les services vidéo (Netflix, Twitch, etc.) et les sites que vous ajoutez dans Réglages passent en connexion directe, dans le même onglet et sans question : ils voient alors votre vraie adresse IP. La barre d'adresse dit toujours « Tor » ou « Direct ». À ne pas utiliser comme navigateur principal, ni quand votre sécurité dépend de l'anonymat : pour cela, utilisez Tor Browser.
 
 ## Essayer
 

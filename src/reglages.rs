@@ -37,15 +37,15 @@ pub const VEILLES: [u32; 5] = [0, 15, 30, 60, 120];
 #[derive(PartialEq, Eq, Debug)]
 pub struct Reglages {
     pub bascule: Bascule,
-    /// Services qui ne suivent pas `bascule`, nommés comme dans `bascule::SERVICES`.
+    /// Services qui ne suivent pas `bascule`, nommés comme dans `bascule::services`.
     pub services: Vec<(String, Bascule)>,
     /// Minutes avant de mettre en veille un onglet inactif.
     pub veille: u32,
     /// Sites que l'utilisateur ouvre en connexion directe, ajoutés dans la page Réglages ou en
     /// acceptant « Se connecter avec Google ».
     pub autorises: Vec<String>,
-    /// Accord pour le moteur d'Edge, qui envoie des données à Microsoft.
-    pub edge: bool,
+    /// Services acceptés dans le moteur d'Edge, qui envoie des données à Microsoft.
+    pub edge: Vec<String>,
 }
 
 impl Default for Reglages {
@@ -55,7 +55,7 @@ impl Default for Reglages {
             services: Vec::new(),
             veille: 30,
             autorises: Vec::new(),
-            edge: false,
+            edge: Vec::new(),
         }
     }
 }
@@ -104,7 +104,7 @@ pub fn lire(racine: &Path) -> Reglages {
             Some(("veille", valeur)) => {
                 reglages.veille = veille_valide(valeur).unwrap_or(reglages.veille);
             }
-            Some(("edge", valeur)) => reglages.edge = valeur == "accepte",
+            Some(("edge", valeur)) => reglages.edge.push(valeur.into()),
             Some(("autorise", site)) => reglages.autorises.push(site.into()),
             _ => {}
         }
@@ -121,8 +121,8 @@ pub fn ecrire(racine: &Path, reglages: &Reglages) -> std::io::Result<()> {
     for (service, choix) in &reglages.services {
         texte.push_str(&format!("service={service}:{}\n", choix.nom()));
     }
-    if reglages.edge {
-        texte.push_str("edge=accepte\n");
+    for service in &reglages.edge {
+        texte.push_str(&format!("edge={service}\n"));
     }
     for site in &reglages.autorises {
         texte.push_str(&format!("autorise={site}\n"));
@@ -147,7 +147,7 @@ mod tests {
             services: vec![("youtube".into(), Bascule::Tor)],
             veille: 0,
             autorises: vec!["exemple.fr".into()],
-            edge: true,
+            edge: vec!["netflix".into()],
         };
         ecrire(&dossier, &voulu).unwrap();
         assert_eq!(lire(&dossier), voulu);

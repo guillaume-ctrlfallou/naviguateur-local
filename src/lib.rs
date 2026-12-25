@@ -9,3 +9,4 @@ pub mod pages;
 pub mod profils;
 pub mod reglages;
 pub mod stockage;
+pub mod video;
