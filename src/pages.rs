@@ -798,7 +798,7 @@ fn page_reglages(racine: &Path) -> String {
             r#"<option value="{minutes}"{choisi}>{texte}</option>"#
         );
     }
-    html += "</select></label>\n<small>Un onglet en veille libère sa mémoire et se recharge quand vous y revenez. Un onglet qui joue un média, utilise la caméra ou contient une saisie reste actif.</small></fieldset>\n<button name=\"action\" value=\"enregistrer\">Enregistrer</button></form>\n";
+    html += "</select></label>\n<small>Un onglet en veille libère sa mémoire et se recharge à la même place quand vous y revenez. Seuls les trois derniers onglets vus attendent ce délai : les autres s'endorment après 5 minutes, ou plus tôt si le PC manque de mémoire. Un onglet qui joue un média, utilise la caméra ou contient une saisie reste actif.</small></fieldset>\n<button name=\"action\" value=\"enregistrer\">Enregistrer</button></form>\n";
     let _ = writeln!(
         html,
         "<h2>Sites dangereux</h2>\n<p>{}</p>",

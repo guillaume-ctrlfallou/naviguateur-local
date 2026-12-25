@@ -14,7 +14,7 @@ import { Publication } from "./tuf.mjs";
 const essais = [];
 // Ceux qui demandent le clavier, passés un par un.
 const seuls = [];
-const TOUCHES = { "ctrl+t": "^t", "ctrl+shift+l": "^+l", "ctrl+shift+s": "^+s", "ctrl+Tab": "^{TAB}", Tab: "{TAB}", Return: "{ENTER}", Down: "{DOWN}", "ctrl+l": "^l" };
+const TOUCHES = { "ctrl+t": "^t", "ctrl+shift+l": "^+l", "ctrl+shift+s": "^+s", "ctrl+Tab": "^{TAB}", Tab: "{TAB}", Return: "{ENTER}", Down: "{DOWN}", "ctrl+l": "^l", "alt+Left": "%{LEFT}", "alt+Right": "%{RIGHT}" };
 const essai = (nom, corps) => essais.push([nom, corps]);
 
 const serveur = http.createServer((req, res) => {
@@ -37,6 +37,7 @@ const serveur = http.createServer((req, res) => {
   if (req.url === "/pose") res.setHeader("Set-Cookie", "session=oui; Max-Age=3600; SameSite=Lax");
   if (req.url.startsWith("/fichier")) res.setHeader("Content-Disposition", `attachment; filename=${path.basename(req.url)}.bin`);
   res.setHeader("Content-Type", "text/html; charset=utf-8");
+  if (req.url.startsWith("/long")) return res.end("<title>Longue</title><p style='height:5000px'>");
   res.end(`<title>Essai</title><p>${req.headers.cookie ?? "aucun cookie"}`);
 });
 await new Promise((ok) => serveur.listen(0, "127.0.0.1", ok));
@@ -470,6 +471,22 @@ if (premier === "--refus") {
     await s.quitter();
   });
 
+  essai("au-delà de trois onglets, les plus anciens s'endorment plus tôt", async () => {
+    const donnees = temporaire();
+    const s = await Session.ouvrir(premier, donnees, `${SITE}/a`, undefined, { NAVIGUATEUR_ESSAI_VEILLE: "1800,2" });
+    await s.page(`${SITE}/a`);
+    for (const chemin of ["/b", "/c", "/d", "/e"]) {
+      await lancer(premier, [`--donnees=${donnees}`, SITE + chemin]).fini;
+      await s.page(SITE + chemin);
+    }
+    await jusqua("deux onglets en veille", async () => (await s.pages()).length === 3);
+    await attendre(3000);
+    assert.deepEqual((await s.pages()).map((c) => c.url.replace(SITE, "")).sort(), ["/c", "/d", "/e"]);
+    // Fermer les pages une à une réveillerait celles qui dorment.
+    s.processus.kill();
+    await s.processus.fini;
+  });
+
   essai("une deuxième instance ouvre un onglet dans la première", async () => {
     const donnees = temporaire();
     const s = await Session.ouvrir(premier, donnees, `${SITE}/un`);
@@ -609,6 +626,42 @@ if (premier === "--refus") {
     await s.page(`${SITE}/comptes`);
     await taper("Naviguateur", "ctrl+t");
     await s.page("naviguateur://hub/");
+    await s.quitter();
+  });
+
+  auClavier("un onglet réveillé retrouve sa position, « Retour » et « Suivant »", async ({ DISPLAY, taper }) => {
+    const donnees = temporaire();
+    const s = await Session.ouvrir(premier, donnees, `${SITE}/long1`, undefined, { DISPLAY, NAVIGUATEUR_ESSAI_VEILLE: "2" });
+    let page = await s.page(`${SITE}/long1`);
+    const affiche = (chemin) =>
+      jusqua(`page ${chemin}`, () => page.evaluer(`location.pathname === "${chemin}" && document.readyState === "complete"`));
+    for (const chemin of ["/long2", "/long3"]) {
+      await page.envoyer("Page.navigate", { url: SITE + chemin });
+      await affiche(chemin);
+    }
+    await page.evaluer("history.back(); 0");
+    await affiche("/long2");
+    await page.evaluer("scrollTo(0, 1500); 0");
+    await lancer(premier, [`--donnees=${donnees}`, `${SITE}/actif`]).fini;
+    await s.page(`${SITE}/actif`);
+    page.fermer();
+    await jusqua("mise en veille", async () => (await s.pages()).length === 1);
+
+    // Fermer l'autre onglet ramène celui qui dort.
+    const [{ id }] = await s.pages();
+    await fetch(`http://127.0.0.1:${s.port}/json/close/${id}`);
+    page = await s.page(`${SITE}/long2`);
+    await jusqua("position retrouvée", () => page.evaluer("scrollY === 1500"));
+    for (const [touche, chemin] of [["alt+Right", "/long3"], ["alt+Left", "/long2"], ["alt+Left", "/long1"], ["alt+Right", "/long2"]]) {
+      await taper("Naviguateur", touche);
+      await affiche(chemin);
+    }
+    // Une page nouvelle efface celles d'après.
+    await page.envoyer("Page.navigate", { url: `${SITE}/long4` });
+    await affiche("/long4");
+    await taper("Naviguateur", "alt+Right");
+    await attendre(1000);
+    await affiche("/long4");
     await s.quitter();
   });
 

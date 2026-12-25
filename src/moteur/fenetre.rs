@@ -61,9 +61,13 @@ struct Onglet {
     direct: bool,
     /// Se sert de la caméra ou du micro.
     capture: bool,
-    /// Adresse à recharger au réveil, puis pages d'avant, que « Retour » doit encore atteindre.
+    /// Adresse à recharger au réveil, et position dans cette page.
     veille: String,
+    position: u32,
+    /// Pages d'avant et d'après la veille, que « Retour » et « Suivant » doivent encore atteindre.
+    /// La plus proche est la dernière.
     avant: Vec<String>,
+    apres: Vec<String>,
     /// Netflix, affiché par le moteur d'Edge au-dessus de `vue`, qui garde les pages d'avant.
     edge: Option<Edge>,
 }
@@ -594,7 +598,9 @@ fn inserer(
             direct: false,
             capture: false,
             veille: String::new(),
+            position: 0,
             avant: Vec::new(),
+            apres: Vec::new(),
             edge: None,
         });
         e.onglets.len() - 1
@@ -1129,15 +1135,21 @@ fn reveiller(ui: &Interface, indice: usize) {
     etiqueter(indice);
 }
 
-/// Pages en arrière-plan qui n'ont pas été regardées depuis `delai`.
-pub fn inactifs(delai: Duration) -> Vec<Browser> {
+/// Pages en arrière-plan à endormir. `delai` : temps permis selon le rang de l'onglet parmi ceux qui
+/// sont éveillés et cachés, du dernier vu au plus ancien.
+pub fn inactifs(delai: impl Fn(usize) -> Option<Duration>) -> Vec<Browser> {
     let candidats: Vec<_> = ETAT.with_borrow(|e| {
-        e.onglets
-            .iter()
+        let caches = e.onglets.iter().enumerate();
+        let mut caches: Vec<_> = caches
+            .filter(|(i, o)| *i != e.actif && o.vue.is_some())
+            .map(|(_, o)| o)
+            .collect();
+        caches.sort_by_key(|o| std::cmp::Reverse(o.vu));
+        caches
+            .into_iter()
             .enumerate()
-            .filter(|(i, o)| {
-                *i != e.actif
-                    && o.vu.elapsed() >= delai
+            .filter(|(rang, o)| {
+                delai(*rang).is_some_and(|d| o.vu.elapsed() >= d)
                     && !o.lie
                     && !o.capture
                     && o.contexte != Contexte::Assistant
@@ -1156,7 +1168,7 @@ pub fn inactifs(delai: Duration) -> Vec<Browser> {
         .collect()
 }
 
-pub fn endormir(id: i32) {
+pub fn endormir(id: i32, position: u32) {
     let mut navigateur = browser_host_get_browser_by_identifier(id);
     let Some(indice) = indice_de(navigateur.as_mut()) else {
         return;
@@ -1168,14 +1180,20 @@ pub fn endormir(id: i32) {
     let Some(url) = adresse::externe(&url_affichee(navigateur.as_ref())) else {
         return;
     };
-    let precedentes = std::rc::Rc::new(RefCell::new(Vec::new()));
+    let autour = std::rc::Rc::new(RefCell::new(veille::Autour::default()));
     if let Some(hote) = navigateur.as_ref().and_then(|n| n.host()) {
-        hote.navigation_entries(Some(&mut veille::Precedentes::new(precedentes.clone())), 0);
+        hote.navigation_entries(Some(&mut veille::Releve::new(autour.clone())), 0);
     }
     let vue = ETAT.with_borrow_mut(|e| {
         let onglet = &mut e.onglets[indice];
         onglet.veille = url;
-        onglet.avant.append(&mut precedentes.borrow_mut());
+        onglet.position = position;
+        let mut autour = autour.borrow_mut();
+        onglet.avant.append(&mut autour.avant);
+        // Une page ouverte depuis le réveil a effacé celles d'après, comme dans tout navigateur.
+        if autour.total > 1 {
+            onglet.apres = autour.apres.drain(..).rev().collect();
+        }
         onglet.vue.take()
     });
     permissions::oublier(id, None);
@@ -1445,14 +1463,22 @@ fn rafraichir() {
     let navigateur = vue.browser();
     let edge = avec_edge(|edge| edge.avance);
     let url = url_active();
-    let avant = ETAT.with_borrow(|e| e.onglets.get(e.actif).is_some_and(|o| !o.avant.is_empty()));
+    let (avant, apres) = ETAT.with_borrow(|e| {
+        let onglet = e.onglets.get(e.actif);
+        onglet.map_or((false, false), |o| {
+            (!o.avant.is_empty(), !o.apres.is_empty())
+        })
+    });
     let etat = |possible: Option<i32>| (possible == Some(1)) as i32;
     ui.retour.set_enabled(
         etat(navigateur.as_ref().map(|n| n.can_go_back())) | (avant || edge.is_some()) as i32,
     );
     ui.avance.set_enabled(match edge {
         Some(avance) => avance as i32,
-        None => etat(navigateur.as_ref().map(|n| n.can_go_forward())),
+        None => {
+            let apres = apres && navigateur.as_ref().is_some_and(|n| n.can_go_back() == 0);
+            etat(navigateur.as_ref().map(|n| n.can_go_forward())) | apres as i32
+        }
     });
 
     let espace = match contexte {
@@ -1670,17 +1696,19 @@ fn agir(action: Action) {
                     vouloir("");
                     navigateur.go_back();
                 } else {
-                    page_d_avant_veille(&navigateur);
+                    page_gardee(&navigateur, false);
                 }
             }
         }
         Action::Avance => {
             // Sans page où aller, `voulue` resterait et laisserait le lien suivant en direct.
-            if let Some(navigateur) = navigateur_actif()
-                && navigateur.can_go_forward() == 1
-            {
-                vouloir("");
-                navigateur.go_forward();
+            if let Some(navigateur) = navigateur_actif() {
+                if navigateur.can_go_forward() == 1 {
+                    vouloir("");
+                    navigateur.go_forward();
+                } else if navigateur.can_go_back() == 0 {
+                    page_gardee(&navigateur, true);
+                }
             }
         }
         Action::Favori => {
@@ -1767,12 +1795,21 @@ fn agir(action: Action) {
     }
 }
 
-/// Après un réveil, CEF ne connaît plus les pages d'avant. `replace` évite que la page quittée
-/// devienne à son tour la précédente.
-fn page_d_avant_veille(navigateur: &Browser) {
+/// Après un réveil, CEF ne connaît plus les pages d'avant ni d'après. `replace` évite que la page
+/// quittée s'ajoute à son historique : elle passe de l'autre côté du nôtre.
+fn page_gardee(navigateur: &Browser, suivante: bool) {
+    let quittee = adresse::externe(&url_affichee(Some(navigateur)));
     let url = ETAT.with_borrow_mut(|e| {
         let actif = e.actif;
-        e.onglets.get_mut(actif)?.avant.pop()
+        let onglet = e.onglets.get_mut(actif)?;
+        let (source, autre) = if suivante {
+            (&mut onglet.apres, &mut onglet.avant)
+        } else {
+            (&mut onglet.avant, &mut onglet.apres)
+        };
+        let url = source.pop()?;
+        autre.extend(quittee);
+        Some(url)
     });
     if let (Some(url), Some(cadre)) = (url, navigateur.main_frame()) {
         vouloir(&url);
@@ -2145,8 +2182,25 @@ pub fn adresse_changee(navigateur: Option<&mut Browser>, url: String) {
 }
 
 pub fn chargement_change(navigateur: Option<&mut Browser>) {
-    let actif = ETAT.with_borrow(|e| e.actif);
-    if indice_de(navigateur) == Some(actif) {
+    let mut navigateur = navigateur.cloned();
+    let Some(indice) = indice_de(navigateur.as_mut()) else {
+        return;
+    };
+    let url = adresse::externe(&url_affichee(navigateur.as_ref()));
+    if let (Some(url), Some(navigateur)) = (url, &navigateur)
+        && navigateur.is_loading() == 0
+    {
+        // Une seule fois, et pas sur une autre page, comme celle d'une session expirée.
+        let position = ETAT.with_borrow_mut(|e| {
+            let onglet = &mut e.onglets[indice];
+            let position = std::mem::take(&mut onglet.position);
+            (position > 0 && onglet.veille == url).then_some(position)
+        });
+        if let Some(position) = position {
+            veille::defiler(navigateur, position);
+        }
+    }
+    if ETAT.with_borrow(|e| e.actif) == indice {
         rafraichir();
     }
 }

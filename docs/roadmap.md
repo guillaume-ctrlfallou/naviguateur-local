@@ -49,6 +49,7 @@ Le résultat est comparé à Brave et à Tor Browser, sans promettre leur niveau
 - [x] Interface : onglets avec fermeture et icône, menu, zoom, recherche dans la page.
 - [x] Nouveau design choisi par Guillaume : onglets en haut, toujours sombre (noir violacé, plus de thème clair), violet et trajet brisé pour Tor, rouge vif et trait droit pour la connexion directe.
 - [x] Favoris, historique, téléchargements, permissions par site, pop-ups par site, veille des onglets.
+- [x] Veille intelligente : trois onglets éveillés, position et « Suivant » retrouvés au réveil. Reste à vérifier sur une semaine d'usage que rien ne se perd.
 - [x] Hub : recherche au centre et tableau de bord de sites, qui remplace la page des favoris. Chaque site choisit Tor ou la connexion directe.
 - [x] Bouton « Se connecter », puis avatar et son menu quand une session Google existe.
 - [x] Groupes d'onglets : puce repliable, onglets de Comptes gardés et rouverts en veille.
