@@ -404,6 +404,14 @@ fn montrer(sujet: Sujet, entrees: &[Entree]) {
     fenetre.set_title(Some(&titre.into()));
     fenetre.set_accelerator(ANNULER, fenetre::ECHAP, 0, 0, 0, 1);
     fenetre.center_window(Some(&taille));
+    // Sous Windows, la barre de titre est prise sur cette taille et couperait les boutons.
+    let manque = taille.height - fenetre.client_area_bounds_in_screen().height;
+    if manque > 0 {
+        fenetre.center_window(Some(&Size {
+            width: taille.width,
+            height: taille.height + manque,
+        }));
+    }
     let premier = champs.first().cloned();
     NUMERO.set(NUMERO.get() + 1);
     DIALOGUE.set(Some(Dialogue {

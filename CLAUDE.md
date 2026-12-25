@@ -4,7 +4,7 @@ Navigateur de bureau local (Windows et Linux), gratuit et open source : applicat
 
 ## État
 
-Proto 1 intégré à `main`. YouTube et la connexion Google par mot de passe marchent sur le PC de Guillaume. Il reste des essais sur un vrai PC (voir `docs/roadmap.md`), et la passkey est reportée avant la V1. Proto 2 demandé par Guillaume et en cours (Tor, blocage, bascule vers Comptes). Tor par défaut fait. V1 démarrée le 24 décembre 2026 à sa demande : ce qui est fait et ce qui reste est dans la roadmap. V3 commencée : Claude pilote ses propres onglets par MCP, et le coffre de mots de passe (`coffre/`) est branché dans l'espace Comptes. Les deux sont expérimentaux et restent à essayer sur un vrai PC. Mettre cette section à jour à chaque changement d'étape.
+Proto 1 intégré à `main`. YouTube et la connexion Google par mot de passe marchent sur le PC de Guillaume. Il reste des essais sur un vrai PC (voir `docs/roadmap.md`), et la passkey est reportée avant la V1. Proto 2 demandé par Guillaume et en cours (Tor, blocage, bascule vers Comptes). Tor par défaut fait. V1 démarrée le 24 décembre 2026 à sa demande : ce qui est fait et ce qui reste est dans la roadmap. V3 commencée : Claude pilote ses propres onglets par MCP, et le coffre de mots de passe (`coffre/`) est branché dans l'espace Comptes. Les deux sont expérimentaux et restent à essayer sur un vrai PC. Nouveau design et Netflix (moteur d'Edge, Windows) intégrés. Mettre cette section à jour à chaque changement d'étape.
 
 ## À lire avant de travailler
 

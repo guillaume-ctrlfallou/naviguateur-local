@@ -9,7 +9,7 @@ L'ordre et le contenu général des étapes viennent de Guillaume. Les critères
 **Contenu :** fenêtre et onglets en Rust avec CEF, barre d'adresse, retour, rechargement, téléchargement simple, hub minimal (page de nouvel onglet), connexion Google. L'interface est volontairement basique.
 
 **Critères de réussite**
-- [ ] 20 sites courants fonctionnent, dont YouTube, Gmail et Google Docs. Les vidéos qui échouent faute de codec sont listées.
+- [ ] 20 sites courants fonctionnent, dont YouTube, Gmail et Google Docs. Les vidéos qui échouent faute de codec sont listées. *Le 25 décembre 2026, sans compte, sur une machine Windows de GitHub : 21 pages d'accueil sur 23 s'affichent. Reddit a refusé l'adresse du centre de données, Leboncoin a demandé une vérification. Le direct de Twitch ne se lit pas (H.264).*
 - [ ] La sandbox est active sous Windows 11 et Ubuntu LTS, et le navigateur refuse de démarrer sans elle.
 - [ ] La connexion Google va jusqu'au bout et survit à un redémarrage (fait) et à une mise à jour du moteur (à essayer). La passkey est reportée avant la V1.
 - [x] Deux contextes ne partagent ni cookies ni stockage.
@@ -18,7 +18,7 @@ L'ordre et le contenu général des étapes viennent de Guillaume. Les critères
 
 **Ce qui est vérifié automatiquement :** sandbox active et refus de démarrer sans elle, séparation des contextes, conservation de la session au redémarrage, pop-ups, deuxième instance, port de débogage absent de la version distribuée.
 
-**Ce qui reste à essayer sur un vrai PC :** les 20 sites, la haute résolution, le lecteur d'écran, Wayland.
+**Ce qui reste à essayer sur un vrai PC :** les 20 sites avec un compte, la haute résolution sous Windows (vue à 150 % sous Linux), le lecteur d'écran, Wayland.
 
 **Déjà connu :** les vidéos H.264 et le son AAC ne passent pas (voir l'architecture). Le correcteur orthographique est coupé. La connexion Google marche avec un mot de passe ou la passkey d'un téléphone. Avec Windows Hello, un contournement est à essayer.
 

@@ -40,6 +40,8 @@ struct Onglet {
     origine: String,
     /// Adresse voulue par l'utilisateur ici, jusqu'à ce qu'un site s'affiche.
     voulue: Option<String>,
+    /// Site affiché : l'icône d'un autre ne doit pas lui rester.
+    hote: Option<String>,
     /// Dernier moment où l'onglet était affiché.
     vu: Instant,
     /// Ouvert par une autre page ou en ayant ouvert une : la veille couperait leur lien.
@@ -544,6 +546,7 @@ fn inserer(
             contexte,
             origine,
             voulue: None,
+            hote: None,
             vu: Instant::now(),
             lie: false,
             direct: false,
@@ -797,6 +800,7 @@ pub fn nouvelle_d_edge(serie: u32, nouvelle: Option<&edge::Nouvelle>) {
         }
         Some(Adresse(url)) => {
             changer(&|edge| edge.url.clone_from(url));
+            changer_hote(indice, url);
             donnees::avec(|s| s.visiter(url, ""));
             if actif {
                 rafraichir();
@@ -1206,6 +1210,20 @@ pub fn icone(navigateur: i32, image: Option<&mut Image>) {
     if let Some(indice) = indice_de(navigateur.as_mut()) {
         let bouton = ETAT.with_borrow(|e| e.onglets[indice].bouton.clone());
         bouton.set_image(ButtonState::NORMAL, image);
+    }
+}
+
+/// Retire l'icône si l'onglet change de site. Le nouveau n'en a pas forcément une.
+fn changer_hote(indice: usize, url: &str) {
+    let hote = url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(String::from));
+    let bouton = ETAT.with_borrow_mut(|e| {
+        let onglet = &mut e.onglets[indice];
+        (std::mem::replace(&mut onglet.hote, hote.clone()) != hote).then(|| onglet.bouton.clone())
+    });
+    if let Some(bouton) = bouton {
+        bouton.set_image(ButtonState::NORMAL, None);
     }
 }
 
@@ -1923,6 +1941,9 @@ pub fn montrer_assistant(texte: Option<&str>, question: Option<Option<&str>>) {
 
 pub fn adresse_changee(navigateur: Option<&mut Browser>, url: String) {
     let mut navigateur = navigateur.cloned();
+    if let Some(indice) = indice_de(navigateur.as_mut()) {
+        changer_hote(indice, &url);
+    }
     // La page vide de `depuis_lien` n'est qu'une étape.
     if let Some(indice) = indice_de(navigateur.as_mut())
         && adresse::externe(&url).is_some()

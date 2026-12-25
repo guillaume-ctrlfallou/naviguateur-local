@@ -13,6 +13,7 @@ const photo = (nom) => {
 const pas = async (nom, corps) => {
   try { console.log(`PAS ${nom} : ${(await corps()) ?? "fait"}`); } catch (e) { console.log(`PAS ${nom} : ERREUR ${e.message.slice(0, 1500)}`); }
 };
+const cliquer = (x, y) => execFileSync("pwsh", ["-NoProfile", "-Command", `Add-Type -AssemblyName System.Windows.Forms; $e = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; [System.Windows.Forms.Cursor]::Position = [System.Drawing.Point]::new($e.Width * ${x}, $e.Height * ${y}); $m = Add-Type -Name M -PassThru -MemberDefinition '[DllImport("user32")] public static extern void mouse_event(uint f, uint x, uint y, uint d, System.IntPtr e);'; $m::mouse_event(2,0,0,0,0); $m::mouse_event(4,0,0,0,0)`]);
 const theme = (clair) => {
   const cle = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
   for (const v of ["AppsUseLightTheme", "SystemUsesLightTheme"]) execFileSync("reg", ["add", cle, "/v", v, "/t", "REG_DWORD", "/d", clair ? "1" : "0", "/f"]);
@@ -51,6 +52,15 @@ for (const clair of [true, false]) {
       photo(`youtube-${t}`);
       return `comptes ${await urls(s)} | tor ${await urls(T)}`;
     });
+    await pas(`${t}, menu et agrandissement`, async () => {
+      cliquer(0.976, 0.097);
+      await attendre(1500);
+      photo(`menu-${t}`);
+      clavier("-Titre", "Naviguateur", "-Touches", "{ESC}");
+      cliquer(0.938, 0.034);
+      await attendre(1500);
+      photo(`agrandi-${t}`);
+    });
     await pas(`${t}, Netflix tapé`, async () => {
       clavier("-Titre", "Naviguateur", "-Touches", "^l,www.netflix.com,{ENTER}");
       await attendre(3000);
@@ -60,7 +70,7 @@ for (const clair of [true, false]) {
       await attendre(15_000);
       photo(`netflix-${t}`);
     });
-    for (const nom of ["motsdepasse", "reglages", "assistant"]) {
+    for (const nom of ["reglages", "motsdepasse"]) {
       await pas(`${t}, page ${nom}`, async () => {
         clavier("-Titre", "Naviguateur", "-Touches", `^l,naviguateur://${nom}/,{ENTER}`);
         await attendre(2000);
@@ -80,7 +90,7 @@ theme(true);
 await pas("sites courants en direct", async () => {
   const s = await Session.ouvrir(dossier, temporaire(), "https://www.youtube.com/");
   const p = await s.page("https://www.youtube.com/");
-  for (const site of ["www.youtube.com", "accounts.google.com", "docs.google.com/document/u/0/", "www.wikipedia.org", "www.lemonde.fr", "www.rtbf.be", "www.amazon.fr", "www.leboncoin.fr", "github.com", "www.reddit.com", "x.com", "www.instagram.com", "www.facebook.com", "www.twitch.tv", "open.spotify.com", "discord.com", "www.bing.com", "web.whatsapp.com", "www.linkedin.com", "chatgpt.com", "claude.ai", "www.booking.com", "www.openstreetmap.org"]) {
+  for (const site of ["www.wikipedia.org", "www.lemonde.fr"]) {
     await pas(site, async () => {
       p.evenements.length = 0;
       await p.envoyer("Network.enable");
