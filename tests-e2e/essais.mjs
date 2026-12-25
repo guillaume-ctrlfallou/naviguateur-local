@@ -639,6 +639,16 @@ if (premier === "--refus") {
     await s.quitter();
   });
 
+  auClavier("un clic sur un bouton de la fenêtre laisse le clavier à la page", async ({ DISPLAY, cliquer }) => {
+    const s = await Session.ouvrir(premier, temporaire(), `${SITE}/comptes`, undefined, { DISPLAY });
+    const page = await s.page(`${SITE}/comptes`);
+    await page.evaluer("document.body.innerHTML = '<input autofocus>'; document.querySelector('input').focus(); 0");
+    // Le menu des groupes s'ouvre, puis se referme.
+    await cliquer(385, 22, "Escape", "=suite");
+    assert.equal(await page.evaluer("document.querySelector('input').value"), "suite");
+    await s.quitter();
+  });
+
   auClavier("un onglet réveillé retrouve sa position, « Retour » et « Suivant »", async ({ DISPLAY, taper }) => {
     const donnees = temporaire();
     const s = await Session.ouvrir(premier, donnees, `${SITE}/long1`, undefined, { DISPLAY, NAVIGUATEUR_ESSAI_VEILLE: "2" });
