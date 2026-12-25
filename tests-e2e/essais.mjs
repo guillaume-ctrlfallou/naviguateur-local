@@ -710,6 +710,29 @@ if (premier === "--refus") {
     await s.quitter();
   });
 
+  auClavier("un onglet Tor retrouvé d'un clic reprend le clavier", async ({ DISPLAY, taper, cliquer }) => {
+    const portTor = await portLibre();
+    const s = await Session.ouvrir(premier, temporaire(), `${SITE}/comptes`, undefined, {
+      DISPLAY,
+      NAVIGUATEUR_PORT_ESSAIS_TOR: String(portTor),
+      NAVIGUATEUR_ESSAI_SOCKS: "9",
+    });
+    const page = await s.page(`${SITE}/comptes`);
+    await taper("Naviguateur", "ctrl+t");
+    await s.page("naviguateur://hub/");
+    await taper("Naviguateur", "ctrl+l", "=http://exemple.example/", "Return");
+    const tor = Object.assign(new Session(), { port: portTor });
+    const ouvert = (adresse) => jusqua(adresse, async () => (await tor.pages()).some((c) => c.url.startsWith(adresse)));
+    await ouvert("http://exemple.example/");
+    await attendre(2000);
+    await cliquer(80, 22);
+    await jusqua("page en direct affichée", () => page.evaluer("document.visibilityState === 'visible'"));
+    await cliquer(330, 22, "ctrl+l", "=http://suite.example/", "Return");
+    await ouvert("http://suite.example/");
+    s.processus.kill();
+    await s.processus.fini;
+  });
+
   auClavier("un groupe se crée et se nomme au-dessus d'une page Tor", async ({ DISPLAY, taper, cliquer }) => {
     const donnees = temporaire();
     const portTor = await portLibre();
