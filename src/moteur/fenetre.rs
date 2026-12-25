@@ -71,9 +71,21 @@ struct Onglet {
     apres: Vec<String>,
     /// Service vidéo affiché par le moteur d'Edge au-dessus de `vue`, qui garde les pages d'avant.
     edge: Option<Edge>,
+    /// Page d'avant, dans l'autre espace : un onglet caché, que « Retour » remet à la place de
+    /// celui-ci et qui se ferme avec lui.
+    dessous: Option<Cle>,
+    /// Sous un autre onglet, donc absent de la barre.
+    cache: bool,
 }
 
+/// Désigne un onglet de la fenêtre commune : ceux de l'instance Tor ont leur propre numérotation.
+type Cle = (bool, i32);
+
 impl Onglet {
+    fn cle(&self) -> Cle {
+        (self.distant(), self.numero)
+    }
+
     fn navigateur(&self) -> Option<Browser> {
         self.vue.as_ref()?.browser()
     }
@@ -105,7 +117,6 @@ struct Interface {
     onglets: Panel,
     /// Place vide entre les onglets et les boutons de la fenêtre, pour la déplacer.
     vide: Panel,
-    compte: compte::Bouton,
     maximiser: LabelButton,
     /// Tout ce qui est sous les onglets.
     corps: Panel,
@@ -158,8 +169,6 @@ struct Etat {
     groupes: groupes::Groupes,
     /// Un menu de la barre est ouvert.
     menu: bool,
-    /// Un compte Google est connecté dans l'espace Comptes.
-    connecte: bool,
     comptes: Option<RequestContext>,
     /// Contexte gardé en mémoire : celui des onglets éphémères, ou de toute la fenêtre Tor.
     memoire: Option<RequestContext>,
@@ -176,14 +185,24 @@ struct Etat {
     tor: Option<EtatTor>,
     /// Première adresse de la fenêtre Tor, retenue jusqu'à ce que le proxy écoute.
     attendue: Option<String>,
-    /// Onglet d'accueil que l'onglet Tor demandé va remplacer.
-    remplace: Option<i32>,
+    /// Onglet où l'onglet Tor a été demandé, et l'adresse qu'il affichait : le nouveau prend sa place.
+    remplace: Option<(i32, String)>,
     /// La fenêtre se ferme : ne réveiller aucun onglet.
     fermeture: bool,
     /// La fenêtre commune a demandé à l'instance Tor de s'arrêter.
     quitter: bool,
     /// Quand l'utilisateur a été prévenu que fermer interrompt un téléchargement.
     prevenu: Option<Instant>,
+}
+
+impl Etat {
+    fn dans_la_barre(&self, onglet: &Onglet) -> bool {
+        !onglet.cache && !self.groupes.cache(onglet.groupe)
+    }
+
+    fn place(&self, cle: Cle) -> Option<usize> {
+        self.onglets.iter().position(|o| o.cle() == cle)
+    }
 }
 
 thread_local! {
@@ -218,10 +237,6 @@ enum Action {
     Profils,
     Reglages,
     MenuReglages,
-    Compte,
-    CompteGoogle,
-    AjouterCompte,
-    Deconnexion,
     Groupes,
     FinGroupe,
     Menu,
@@ -243,7 +258,7 @@ enum Action {
     FermerFenetre,
 }
 
-const TOUTES: [Action; 48] = [
+const TOUTES: [Action; 44] = [
     Action::NouvelOnglet,
     Action::NouvelEphemere,
     Action::FermerOnglet,
@@ -269,10 +284,6 @@ const TOUTES: [Action; 48] = [
     Action::Profils,
     Action::Reglages,
     Action::MenuReglages,
-    Action::Compte,
-    Action::CompteGoogle,
-    Action::AjouterCompte,
-    Action::Deconnexion,
     Action::Groupes,
     Action::FinGroupe,
     Action::Menu,
@@ -379,11 +390,11 @@ fn part_sous_tor(url: &str, affichee: &str) -> bool {
         && bascule::tapee_sous_tor(url, affichee, &reglages::lire(&instance().racine))
 }
 
-/// Ouvre l'adresse dans un onglet Tor, qui remplace l'onglet actif si c'est un accueil.
+/// Ouvre l'adresse dans un onglet Tor, qui prend la place de l'onglet actif.
 fn partir_sous_tor(url: &str) {
-    let accueil = adresse::externe(&url_active()).is_none();
+    let affichee = url_active();
     ETAT.with_borrow_mut(|e| {
-        e.remplace = e.onglets.get(e.actif).filter(|_| accueil).map(|o| o.numero);
+        e.remplace = e.onglets.get(e.actif).map(|o| (o.numero, affichee));
     });
     ouvrir_espace(Espace::Tor, Some(url));
 }
@@ -603,6 +614,8 @@ fn inserer(
             avant: Vec::new(),
             apres: Vec::new(),
             edge: None,
+            dessous: None,
+            cache: false,
         });
         e.onglets.len() - 1
     });
@@ -614,15 +627,14 @@ fn inserer(
 const ESPACE: i32 = 4;
 const HAUTEUR_ONGLETS: i32 = 44;
 /// Place des boutons « + » et « groupes », de ceux de la fenêtre et du vide qui sert à la déplacer.
-const RESERVE_ONGLETS: i32 = 375;
-/// Sous cette largeur, un onglet perd le dessin de son trajet, puis sa croix.
-const ONGLET_REDUIT: i32 = 116;
+const RESERVE_ONGLETS: i32 = 290;
+/// Sous cette largeur, un onglet perd sa croix.
 const ONGLET_MINIMAL: i32 = 72;
 
 /// Largeur des onglets : 232, ou moins pour que tous tiennent à côté des boutons.
 fn largeur_onglet() -> i32 {
     let (nombre, puces, ui) = ETAT.with_borrow(|e| {
-        let visibles = e.onglets.iter().filter(|o| !e.groupes.cache(o.groupe));
+        let visibles = e.onglets.iter().filter(|o| e.dans_la_barre(o));
         (
             visibles.count() as i32,
             e.groupes.puces(),
@@ -634,7 +646,7 @@ fn largeur_onglet() -> i32 {
         .iter()
         .map(|p| p.preferred_size().width + ESPACE)
         .sum();
-    let place = ui.fenetre.bounds().width - RESERVE_ONGLETS - ui.compte.largeur() - puces;
+    let place = ui.fenetre.bounds().width - RESERVE_ONGLETS - puces;
     (place / nombre.max(1) - ESPACE).clamp(32, 232)
 }
 
@@ -690,7 +702,6 @@ fn zone_de_deplacement(ui: &Interface) -> DraggableRegion {
 }
 
 fn ajuster_onglets(ui: &Interface) {
-    ui.compte.montrer(&ui.fenetre);
     groupes::ranger(ui);
     let cadres: Vec<_> = ETAT.with_borrow(|e| e.onglets.iter().map(|o| o.cadre.clone()).collect());
     for cadre in &cadres {
@@ -983,19 +994,23 @@ pub fn onglet_tor_actif(numero: i32, attendu: bool) {
     {
         statut("");
         activer(indice);
-        let accueil = ETAT.with_borrow_mut(|e| {
-            let numero = e.remplace.take_if(|_| attendu)?;
-            let mut onglets = e.onglets.iter();
-            let indice =
-                onglets.position(|o| !o.distant() && o.numero == numero && o.edge.is_none())?;
-            Some((indice, e.onglets[indice].navigateur()))
+        let demande = ETAT.with_borrow_mut(|e| {
+            let (bas, affichee) = e.remplace.take_if(|_| attendu)?;
+            let onglet = &e.onglets[e.place((false, bas))?];
+            let edge = onglet.edge.as_ref().map(|edge| edge.url.clone());
+            Some((bas, affichee, edge, onglet.navigateur()))
         });
-        // L'utilisateur a pu y ouvrir un site entre-temps.
-        if let Some((accueil, page)) = accueil
-            && adresse::externe(&url_affichee(page.as_ref())).is_none()
-        {
-            drop(page);
-            remplacer(accueil, numero);
+        let Some((bas, affichee, edge, page)) = demande else {
+            return;
+        };
+        let url = edge.unwrap_or_else(|| url_affichee(page.as_ref()));
+        drop(page);
+        if adresse::externe(&url).is_none() {
+            // Un accueil, ou une page qui n'a rien affiché avant de sortir d'ici.
+            remplacer(bas, numero);
+        } else if url == affichee {
+            // Sinon, l'utilisateur y a ouvert une autre page entre-temps : elle garde sa place.
+            superposer((true, numero), (false, bas));
         }
     }
 }
@@ -1030,6 +1045,16 @@ pub fn nouvelle_de_tor(nouvelle: &Nouvelle) {
             ouvrir_espace(Espace::Tor, Some(url));
         }
         Nouvelle::Comptes(url) => onglet_externe(url.clone()),
+        Nouvelle::Passage(numero, url) => {
+            let affiche = onglet_tor() == Some(*numero);
+            nouvelle_de_tor(&Nouvelle::Comptes(Some(url.clone())));
+            // Refusé, ou parti d'une page qu'on ne regarde plus : elle garde sa place.
+            let ouvert = ETAT.with_borrow(|e| e.onglets.get(e.actif).map(Onglet::cle));
+            if let Some(haut @ (false, _)) = ouvert.filter(|_| affiche) {
+                superposer(haut, (true, *numero));
+            }
+        }
+        Nouvelle::Retour(numero) => revenir((true, *numero)),
         Nouvelle::Agir(action) => {
             if let Some(action) = TOUTES.get(*action as usize)
                 && de_la_fenetre(*action)
@@ -1057,6 +1082,17 @@ pub fn nouvelle_de_tor(nouvelle: &Nouvelle) {
 
 /// L'instance Tor s'est arrêtée, normalement ou non : ses onglets partent avec elle.
 pub fn tor_ferme() {
+    // Les pages de Comptes qu'ils recouvraient restent.
+    ETAT.with_borrow_mut(|e| {
+        for i in 0..e.onglets.len() {
+            let visible = e.onglets[i].distant() && !e.onglets[i].cache;
+            if let Some(bas) = e.onglets[i].dessous.take_if(|_| visible)
+                && let Some(bas) = e.place(bas)
+            {
+                e.onglets[bas].cache = false;
+            }
+        }
+    });
     while let Some(indice) = ETAT.with_borrow(|e| e.onglets.iter().position(Onglet::distant)) {
         retirer(indice);
         statut("Tor s'est arrêté.");
@@ -1071,7 +1107,17 @@ pub fn ordre_recu(ordre: &Ordre) {
         |numero: i32| ETAT.with_borrow(|e| e.onglets.iter().position(|o| o.numero == numero));
     match ordre {
         Ordre::Ouvrir(url) => onglet_externe(url.clone()),
+        Ordre::Precedente(numero) => {
+            if let Some(indice) = indice(*numero) {
+                // Ici, seul compte le fait qu'il y en ait une.
+                ETAT.with_borrow_mut(|e| e.onglets[indice].dessous = Some((false, 0)));
+                rafraichir();
+            }
+        }
         Ordre::Activer(numero) => {
+            if let Some(indice) = indice(*numero) {
+                taire(indice, false);
+            }
             if let Some(indice) = indice(*numero)
                 && ETAT.with_borrow(|e| e.actif) != indice
             {
@@ -1080,8 +1126,12 @@ pub fn ordre_recu(ordre: &Ordre) {
         }
         Ordre::Fermer(numero) => {
             if let Some(indice) = indice(*numero) {
-                match ETAT.with_borrow(|e| e.onglets[indice].navigateur()) {
-                    Some(navigateur) => fermer_page(&navigateur),
+                let page = ETAT.with_borrow(|e| {
+                    let onglet = &e.onglets[indice];
+                    Some((onglet.navigateur()?, onglet.cache))
+                });
+                match page {
+                    Some((navigateur, cache)) => fermer_page(&navigateur, cache),
                     None => retirer(indice),
                 }
             }
@@ -1372,15 +1422,18 @@ fn colorer() {
     } else {
         Icone::Agrandir
     };
-    let cadre = Teinte::Cadre;
-    habillage::peindre_icone(&ui.maximiser, icone, CONTROLE, cadre, Teinte::Encre);
-    ui.compte.colorer();
+    let (cadre, encre) = (Teinte::Cadre, Teinte::Encre);
+    let peinture = habillage::peinture_icone(&ui.maximiser, icone, CONTROLE, cadre, encre);
+    habillage::animer(std::slice::from_ref(&ui.maximiser), Rc::new(peinture));
     colorer_toujours(&ui);
     colorer_onglets();
 }
 
-/// L'onglet actif se fond dans la barre d'outils. La couleur et le dessin du trajet disent si la
-/// page passe par Tor : ils ne dépendent pas du titre, qu'un site choisit librement.
+/// Largeur d'un bout rond d'onglet.
+const BOUT: i32 = 10;
+
+/// L'onglet actif se fond dans la barre d'outils. Tor ou direct se lit seulement dans la barre
+/// d'adresse, à la demande de Guillaume.
 fn colorer_onglets() {
     let Some(ui) = interface() else { return };
     ui.edition.colorer();
@@ -1403,14 +1456,12 @@ fn colorer_onglets() {
     for (i, (panneaux, boutons, contexte)) in onglets.iter().enumerate() {
         let (cadre, panneau, (trait_groupe, groupe)) = panneaux;
         let ([gauche, droite], bouton, fermer) = boutons;
-        let (actif, tor) = (i == actif, *contexte == Contexte::Tor);
-        let (teinte, encre) = match (actif, tor) {
-            (true, _) if *contexte == Contexte::Assistant => (Teinte::FondDirect, Teinte::Encre),
-            (false, _) if *contexte == Contexte::Assistant => (Teinte::FondDirect, Teinte::Discret),
-            (true, false) => (Teinte::Barre, Teinte::Encre),
-            (true, true) => (Teinte::BarreTor, Teinte::Encre),
-            (false, false) => (Teinte::Onglet, Teinte::Discret),
-            (false, true) => (Teinte::OngletTor, Teinte::Discret),
+        let actif = i == actif;
+        let (teinte, encre) = match (actif, *contexte == Contexte::Assistant) {
+            (true, true) => (Teinte::FondDirect, Teinte::Encre),
+            (false, true) => (Teinte::FondDirect, Teinte::Discret),
+            (true, _) => (Teinte::Barre, Teinte::Encre),
+            (false, _) => (Teinte::Onglet, Teinte::Discret),
         };
         let fond = couleur(teinte);
         cadre.set_background_color(couleur(Teinte::Cadre));
@@ -1421,26 +1472,40 @@ fn colorer_onglets() {
             right: 0,
         }));
         trait_groupe.set_background_color(groupe.unwrap_or(couleur(Teinte::Cadre)));
-        panneau.set_background_color(fond);
-        bouton.set_background_color(fond);
         bouton.set_enabled_text_colors(couleur(encre));
         let hauteur = if actif { 38 } else { 34 };
         // Le bas de l'onglet actif touche la barre : ses coins ronds sortent de l'image.
         let haute = if actif { hauteur + 20 } else { hauteur };
-        let trajet = largeur >= ONGLET_REDUIT;
-        let l = if trajet { 44 } else { 8 };
-        let mut formes = vec![(dessin::bout(true, l, haute, 10.), fond)];
-        if trajet {
-            let trace = couleur(if tor { Teinte::Tor } else { Teinte::Direct });
-            formes.extend(dessin::trajet(tor, 11., hauteur as f32 / 2., 25., trace));
-        }
-        habillage::dimensionner(gauche, l, hauteur);
-        habillage::peindre(gauche, l, hauteur, couleur(Teinte::Cadre), &formes);
-        let bout = [(dessin::bout(false, 8, haute, 10.), fond)];
-        habillage::dimensionner(droite, 8, hauteur);
-        habillage::peindre(droite, 8, hauteur, couleur(Teinte::Cadre), &bout);
-        habillage::peindre_icone(fermer, Icone::Croix, (24, 24), teinte, encre);
+        habillage::dimensionner(gauche, BOUT, hauteur);
+        habillage::dimensionner(droite, BOUT, hauteur);
         fermer.set_visible((actif || largeur >= ONGLET_MINIMAL) as i32);
+        let parties = [
+            bouton.clone(),
+            gauche.clone(),
+            droite.clone(),
+            fermer.clone(),
+        ];
+        let panneau = panneau.clone();
+        let peinture = move |survol: f32, _appui: f32| {
+            let [bouton, gauche, droite, fermer] = &parties;
+            // L'onglet actif est déjà en avant.
+            let part = if actif { 0. } else { 0.5 * survol };
+            let fond = dessin::melanger(fond, couleur(Teinte::Survol), part);
+            panneau.set_background_color(fond);
+            bouton.set_background_color(fond);
+            for (bout, a_gauche) in [(gauche, true), (droite, false)] {
+                let forme = [(dessin::bout(a_gauche, BOUT, haute, 10.), fond)];
+                habillage::peindre(bout, BOUT, hauteur, couleur(Teinte::Cadre), &forme);
+            }
+            habillage::peindre_icone(fermer, Icone::Croix, (24, 24), fond, encre);
+        };
+        let parties = [
+            bouton.clone(),
+            gauche.clone(),
+            droite.clone(),
+            fermer.clone(),
+        ];
+        habillage::animer(&parties, Rc::new(peinture));
     }
 }
 
@@ -1477,7 +1542,8 @@ fn rafraichir() {
     let (avant, apres) = ETAT.with_borrow(|e| {
         let onglet = e.onglets.get(e.actif);
         onglet.map_or((false, false), |o| {
-            (!o.avant.is_empty(), !o.apres.is_empty())
+            let avant = !o.avant.is_empty() || o.dessous.is_some();
+            (avant, !o.apres.is_empty())
         })
     });
     let etat = |possible: Option<i32>| (possible == Some(1)) as i32;
@@ -1492,7 +1558,10 @@ fn rafraichir() {
         }
     });
 
+    // Ce qu'on tape dans une page interne part sous Tor : « Direct » y serait trompeur.
+    let choisi = ETAT.with_borrow(|e| e.onglets.get(e.actif).is_some_and(|o| o.direct));
     let espace = match contexte {
+        Contexte::Comptes if url.starts_with("naviguateur://") && !choisi => "Local".into(),
         Contexte::Comptes => match (edge, &instance().profil) {
             (Some((_, nom)), _) => format!("{nom}, par le moteur d'Edge"),
             (None, Some(profil)) => format!("Direct ({profil})"),
@@ -1530,7 +1599,8 @@ fn rafraichir() {
         )
     };
     let champ = Teinte::Champ;
-    habillage::peindre_icone(&ui.favori, etoile, ICONE, champ, encre);
+    let peinture = habillage::peinture_icone(&ui.favori, etoile, ICONE, champ, encre);
+    habillage::animer(std::slice::from_ref(&ui.favori), Rc::new(peinture));
     ui.favori.set_accessible_name(Some(&nom.into()));
     ui.favori.set_tooltip_text(Some(&nom.into()));
     // Ne pas effacer ce que l'utilisateur est en train de taper.
@@ -1602,6 +1672,7 @@ fn agir_dans_edge(action: Action) -> bool {
     };
     match action {
         Action::Retour if retour => avec_edge(|edge| edge.ordonner("retour")),
+        Action::Retour if revenir_de_l_actif() => Some(()),
         Action::Retour => {
             quitter_edge(ETAT.with_borrow(|e| e.actif));
             focus_page();
@@ -1687,7 +1758,7 @@ fn agir(action: Action) {
         }
         Action::FermerOnglet => {
             if let Some(navigateur) = navigateur_actif() {
-                fermer_page(&navigateur);
+                fermer_page(&navigateur, false);
             }
         }
         Action::Adresse => {
@@ -1706,8 +1777,8 @@ fn agir(action: Action) {
                 if navigateur.can_go_back() == 1 {
                     vouloir("");
                     navigateur.go_back();
-                } else {
-                    page_gardee(&navigateur, false);
+                } else if !page_gardee(&navigateur, false) {
+                    revenir_de_l_actif();
                 }
             }
         }
@@ -1748,10 +1819,6 @@ fn agir(action: Action) {
         Action::Profils => page_interne("profils"),
         Action::Reglages => page_interne("reglages"),
         Action::MenuReglages => ouvrir_menu_reglages(),
-        Action::Compte => compte::ouvrir(),
-        Action::CompteGoogle => compte::aller("https://myaccount.google.com/"),
-        Action::AjouterCompte => compte::aller("https://accounts.google.com/AddSession"),
-        Action::Deconnexion => compte::aller("https://accounts.google.com/Logout"),
         Action::Groupes => groupes::ouvrir_menu(),
         Action::FinGroupe => {
             groupes::finir_edition();
@@ -1796,7 +1863,7 @@ fn agir(action: Action) {
                 };
                 (1..total)
                     .map(|n| (e.actif + n * pas) % total)
-                    .find(|i| !e.groupes.cache(e.onglets[*i].groupe))
+                    .find(|i| e.dans_la_barre(&e.onglets[*i]))
             });
             if let Some(voisin) = voisin {
                 activer(voisin);
@@ -1807,8 +1874,8 @@ fn agir(action: Action) {
 }
 
 /// Après un réveil, CEF ne connaît plus les pages d'avant ni d'après. `replace` évite que la page
-/// quittée s'ajoute à son historique : elle passe de l'autre côté du nôtre.
-fn page_gardee(navigateur: &Browser, suivante: bool) {
+/// quittée s'ajoute à son historique : elle passe de l'autre côté du nôtre. Rend faux sans page.
+fn page_gardee(navigateur: &Browser, suivante: bool) -> bool {
     let quittee = adresse::externe(&url_affichee(Some(navigateur)));
     let url = ETAT.with_borrow_mut(|e| {
         let actif = e.actif;
@@ -1827,7 +1894,9 @@ fn page_gardee(navigateur: &Browser, suivante: bool) {
         // Une URL normalisée ne contient pas de guillemet double.
         let code = format!("location.replace(\"{}\")", url.replace('\\', "%5C"));
         cadre.execute_java_script(Some(&code.as_str().into()), None, 0);
+        return true;
     }
+    false
 }
 
 fn zoomer(commande: ZoomCommand) {
@@ -1897,13 +1966,15 @@ fn ouvrir_menu() {
     };
     let ajouter = |nom: &str, action: Action| ajouter_au_menu(&menu, nom, action);
     ajouter("Nouvel onglet", Action::NouvelOnglet);
-    let autre = match (instance().espace, greffe::possible()) {
-        (Espace::Comptes, true) => "Nouvel onglet Tor",
-        (Espace::Comptes, false) => "Fenêtre Tor",
-        (Espace::Tor, _) if instance().greffe => "Nouvel onglet en connexion directe",
-        (Espace::Tor, _) => "Fenêtre Comptes",
-    };
-    ajouter(autre, Action::AutreEspace);
+    // Dans la fenêtre commune, un nouvel onglet part déjà sous Tor.
+    match instance().espace {
+        Espace::Comptes if greffe::possible() => {}
+        Espace::Comptes => ajouter("Fenêtre Tor", Action::AutreEspace),
+        Espace::Tor if instance().greffe => {
+            ajouter("Nouvel onglet en connexion directe", Action::AutreEspace);
+        }
+        Espace::Tor => ajouter("Fenêtre Comptes", Action::AutreEspace),
+    }
     if instance().espace == Espace::Comptes {
         ajouter("Nouvel onglet en connexion directe", Action::OngletComptes);
     }
@@ -2045,12 +2116,14 @@ fn aller(saisie: &str) {
     if vue_active().is_some_and(|(_, contexte)| contexte == Contexte::Assistant) {
         return statut("Cet onglet est à Claude. Ouvrez le vôtre pour aller ailleurs.");
     }
-    if instance().espace == Espace::Tor
-        && bascule::est_service(&url)
-        && bascule::choix(&url, &reglages::lire(&instance().racine)) != Bascule::Tor
-    {
-        ouvrir_espace(Espace::Comptes, Some(&url));
-        return rafraichir();
+    if instance().espace == Espace::Tor {
+        let reglages = reglages::lire(&instance().racine);
+        if bascule::service(&url, &reglages).is_some()
+            && bascule::choix(&url, &reglages) != Bascule::Tor
+        {
+            passer_en_direct(ETAT.with_borrow(|e| e.actif), &url);
+            return rafraichir();
+        }
     }
     let choisi = ETAT.with_borrow(|e| {
         let onglet = e.onglets.get(e.actif);
@@ -2359,14 +2432,15 @@ fn confirmer_fermeture() -> bool {
     false
 }
 
-fn fermer_page(navigateur: &Browser) {
+/// `force` : page cachée, quittée depuis longtemps. Sa question « Quitter ce site ? » ne se verrait pas.
+fn fermer_page(navigateur: &Browser, force: bool) {
     // Une fermeture de la fenêtre a pu être refusée par une page : elle ne vaut plus.
     ETAT.with_borrow_mut(|e| e.fermeture = false);
     if telechargements::en_cours_dans(navigateur.identifier()) && !confirmer_fermeture() {
         return;
     }
     if let Some(hote) = navigateur.host() {
-        hote.close_browser(0);
+        hote.close_browser(force as i32);
     }
 }
 
@@ -2428,10 +2502,8 @@ pub fn aiguiller(
     // une adresse tapée.
     if contexte == Contexte::Comptes && affichee.starts_with("naviguateur://") {
         let tor = part_sous_tor(cible, "") && donnees::avec(|s| s.sous_tor(cible)) == Some(true);
-        if tor && nouvel_onglet {
-            ouvrir_espace(Espace::Tor, Some(cible));
-        } else if tor {
-            post_task(ThreadId::UI, Some(&mut SousTor::new(cible.into())));
+        if tor {
+            sortir_sous_tor(cible, nouvel_onglet);
         }
         return tor;
     }
@@ -2445,7 +2517,8 @@ pub fn aiguiller(
             let sort = voulue.is_none()
                 && bascule::quitte_comptes(&source, site_affiche, cible, &reglages);
             if sort {
-                ouvrir_espace(Espace::Tor, Some(cible));
+                let ailleurs = indice != Some(ETAT.with_borrow(|e| e.actif));
+                sortir_sous_tor(cible, nouvel_onglet || ailleurs);
             }
             sort
         }
@@ -2453,7 +2526,10 @@ pub fn aiguiller(
             match bascule::depuis_tor(&source, cible, clic, voulue.as_deref(), &reglages) {
                 Decision::Continuer => return false,
                 Decision::Refuser => statut("Adresse refusée : elle ne passerait pas par Tor."),
-                Decision::Compte => ouvrir_espace(Espace::Comptes, Some(cible)),
+                Decision::Compte => match indice.filter(|_| !nouvel_onglet) {
+                    Some(indice) => passer_en_direct(indice, cible),
+                    None => ouvrir_espace(Espace::Comptes, Some(cible)),
+                },
                 Decision::Demander { toujours, site } => {
                     // Une page en arrière-plan n'interrompt pas celle qu'on regarde.
                     if indice == Some(ETAT.with_borrow(|e| e.actif)) {
@@ -2474,6 +2550,125 @@ pub fn aiguiller(
             true
         }
     }
+}
+
+fn sortir_sous_tor(url: &str, nouvel_onglet: bool) {
+    if nouvel_onglet {
+        ouvrir_espace(Espace::Tor, Some(url));
+    } else {
+        post_task(ThreadId::UI, Some(&mut SousTor::new(url.into())));
+    }
+}
+
+/// L'onglet Tor mène à un service : la page en direct prend sa place dans la fenêtre commune.
+fn passer_en_direct(indice: usize, url: &str) {
+    if !instance().greffe {
+        return ouvrir_espace(Espace::Comptes, Some(url));
+    }
+    taire(indice, true);
+    let numero = ETAT.with_borrow(|e| e.onglets[indice].numero);
+    greffe::dire(Nouvelle::Passage(numero, url.into()));
+}
+
+/// Une page quittée ne joue plus de son. Elle reste chargée pour « Retour ».
+fn taire(indice: usize, oui: bool) {
+    let navigateur = ETAT.with_borrow_mut(|e| {
+        let onglet = e.onglets.get_mut(indice)?;
+        onglet.cache = oui;
+        onglet.navigateur()
+    });
+    let Some(navigateur) = navigateur else { return };
+    if let Some(hote) = navigateur.host() {
+        hote.set_audio_muted(oui as i32);
+    }
+    if oui && let Some(cadre) = navigateur.main_frame() {
+        let code = "document.querySelectorAll('video,audio').forEach((m) => m.pause())";
+        cadre.execute_java_script(Some(&code.into()), None, 0);
+    }
+}
+
+/// `haut` prend la place de `bas` dans la barre. `bas` reste caché dessous.
+fn superposer(haut: Cle, bas: Cle) {
+    let fait = ETAT.with_borrow_mut(|e| {
+        let (de, vers) = (e.place(haut)?, e.place(bas)?);
+        e.onglets[de].dessous = Some(bas);
+        deplacer(e, de, vers);
+        e.place(bas)
+    });
+    let (Some(indice), Some(ui)) = (fait, interface()) else {
+        return;
+    };
+    taire(indice, true);
+    annoncer_dessous(haut);
+    groupes::replacer(&ui);
+    ajuster_onglets(&ui);
+}
+
+/// Met l'onglet `de` juste avant l'onglet `vers`, dans son groupe.
+fn deplacer(e: &mut Etat, de: usize, vers: usize) {
+    let actif = e.onglets.get(e.actif).map(Onglet::cle);
+    e.onglets[de].groupe = e.onglets[vers].groupe;
+    let onglet = e.onglets.remove(de);
+    e.onglets.insert(vers - (de < vers) as usize, onglet);
+    e.actif = actif.and_then(|cle| e.place(cle)).unwrap_or(e.actif);
+}
+
+/// L'instance Tor doit savoir que « Retour » mène hors d'elle.
+fn annoncer_dessous((distant, numero): Cle) {
+    if distant {
+        greffe::ordonner(Ordre::Precedente(numero));
+    }
+}
+
+fn revenir_de_l_actif() -> bool {
+    let cle = ETAT.with_borrow(|e| {
+        let onglet = e.onglets.get(e.actif)?;
+        onglet.dessous.map(|_| onglet.cle())
+    });
+    let Some(cle) = cle else { return false };
+    if instance().greffe {
+        taire(ETAT.with_borrow(|e| e.actif), true);
+        greffe::dire(Nouvelle::Retour(cle.1));
+    } else {
+        // Pas tout de suite : le bouton ou la page qui le demande peut disparaître.
+        post_task(ThreadId::UI, Some(&mut Revenir::new(cle.1)));
+    }
+    true
+}
+
+wrap_task! {
+    struct Revenir {
+        numero: i32,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            revenir((false, self.numero));
+        }
+    }
+}
+
+/// « Retour » vers l'autre espace : la page d'avant reprend sa place, et `haut` se ferme.
+fn revenir(haut: Cle) {
+    let bas = ETAT.with_borrow_mut(|e| {
+        let vers = e.place(haut)?;
+        let bas = e.onglets[vers].dessous.take()?;
+        let de = e.place(bas)?;
+        deplacer(e, de, vers);
+        Some(bas)
+    });
+    let (Some(bas), Some(ui)) = (bas, interface()) else {
+        return;
+    };
+    if let Some(indice) = ETAT.with_borrow(|e| e.place(bas)) {
+        taire(indice, false);
+    }
+    groupes::replacer(&ui);
+    if let Some(indice) = ETAT.with_borrow(|e| e.place(bas)) {
+        activer(indice);
+        focus_page();
+    }
+    fermer_onglet(haut.1, haut.0, true);
 }
 
 wrap_task! {
@@ -2624,7 +2819,10 @@ fn repondre(compte: bool) {
         return rester_sous_tor(&question);
     }
     let Some(site) = question.site else {
-        return ouvrir_espace(Espace::Comptes, Some(&question.cible));
+        if question.nouvel_onglet {
+            return ouvrir_espace(Espace::Comptes, Some(&question.cible));
+        }
+        return passer_en_direct(ETAT.with_borrow(|e| e.actif), &question.cible);
     };
     let mut reglages = reglages::lire(&instance().racine);
     if !reglages.autorises.contains(&site) {
@@ -2633,7 +2831,7 @@ fn repondre(compte: bool) {
             return;
         }
     }
-    ouvrir_espace(Espace::Comptes, Some(&question.source));
+    passer_en_direct(ETAT.with_borrow(|e| e.actif), &question.source);
 }
 
 fn rester_sous_tor(question: &Question) {
@@ -2783,22 +2981,25 @@ wrap_task! {
 }
 
 /// L'onglet Tor demandé prend la place de l'onglet d'accueil où il l'a été, groupe compris.
-fn remplacer(accueil: usize, numero: i32) {
+fn remplacer(accueil: i32, numero: i32) {
     let fait = ETAT.with_borrow_mut(|e| {
-        let tor = e
-            .onglets
-            .iter()
-            .position(|o| o.distant() && o.numero == numero)?;
-        e.onglets[tor].groupe = e.onglets[accueil].groupe;
-        let onglet = e.onglets.remove(tor);
-        let accueil = accueil - (tor < accueil) as usize;
-        e.onglets.insert(accueil, onglet);
-        e.actif = accueil;
-        Some(accueil + 1)
+        let (tor, vers) = (e.place((true, numero))?, e.place((false, accueil))?);
+        // L'accueil a pu être une page qui recouvrait la précédente.
+        e.onglets[tor].dessous = e.onglets[vers].dessous.take();
+        let dessous = e.onglets[tor].dessous.is_some();
+        deplacer(e, tor, vers);
+        Some(dessous)
     });
-    if let (Some(accueil), Some(ui)) = (fait, interface()) {
-        groupes::replacer(&ui);
-        retirer(accueil);
+    let (Some(dessous), Some(ui)) = (fait, interface()) else {
+        return;
+    };
+    if dessous {
+        annoncer_dessous((true, numero));
+    }
+    groupes::replacer(&ui);
+    // Son rang a pu changer avec les groupes.
+    if let Some(indice) = ETAT.with_borrow(|e| e.place((false, accueil))) {
+        retirer(indice);
     }
 }
 
@@ -2813,14 +3014,24 @@ fn retirer(indice: usize) {
     let Some(ui) = interface() else { return };
     let (onglet, actif, vide, contexte, affiche) = ETAT.with_borrow_mut(|e| {
         let affiche = indice == e.actif || e.fermeture;
-        let onglet = e.onglets.remove(indice);
+        let mut onglet = e.onglets.remove(indice);
+        let cle = onglet.cle();
+        // Celui qui le recouvrait garde la page encore en dessous.
+        if let Some(haut) = e.onglets.iter_mut().find(|o| o.dessous == Some(cle)) {
+            haut.dessous = onglet.dessous.take();
+        }
         let dernier = e.onglets.len().saturating_sub(1);
         let mut actif = if indice < e.actif {
             e.actif - 1
         } else {
             e.actif.min(dernier)
         };
-        let mut vide = e.onglets.is_empty();
+        // Un onglet caché va se fermer avec celui qui le recouvrait.
+        let visibles = (0..e.onglets.len()).filter(|i| !e.onglets[*i].cache);
+        let proche = visibles.min_by_key(|i| i.abs_diff(actif));
+        actif = proche.unwrap_or(actif);
+        // L'instance Tor, elle, garde les siens tant que la fenêtre commune en a besoin.
+        let mut vide = proche.is_none() && (!instance().greffe || e.onglets.is_empty());
         // Pendant la fermeture de la fenêtre, un onglet en veille n'a rien à confirmer.
         if e.fermeture {
             match e
@@ -2849,6 +3060,7 @@ fn retirer(indice: usize) {
     if onglet.contexte == Contexte::Assistant {
         assistant::oublier(onglet.numero);
     }
+    let dessous = onglet.dessous.filter(|_| !instance().greffe);
     // Libérer la dernière référence à la vue détruit la page, puis ses données en mémoire.
     drop(onglet);
     drop(contexte);
@@ -2861,6 +3073,9 @@ fn retirer(indice: usize) {
             activer(actif);
             focus_page();
         }
+    }
+    if let Some((distant, numero)) = dessous {
+        fermer_onglet(numero, distant, true);
     }
 }
 
@@ -2942,10 +3157,24 @@ fn pastille(
     let disposition = rangee(&panneau, Insets::default(), 0)?;
     let largeur = hauteur / 2;
     let [gauche, droite] = embouts;
-    habillage.fond(&panneau, plein);
-    habillage.bout(&gauche, true, (largeur, hauteur), plein, autour);
-    habillage.bout(&droite, false, (largeur, hauteur), plein, autour);
-    habillage.texte(bouton, plein, encre);
+    for bout in [&gauche, &droite] {
+        habillage::dimensionner(bout, largeur, hauteur);
+    }
+    let parties = [bouton.clone(), gauche.clone(), droite.clone()];
+    let fond = panneau.clone();
+    habillage.anime(&[bouton, &gauche, &droite], move |survol, appui| {
+        let [bouton, gauche, droite] = &parties;
+        let couleur =
+            habillage::vivante(THEME[plein as usize], THEME[encre as usize], survol, appui);
+        fond.set_background_color(couleur);
+        bouton.set_background_color(couleur);
+        bouton.set_enabled_text_colors(THEME[encre as usize]);
+        for (bout, a_gauche) in [(gauche, true), (droite, false)] {
+            let forme = dessin::bout(a_gauche, largeur, hauteur, largeur as f32);
+            let autour = THEME[autour as usize];
+            habillage::peindre(bout, largeur, hauteur, autour, &[(forme, couleur)]);
+        }
+    });
     bouton.set_insets(Some(&Insets::default()));
     bouton.set_minimum_size(Some(&Size {
         width: 0,
@@ -2977,21 +3206,6 @@ fn pastille_action(
         teintes,
         large,
     )
-}
-
-/// Teintes de la barre et de son champ : celles de Tor dans une instance Tor.
-fn barre() -> Teinte {
-    match instance().espace {
-        Espace::Comptes => Teinte::Barre,
-        Espace::Tor => Teinte::BarreTor,
-    }
-}
-
-fn champ() -> Teinte {
-    match instance().espace {
-        Espace::Comptes => Teinte::Champ,
-        Espace::Tor => Teinte::ChampTor,
-    }
 }
 
 const ICONE: (i32, i32) = (36, 36);
@@ -3082,7 +3296,7 @@ fn construire(fenetre: &Window) -> Option<Interface> {
     let h = &mut habillage;
     let tor = instance().espace == Espace::Tor;
     let commune = greffe::possible();
-    let (barre, champ) = (barre(), champ());
+    let (barre, champ) = (Teinte::Barre, Teinte::Champ);
 
     // Les onglets, à la place de la barre de titre.
     let barre_onglets = panel_create(None)?;
@@ -3099,20 +3313,6 @@ fn construire(fenetre: &Window) -> Option<Interface> {
     let nouveau = bouton_action("", nom, Action::NouvelOnglet)?;
     h.icone(&nouveau, Icone::Plus, ICONE, Teinte::Cadre);
     onglets.add_child_view(Some(&mut View::from(&nouveau)));
-    if commune && !tor {
-        let direct = pastille_action(
-            h,
-            (
-                "+ Direct",
-                "Nouvel onglet en connexion directe, sans Tor",
-                Action::OngletComptes,
-            ),
-            30,
-            [Teinte::FondDirect, Teinte::Direct, Teinte::Cadre],
-            false,
-        )?;
-        onglets.add_child_view(Some(&mut View::from(&direct)));
-    }
     let grouper = bouton_action("", "Groupes d'onglets", Action::Groupes)?;
     h.icone(&grouper, Icone::Groupe, ICONE, Teinte::Cadre);
     onglets.add_child_view(Some(&mut View::from(&grouper)));
@@ -3123,7 +3323,6 @@ fn construire(fenetre: &Window) -> Option<Interface> {
     barre_onglets.add_child_view(Some(&mut View::from(&vide)));
     // Trop d'onglets débordent dans leur rangée, sans pousser les boutons de la fenêtre.
     disposition.set_flex_for_view(Some(&mut vue_onglets), 1);
-    let compte = compte::Bouton::construire(h, &barre_onglets)?;
     let controle = |nom: &str, action| {
         let bouton = bouton_action("", nom, action)?;
         habillage::dimensionner(&bouton, CONTROLE.0, CONTROLE.1);
@@ -3178,20 +3377,6 @@ fn construire(fenetre: &Window) -> Option<Interface> {
         (Teinte::FondDirect, Teinte::Direct)
     };
     let puce = embout(BoutonSite::new(), nom_espace, 0)?;
-    h.image(&puce, (58, HAUTEUR_CHAMP), barre, move || {
-        let rayon = HAUTEUR_CHAMP as f32 / 2.;
-        let encre = THEME[encre_puce as usize];
-        let puce = dessin::Forme::Rond(5., 5., 200., HAUTEUR_CHAMP as f32 - 10., rayon - 5.);
-        let mut formes = vec![
-            (
-                dessin::bout(true, 58, HAUTEUR_CHAMP, rayon),
-                THEME[champ as usize],
-            ),
-            (puce, THEME[fond_puce as usize]),
-        ];
-        formes.extend(dessin::trajet(tor, 15., rayon, 32., encre));
-        formes
-    });
     let espace = label_button_create(Some(&mut BoutonSite::new()), None)?;
     espace.set_accessible_name(Some(&nom_espace.into()));
     espace.set_tooltip_text(Some(&nom_espace.into()));
@@ -3203,15 +3388,28 @@ fn construire(fenetre: &Window) -> Option<Interface> {
         width: 0,
         height: haut_puce,
     }));
-    h.texte(&espace, fond_puce, encre_puce);
     let bout_puce = embout(BoutonSite::new(), nom_espace, 0)?;
-    h.bout(
-        &bout_puce,
-        false,
-        (haut_puce / 2, haut_puce),
-        fond_puce,
-        champ,
-    );
+    habillage::dimensionner(&puce, 58, HAUTEUR_CHAMP);
+    habillage::dimensionner(&bout_puce, haut_puce / 2, haut_puce);
+    let parties = [espace.clone(), puce.clone(), bout_puce.clone()];
+    h.anime(&[&espace, &puce, &bout_puce], move |survol, appui| {
+        let [espace, puce, bout_puce] = &parties;
+        let [champ, barre, encre] = [champ, barre, encre_puce].map(|t| THEME[t as usize]);
+        let couleur = habillage::vivante(THEME[fond_puce as usize], encre, survol, appui);
+        espace.set_background_color(couleur);
+        espace.set_enabled_text_colors(encre);
+        let rayon = HAUTEUR_CHAMP as f32 / 2.;
+        let forme = dessin::Forme::Rond(5., 5., 200., HAUTEUR_CHAMP as f32 - 10., rayon - 5.);
+        let mut formes = vec![
+            (dessin::bout(true, 58, HAUTEUR_CHAMP, rayon), champ),
+            (forme, couleur),
+        ];
+        formes.extend(dessin::trajet(tor, 15., rayon, 32., encre));
+        habillage::peindre(puce, 58, HAUTEUR_CHAMP, barre, &formes);
+        let (l, h) = (haut_puce / 2, haut_puce);
+        let forme = dessin::bout(false, l, h, l as f32);
+        habillage::peindre(bout_puce, l, h, champ, &[(forme, couleur)]);
+    });
     let adresse = textfield_create(Some(&mut DelegueAdresse::new()))?;
     adresse.set_accessible_name(Some(&"Adresse ou recherche".into()));
     adresse.set_placeholder_text(Some(&"Adresse ou recherche DuckDuckGo".into()));
@@ -3493,7 +3691,6 @@ fn construire(fenetre: &Window) -> Option<Interface> {
         barre_onglets,
         onglets,
         vide,
-        compte,
         maximiser,
         corps,
         barre_outils,
@@ -3590,7 +3787,7 @@ wrap_window_delegate! {
             for (id, teinte) in [
                 (ColorId::COLOR_TEXTFIELD_FOREGROUND, Teinte::Encre),
                 (ColorId::COLOR_TEXTFIELD_FOREGROUND_PLACEHOLDER, Teinte::Discret),
-                (ColorId::COLOR_TEXTFIELD_BACKGROUND, champ()),
+                (ColorId::COLOR_TEXTFIELD_BACKGROUND, Teinte::Champ),
                 (ColorId::COLOR_MENU_BACKGROUND, Teinte::Barre),
                 (ColorId::COLOR_MENU_BORDER, Teinte::Survol),
                 (ColorId::COLOR_MENU_SEPARATOR, Teinte::Survol),
@@ -3641,6 +3838,7 @@ wrap_window_delegate! {
             veille::arreter();
             greffe::arreter();
             assistant::fenetre_fermee();
+            habillage::oublier();
             dessin::oublier();
             if vide {
                 quit_message_loop();
@@ -3778,6 +3976,10 @@ wrap_button_delegate! {
     impl ViewDelegate {}
 
     impl ButtonDelegate {
+        fn on_button_state_changed(&self, bouton: Option<&mut Button>) {
+            habillage::reagir(bouton);
+        }
+
         fn on_button_pressed(&self, bouton: Option<&mut Button>) {
             let Some(bouton) = bouton else { return };
             let id = bouton.id();
@@ -3822,6 +4024,10 @@ wrap_button_delegate! {
     impl ViewDelegate {}
 
     impl ButtonDelegate {
+        fn on_button_state_changed(&self, bouton: Option<&mut Button>) {
+            habillage::reagir(bouton);
+        }
+
         fn on_button_pressed(&self, bouton: Option<&mut Button>) {
             let Some(bouton) = bouton else { return };
             let mut vue = View::from(&*bouton);
@@ -3831,14 +4037,14 @@ wrap_button_delegate! {
                 Some((onglet.numero, onglet.distant()))
             });
             if let Some((numero, distant)) = numero {
-                fermer_onglet(numero, distant);
+                fermer_onglet(numero, distant, false);
             }
         }
     }
 }
 
 /// Un onglet Tor et un onglet Comptes peuvent porter le même numéro.
-fn fermer_onglet(numero: i32, distant: bool) {
+fn fermer_onglet(numero: i32, distant: bool, force: bool) {
     if distant {
         ETAT.with_borrow_mut(|e| e.fermeture = false);
         return greffe::ordonner(Ordre::Fermer(numero));
@@ -3852,7 +4058,7 @@ fn fermer_onglet(numero: i32, distant: bool) {
         )
     });
     match trouve {
-        Some(Some(navigateur)) => fermer_page(&navigateur),
+        Some(Some(navigateur)) => fermer_page(&navigateur, force),
         // En veille, il n'y a pas de page à prévenir. Pas tout de suite : le bouton qui le demande
         // va disparaître.
         Some(None) => {
@@ -3889,6 +4095,10 @@ wrap_button_delegate! {
     impl ViewDelegate {}
 
     impl ButtonDelegate {
+        fn on_button_state_changed(&self, bouton: Option<&mut Button>) {
+            habillage::reagir(bouton);
+        }
+
         fn on_button_pressed(&self, _bouton: Option<&mut Button>) {
             permissions::repondre(self.reponse);
         }
@@ -3901,6 +4111,10 @@ wrap_button_delegate! {
     impl ViewDelegate {}
 
     impl ButtonDelegate {
+        fn on_button_state_changed(&self, bouton: Option<&mut Button>) {
+            habillage::reagir(bouton);
+        }
+
         fn on_button_pressed(&self, bouton: Option<&mut Button>) {
             let (Some(ui), Some(bouton)) = (interface(), bouton) else { return };
             let cadre = bouton.bounds_in_screen();

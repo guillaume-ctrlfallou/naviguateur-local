@@ -40,6 +40,42 @@ export const portOuvert = (port) =>
     s.on("error", () => ok(false));
   });
 
+/** Proxy SOCKS5 qui envoie tout vers le port local `vrai`. `demandes` : « type hôte:port ». */
+export async function proxy(vrai) {
+  const demandes = [];
+  const ouvertes = new Set();
+  const s = net.createServer((c) => {
+    ouvertes.add(c);
+    c.on("error", () => {}).on("close", () => ouvertes.delete(c));
+    c.once("data", () => {
+      c.write(Buffer.from([5, 0]));
+      c.once("data", (d) => {
+        const nom = d[3] === 3;
+        const hote = nom ? d.subarray(5, 5 + d[4]).toString() : d[3] === 1 ? [...d.subarray(4, 8)].join(".") : "ipv6";
+        const port = d.readUInt16BE(d.length - 2);
+        demandes.push(`${nom ? "nom" : "ip"} ${hote}:${port}`);
+        const vers = net.connect(vrai, "127.0.0.1", () => {
+          c.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0]));
+          c.pipe(vers).pipe(c);
+        });
+        vers.on("error", () => c.destroy());
+        c.on("close", () => vers.destroy());
+      });
+    });
+  });
+  await new Promise((ok) => s.listen(0, "127.0.0.1", ok));
+  return { port: s.address().port, demandes, couper: () => (s.close(), ouvertes.forEach((c) => c.destroy())) };
+}
+
+/** Clic réel : seul un geste de l'utilisateur compte comme un clic. */
+export async function cliquer(page) {
+  await page.evaluer("document.getElementById('lien').style = 'position:fixed;inset:0;z-index:9'; 0");
+  await page.evaluer("new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => ok(0))))");
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await page.envoyer("Input.dispatchMouseEvent", { type, x: 50, y: 50, button: "left", clickCount: 1 });
+  }
+}
+
 export const lances = [];
 
 export function lancer(dossier, args, env = {}, options = {}) {

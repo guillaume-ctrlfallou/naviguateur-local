@@ -51,7 +51,8 @@ Le résultat est comparé à Brave et à Tor Browser, sans promettre leur niveau
 - [x] Favoris, historique, téléchargements, permissions par site, pop-ups par site, veille des onglets.
 - [x] Veille intelligente : trois onglets éveillés, position et « Suivant » retrouvés au réveil. Reste à vérifier sur une semaine d'usage que rien ne se perd.
 - [x] Hub : recherche au centre et tableau de bord de sites, qui remplace la page des favoris. Chaque site choisit Tor ou la connexion directe.
-- [x] Bouton « Se connecter », puis avatar et son menu quand une session Google existe.
+- [x] En haut à droite du hub : profil et bouton « Se connecter », puis avatar et son menu quand une session Google existe.
+- [x] Boutons dessinés, avec retour au survol et au clic.
 - [x] Groupes d'onglets : puce repliable, onglets de Comptes gardés et rouverts en veille.
 - [x] Historique, téléchargements, mots de passe, profils, Claude et réglages dans le menu du bouton Réglages.
 - [ ] À essayer sur un vrai PC : l'avatar après une vraie connexion Google, puis après une déconnexion.
@@ -60,7 +61,8 @@ Le résultat est comparé à Brave et à Tor Browser, sans promettre leur niveau
 - [x] Profils et réglages par service.
 - [x] Avertissement avant un site dangereux, avec une liste publique gardée sur le PC. Elle reconnaît environ un faux site récent sur quatre (voir l'architecture).
 - [ ] Mises à jour signées : branchées, avec retour à l'ancienne version si la nouvelle ne démarre pas. Il reste l'adresse publique et la clé (voir l'architecture), puis un essai sur un vrai PC Windows.
-- [x] Tor par défaut pour ce qu'on tape et pour les liens venus d'autres programmes.
+- [x] Tor par défaut pour ce qu'on tape et pour les liens venus d'autres programmes. Un seul « + » : un clic vers YouTube, un service Google, un service vidéo ou un site de la liste passe en direct à la même place, sans question.
+- [ ] À essayer sur un vrai PC Windows : le passage de Tor au direct, puis « Retour ».
 - [ ] Passkey Google sur un vrai PC.
 - [ ] Netflix sous Windows, par le moteur d'Edge : intégré. Il reste à lire un film avec un compte dans le navigateur lui-même.
 - [ ] Twitch, Kick et autres services vidéo par le même moteur : intégrés, avec un accord par service. Il reste à les essayer avec un compte.

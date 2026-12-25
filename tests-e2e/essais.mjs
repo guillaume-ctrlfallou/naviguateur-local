@@ -8,13 +8,13 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { setTimeout as attendre } from "node:timers/promises";
-import { DELAI, Session, WINDOWS, clavier, executer, jusqua, lancer, lances, portLibre, portOuvert, relier, rendusConfines, temporaire } from "./outils.mjs";
+import { DELAI, Session, WINDOWS, clavier, cliquer as cliquerLien, executer, jusqua, lancer, lances, portLibre, portOuvert, proxy, relier, rendusConfines, temporaire } from "./outils.mjs";
 import { Publication } from "./tuf.mjs";
 
 const essais = [];
 // Ceux qui demandent le clavier, passés un par un.
 const seuls = [];
-const TOUCHES = { "ctrl+t": "^t", "ctrl+shift+l": "^+l", "ctrl+shift+s": "^+s", "ctrl+Tab": "^{TAB}", Tab: "{TAB}", Return: "{ENTER}", Down: "{DOWN}", "ctrl+l": "^l", "alt+Left": "%{LEFT}", "alt+Right": "%{RIGHT}" };
+const TOUCHES = { "ctrl+t": "^t", "ctrl+shift+l": "^+l", "ctrl+shift+s": "^+s", "ctrl+Tab": "^{TAB}", Tab: "{TAB}", Return: "{ENTER}", Down: "{DOWN}", Escape: "{ESC}", "ctrl+l": "^l", "alt+Left": "%{LEFT}", "alt+Right": "%{RIGHT}" };
 const essai = (nom, corps) => essais.push([nom, corps]);
 
 const serveur = http.createServer((req, res) => {
@@ -32,6 +32,10 @@ const serveur = http.createServer((req, res) => {
   }
   if (req.url === "/liste") {
     res.end("piege.localhost\n" + Array.from({ length: 100_000 }, (_, i) => `n${i}.invalid\n`).join(""));
+    return;
+  }
+  if (req.url === "/vers-direct") {
+    res.writeHead(302, { Location: `${SITE}/direct-seul` }).end();
     return;
   }
   if (req.url === "/pose") res.setHeader("Set-Cookie", "session=oui; Max-Age=3600; SameSite=Lax");
@@ -54,17 +58,42 @@ if (premier === "--refus") {
     assert.match(p.erreurs, /sandbox/i);
   });
 } else {
-  essai("le hub s'ouvre, sans script, et un site ne peut pas l'atteindre", async () => {
+  essai("le hub s'ouvre, avec le seul script du fond, et un site ne peut pas l'atteindre", async () => {
     const s = await Session.ouvrir(premier, temporaire());
     const hub = await s.page("naviguateur://hub/");
     assert(await hub.evaluer("!!document.querySelector('form[role=search] input[name=q]')"), "barre de recherche au centre");
     assert.doesNotMatch(await hub.evaluer("document.body.innerText"), /Connecter Google/);
-    assert.equal(await hub.evaluer("document.scripts.length"), 0);
+    assert.equal(await hub.evaluer("document.scripts.length"), 1);
     await hub.envoyer("Page.navigate", { url: `${SITE}/` });
     const site = await s.page(SITE);
     await site.evaluer("location.href = 'naviguateur://hub/'", true);
     await attendre(1000);
     assert((await s.pages()).every((c) => c.url.startsWith(SITE)), "navigation vers le hub refusée");
+    await s.quitter();
+  });
+
+  // Échoue si `grille.js` change sans son empreinte dans `pages.rs` : la CSP refuse alors le script.
+  essai("le fond des pages internes s'allume sous la souris, et aucun autre script n'y tourne", async () => {
+    const s = await Session.ouvrir(premier, temporaire());
+    let page = await s.page("naviguateur://hub/");
+    assert(await page.evaluer("!!document.querySelector('header a[href=\"https://accounts.google.com/\"]')"), "bouton de connexion du hub");
+    for (const url of ["naviguateur://hub/", "naviguateur://reglages/"]) {
+      await page.envoyer("Page.navigate", { url });
+      page = await s.page(url);
+      assert.equal(await page.evaluer("typeof organicGrid"), "function", `script du fond accepté sur ${url}`);
+      // Sans souris sur la machine d'essai, le fond reste volontairement éteint.
+      if (await page.evaluer("matchMedia('(hover:hover)').matches && !matchMedia('(prefers-reduced-motion:reduce)').matches")) {
+        let x = 100;
+        await jusqua(`fond allumé sur ${url}`, async () => {
+          await page.envoyer("Page.bringToFront");
+          await page.envoyer("Input.dispatchMouseEvent", { type: "mouseMoved", x: (x = (x + 40) % 400), y: 120 });
+          return page.evaluer("(() => { const c = document.querySelector('.grille canvas'); return c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some(Boolean); })()");
+        });
+      } else console.log("  fond non allumé : ni souris ni animations sur cette machine");
+      const intrus = await page.evaluer(`(() => { const s = document.createElement("script"); s.textContent = "window.intrus = 1"; document.body.append(s);
+        const b = document.createElement("b"); b.setAttribute("onclick", "window.intrus = 2"); document.body.append(b); b.click(); return window.intrus ?? "aucun"; })()`);
+      assert.equal(intrus, "aucun", `script ajouté refusé sur ${url}`);
+    }
     await s.quitter();
   });
 
@@ -639,6 +668,16 @@ if (premier === "--refus") {
     await s.quitter();
   });
 
+  auClavier("un clic sur un bouton de la fenêtre laisse le clavier à la page", async ({ DISPLAY, cliquer }) => {
+    const s = await Session.ouvrir(premier, temporaire(), `${SITE}/comptes`, undefined, { DISPLAY });
+    const page = await s.page(`${SITE}/comptes`);
+    await page.evaluer("document.body.innerHTML = '<input autofocus>'; document.querySelector('input').focus(); 0");
+    // Le menu des groupes s'ouvre, puis se referme.
+    await cliquer(298, 22, "Escape", "=suite");
+    assert.equal(await page.evaluer("document.querySelector('input').value"), "suite");
+    await s.quitter();
+  });
+
   auClavier("un onglet réveillé retrouve sa position, « Retour » et « Suivant »", async ({ DISPLAY, taper }) => {
     const donnees = temporaire();
     const s = await Session.ouvrir(premier, donnees, `${SITE}/long1`, undefined, { DISPLAY, NAVIGUATEUR_ESSAI_VEILLE: "2" });
@@ -675,6 +714,63 @@ if (premier === "--refus") {
     await s.quitter();
   });
 
+  auClavier("un lien Tor vers un site de la liste passe en direct sur place, et « Retour » y revient", async ({ DISPLAY, taper }) => {
+    const donnees = temporaire();
+    fs.writeFileSync(path.join(donnees, "reglages.txt"), "autorise=127.0.0.1\n");
+    const p = await proxy(serveur.address().port);
+    const portTor = await portLibre();
+    const s = await Session.ouvrir(premier, donnees, undefined, undefined, {
+      DISPLAY,
+      NAVIGUATEUR_PORT_ESSAIS_TOR: String(portTor),
+      NAVIGUATEUR_ESSAI_SOCKS: String(p.port),
+    });
+    const tor = Object.assign(new Session(), { port: portTor });
+    const lien = (page, url) =>
+      page.evaluer(`document.body.innerHTML = '<a id=lien>lien</a>'; document.getElementById("lien").href = "${url}"; window.marque = 1; 0`);
+    const adresses = async (session) => (await session.pages()).map((c) => c.url);
+    await s.page("naviguateur://hub/");
+    await taper("^Naviguateur$", "ctrl+l", "=http://exemple.example/depart", "Return");
+    const depart = await tor.page("http://exemple.example/depart");
+    await jusqua("accueil remplacé", async () => (await s.pages()).length === 0);
+
+    // Sans clic, ou par une redirection, l'adresse IP ne part pas sans question.
+    await depart.evaluer(`location.href = "${SITE}/direct-seul"; 0`);
+    await attendre(1500);
+    await lien(depart, "http://exemple.example/vers-direct");
+    await cliquerLien(depart);
+    await attendre(1500);
+    assert.deepEqual(await adresses(s), [], "rien en direct sans clic");
+    assert.equal(await depart.evaluer("location.pathname"), "/depart");
+
+    await lien(depart, `${SITE}/direct`);
+    await cliquerLien(depart);
+    const direct = await s.page(`${SITE}/direct`);
+    assert.equal(await direct.evaluer("document.referrer"), "");
+    assert(!p.demandes.some((d) => d.includes("127.0.0.1")), "le site en direct n'est pas demandé à Tor");
+    await attendre(1000);
+
+    // Du direct vers un autre site : une page Tor par-dessus. « Retour » défait un pas à la fois.
+    await lien(direct, "http://exemple.example/suite");
+    await cliquerLien(direct);
+    await tor.page("http://exemple.example/suite");
+    await attendre(1000);
+    await taper("^Naviguateur$", "alt+Left");
+    await jusqua("page Tor du dessus fermée", async () => (await adresses(tor)).join() === "http://exemple.example/depart");
+    assert.equal(await direct.evaluer("window.marque"), 1, "la page en direct n'a pas été rechargée");
+    await attendre(1000);
+    await taper("^Naviguateur$", "alt+Left");
+    await jusqua("page en direct fermée", async () => (await s.pages()).length === 0);
+    assert.equal(await depart.evaluer("window.marque"), 1, "la page Tor n'a pas été rechargée");
+
+    // Fermer l'onglet ferme aussi la page qu'il recouvre : la fenêtre n'a plus rien.
+    await cliquerLien(depart);
+    const { id } = await jusqua("de nouveau en direct", async () => (await s.pages()).find((c) => c.url === `${SITE}/direct`));
+    await attendre(1000);
+    await fetch(`http://127.0.0.1:${s.port}/json/close/${id}`);
+    const fin = await Promise.race([s.processus.fini, attendre(DELAI)]);
+    assert.deepEqual(fin, { code: 0, signal: null });
+  });
+
   auClavier("un groupe se crée et se nomme au-dessus d'une page Tor", async ({ DISPLAY, taper, cliquer }) => {
     const donnees = temporaire();
     const portTor = await portLibre();
@@ -690,7 +786,7 @@ if (premier === "--refus") {
     await attendre(2000);
 
     // Le bouton « groupes » suit l'onglet. Les trois points sont ensuite au bout de la puce, à gauche.
-    await cliquer(385, 22, "Down", "Return", "=Voyage", "Return");
+    await cliquer(298, 22, "Down", "Return", "=Voyage", "Return");
     await cliquer(75, 22, "Down", "Down", "Return");
     await s.page("naviguateur://hub/");
     await taper("Naviguateur", "ctrl+l", `=${SITE}/comptes`, "Return");

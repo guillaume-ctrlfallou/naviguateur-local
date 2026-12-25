@@ -22,7 +22,7 @@ En cas de contradiction, la roadmap et l'architecture l'emportent sur le cahier 
 - Un contexte ne change jamais de réseau ni d'identité. On en ouvre un autre, sans transférer cookies, stockage ni page d'origine.
 - L'identité du navigateur est honnête : ne pas se faire passer pour Chrome.
 - Aucun port de débogage ouvert dans une version distribuée.
-- Aucune télémétrie. Toute connexion de fond du moteur est inventoriée et justifiée. Seule exception, acceptée par Guillaume : le moteur d'Edge pour Netflix, qui ne démarre qu'après l'accord de l'utilisateur.
+- Aucune télémétrie. Toute connexion de fond du moteur est inventoriée et justifiée. Seule exception, acceptée par Guillaume : le moteur d'Edge pour les services vidéo de `src/video.rs`, qui ne démarre qu'après l'accord de l'utilisateur, service par service.
 - Ne pas écrire de cryptographie maison.
 - Une mise à jour n'est publiée qu'avec l'accord de Guillaume.
 
@@ -49,6 +49,7 @@ En cas de contradiction, la roadmap et l'architecture l'emportent sur le cahier 
 - **Fenêtre commune :** la fenêtre Tor appartient à un autre processus. Toute action de `fenetre.rs` doit dire de quel côté elle s'exécute (`de_la_page`, `de_la_fenetre`). Sous Linux, elle impose X11.
 - **Netflix, Twitch et autres services de `src/video.rs` :** l'onglet est affiché par un autre processus, avec le moteur d'Edge (`edge/`). Sous l'onglet, la page CEF existe encore : pour l'adresse affichée, utiliser `url_active()`.
 - **Couleurs de la fenêtre :** Chromium remet les siennes à l'affichage et à chaque changement de thème. Passer par `Habillage`, que `colorer` applique de nouveau.
+- **Boutons de la fenêtre :** un bouton cliqué prendrait le clavier et Chromium l'entourerait d'un cadre carré. Le délégué de chaque bouton appelle `habillage::reagir`, qui l'évite et anime le dessin confié à `animer`.
 - **rusqlite et Arti :** les deux lient la même bibliothèque SQLite, et Cargo n'en accepte qu'une. Monter rusqlite seulement avec Arti.
 - **Pages internes :** une redirection 307 permet à un site d'y envoyer un formulaire, avec une origine nulle. Tout formulaire doit porter le jeton de `stockage.jeton()`.
 - **`CefStringMultimap` du crate `cef` :** une copie est vide, donc les en-têtes confiés à `StreamResourceHandler` disparaissent sans erreur. Passer par `response.set_header_by_name`.

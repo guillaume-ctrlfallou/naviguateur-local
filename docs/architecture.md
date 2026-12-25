@@ -15,7 +15,7 @@ Synthèse du plan technique du 24 décembre 2026. Les protos 1 et 2 sont codés 
 - L'interface affiche « Routé par Tor », pas « anonyme ».
 - Une seule fenêtre réunit les onglets Comptes, éphémères et Tor (voir « Une fenêtre, deux moteurs »). Le navigateur s'ouvre sur le hub, une page locale.
 
-- **Tor par défaut :** une recherche, une adresse tapée ou un lien venu d'un autre programme part sous Tor. Restent en direct les services Google, les services vidéo de `src/video.rs`, les sites autorisés, les appareils du réseau local (Tor ne peut pas les joindre) et une autre page du site déjà affiché. Pour un site qui refuse Tor, « + Direct » ouvre un onglet où tout ce qu'on tape reste en direct. Un site du tableau de bord s'ouvre avec la connexion choisie pour lui : Tor par défaut, ou directe.
+- **Tor par défaut :** une recherche, une adresse tapée ou un lien venu d'un autre programme part sous Tor. Restent en direct les services Google, les services vidéo de `src/video.rs`, les sites autorisés, les appareils du réseau local (Tor ne peut pas les joindre) et une autre page du site déjà affiché. Pour un site qui refuse Tor, l'utilisateur l'ajoute à sa liste dans la page Réglages, ou ouvre par le menu ☰ un onglet où tout ce qu'on tape reste en direct. Un site du tableau de bord s'ouvre avec la connexion choisie pour lui : Tor par défaut, ou directe.
 
 ## Passer de Tor à Comptes
 
@@ -24,9 +24,10 @@ La décision se prend avant l'envoi de la moindre requête.
 | Situation | Comportement |
 |---|---|
 | YouTube ouvert depuis le hub ou la barre d'adresse | Direct, sans question |
-| Clic sur un lien YouTube dans une page Tor | Question la première fois, puis réglage choisi : demander, compte ou Tor |
+| Clic sur un lien YouTube dans une page Tor | Passe en direct sans question ni message, à la même place. Réglable : demander, ou rester sous Tor |
+| Clic sous Tor vers un site de la liste de l'utilisateur | Comme YouTube |
 | Page Tor qui redirige seule vers YouTube | Toujours une question, même en mode automatique. Sauf si elle le fait juste après un clic : Chromium ne distingue pas les deux |
-| Sortie de YouTube vers un autre site | Nouvel onglet Tor, sans indiquer la page d'origine |
+| Sortie de YouTube vers un autre site | Page Tor à la même place, sans indiquer la page d'origine |
 | Vidéo YouTube intégrée dans une page Tor | Reste sous Tor, sans compte. En cas d'échec, un bouton propose de l'ouvrir dans Comptes |
 | « Se connecter avec Google » sur un autre site | Le site entier est rouvert dans Comptes, après accord |
 | Recherche Google | Reste sous Tor et sans compte |
@@ -34,7 +35,11 @@ La décision se prend avant l'envoi de la moindre requête.
 La règle est dans `src/bascule.rs`, sans dépendance au moteur. L'adresse passe d'une instance à l'autre par le canal décrit ci-dessous. Aucun cookie ni page d'origine ne passe, et l'adresse s'ouvre comme un lien venu d'un autre site, donc sans les cookies `SameSite=Strict`.
 
 - **Services pris sous Tor :** YouTube et les sous-domaines Google à compte (Gmail, Drive, Docs, Agenda, etc.), plus les services vidéo de `src/video.rs`. La recherche Google n'en fait pas partie.
-- **Rebond :** un service qui redirige aussitôt vers un site quelconque l'ouvre sous Tor, jamais en direct.
+- **Sans question, choix de Guillaume (25 décembre 2026) :** un seul « + », tout part sous Tor, et le direct se limite aux services ci-dessus et à la liste de l'utilisateur. Un site ne peut pas y mener seul : une redirection ou un script sans clic pose toujours la question. Un ancien réglage « demander », écrit d'office, est ignoré.
+- **Risque accepté :** une page Tor piégée peut placer son lien sous un clic. Le service voit alors l'adresse IP et, avec un compte, qui vient. Le site d'où vient le lien n'obtient que ce que le service lui montre, comme les statistiques d'une vidéo non répertoriée faite pour un seul visiteur.
+- **À la même place :** l'ancienne page reste chargée, muette et cachée sous la nouvelle. « Retour » la remontre et ferme la nouvelle, fermer l'onglet ferme les deux. Chaque page garde son moteur, son réseau et ses cookies : seul l'affichage change.
+- **Indication :** les onglets ne disent plus « Tor » ou « direct ». La barre d'adresse, elle, le dit toujours pour la page affichée.
+- **Rebond :** un service qui redirige aussitôt vers un site quelconque l'ouvre sous Tor, jamais en direct. Vaut aussi pour les pages de tiers hébergées par Google (`sites`, `script`, `colab`, `storage.cloud`, AMP, `translate`) : `drive.google.com/open` peut y mener, et leur auteur y verrait l'adresse IP. Une liste blanche dit quelles pages de Google restent en direct.
 - **« Se connecter avec Google » :** le site accepté est retenu dans `reglages.txt`. C'est la seule trace qu'un passage par Tor laisse sur le disque, avec l'accord de l'utilisateur.
 - **Limite :** un formulaire envoyé vers l'autre espace perd son contenu.
 
@@ -69,17 +74,19 @@ L'instance Comptes tient la fenêtre et la barre d'onglets. Elle lance l'instanc
 | Élément | Règle | Raison |
 |---|---|---|
 | Recherche du hub | La saisie est traitée comme dans la barre d'adresse : Tor, sauf service, site autorisé ou réseau local | Une seule règle à connaître et à essayer |
-| Tableau de bord | Ajouter, modifier, déplacer, retirer : des formulaires sans script, dans des popovers, avec le jeton. L'étoile de la barre y ajoute la page. Il remplace `naviguateur://favoris/` | Un seul endroit pour les sites gardés, sans script dans une page interne |
-| « + » et Ctrl+T | Ouvrent toujours le hub dans la fenêtre commune, même depuis un onglet Tor. Ce qu'on y tape part sous Tor | Un seul nouvel onglet, sans perdre Tor par défaut |
+| Tableau de bord | Ajouter, modifier, déplacer, retirer : des formulaires, dans des popovers, avec le jeton. L'étoile de la barre y ajoute la page. Il remplace `naviguateur://favoris/` | Un seul endroit pour les sites gardés, sans qu'aucune action dépende d'un script |
+| « + » et Ctrl+T | Ouvrent toujours le hub dans la fenêtre commune, même depuis un onglet Tor. Ce qu'on y tape part sous Tor | Un seul nouvel onglet, Tor par défaut |
 | Menu Réglages | Historique, téléchargements, mots de passe, profils, Claude et réglages, en haut à droite | Le hub reste réservé à la recherche et aux sites |
-| Compte | « Se connecter » à droite de la barre d'onglets. Avec un cookie `SID` ou `__Secure-1PSID` sur `.google.com` dans l'espace Comptes : un avatar et un menu (gérer, ajouter un compte, profils, se déconnecter) | Seule la présence du cookie est regardée. Ni nom ni photo du compte : rien à demander à Google, rien à garder. Le cookie peut être périmé côté Google |
+| Boutons | Survol, enfoncement et retour dessinés par nous, en une centaine de millisecondes. Un clic ne prend pas le clavier ; la touche Tab s'arrête sur chaque bouton | Choix de Guillaume. Chromium entoure d'un cadre carré tout bouton qui a le clavier |
+| Fond | Une grille pâle qui s'allume autour de la souris, rouge, violette sous Tor : hub, accueils Tor et éphémère, réglages et autres pages. Pas sur l'alerte de site dangereux ni l'avis du moteur d'Edge. Sans souris, ou si le système demande moins d'animations, la grille ne s'allume pas | Choix de Guillaume. C'est le seul script des pages internes : voir « Pages internes » |
+| Compte | En haut à droite du hub, dans la page : le profil, puis « Se connecter ». Avec un cookie `SID` ou `__Secure-1PSID` sur `.google.com` dans l'espace Comptes : un avatar et un menu en popover (gérer, ajouter un compte, profils, se déconnecter). Rien dans la barre d'onglets | Seule la présence du cookie est regardée. Ni nom ni photo du compte : rien à demander à Google, rien à garder. Le cookie peut être périmé côté Google |
 | Groupes | Bouton « groupes », puce de couleur avec nom, clic pour replier, menu par les trois points de la puce | CEF Views n'annonce pas le clic droit |
 | Groupes au démarrage | Les onglets de Comptes d'un groupe sont rouverts repliés et en veille. Ceux de Tor et les éphémères ne sont **jamais** écrits | Rien n'est chargé sans geste, et Tor comme l'éphémère ne laissent pas de trace |
 | Couleurs | Toujours sombre : noir violacé, rouge vif pour le direct, violet pour Tor. `force-dark-mode` le dit aussi aux menus, donc aux sites | Choix de Guillaume : un style proche d'Opera GX. Sans ce drapeau, le tour des menus suit le thème du système. Tous les utilisateurs annoncent ainsi le même thème |
 
 ## Services vidéo : le moteur d'Edge
 
-Le moteur de CEF n'a ni H.264, ni AAC, ni Widevine signé. Sous Windows, un onglet de Comptes qui va sur un service de `src/video.rs` l'affiche donc avec WebView2, le moteur d'Edge livré avec Windows 11. Choix de Guillaume pour Netflix le 24 décembre 2026, après un essai réussi avec son compte.
+Le moteur de CEF n'a ni H.264, ni AAC, ni Widevine signé. Sous Windows, un onglet de Comptes qui va sur un service de `src/video.rs` l'affiche donc avec WebView2, le moteur d'Edge livré avec Windows 11. Choix de Guillaume pour Netflix le 24 décembre 2026, après un essai réussi avec son compte, puis pour les autres services du tableau le 25 décembre.
 
 | Service | Ce qui manque à notre moteur | État |
 |---|---|---|
@@ -118,7 +125,7 @@ TikTok, Facebook, franceinfo et Arte échouent aussi faute de H.264. Ils n'y son
 |---|---|---|
 | Moteur | CEF, canal Extended (156) | Utilisé au proto 1 |
 | Bindings | [cef-rs](https://github.com/tauri-apps/cef-rs), version figée | Utilisé au proto 1 |
-| Interface | Fenêtre CEF Views sans cadre, style Alloy, commandes natives. Les onglets remplacent la barre de titre. CEF Views n'a pas de coins ronds : ceux des boutons et les icônes sont des images calculées par `dessin.rs`, plutôt qu'une barre en HTML, qui demanderait du script et donnerait à une page l'accès aux commandes. Le hub, l'historique, les téléchargements et les réglages sont des pages locales sans script | Utilisé |
+| Interface | Fenêtre CEF Views sans cadre, style Alloy, commandes natives. Les onglets remplacent la barre de titre. CEF Views n'a pas de coins ronds : ceux des boutons et les icônes sont des images calculées par `dessin.rs`, plutôt qu'une barre en HTML, qui demanderait du script et donnerait à une page l'accès aux commandes. Le hub, l'historique, les téléchargements et les réglages sont des pages locales, sans autre script que leur fond décoratif | Utilisé |
 | Stockage | SQLite via rusqlite, pour l'espace Comptes seul | Utilisé en V1. Sa version suit celle d'Arti : les deux lient la même bibliothèque SQLite |
 | Blocage | [adblock-rust](https://github.com/brave/adblock-rust) (MPL-2.0), listes EasyList et EasyPrivacy épinglées dans `listes.json` | Utilisé. Listes [au choix en GPL 3 ou CC BY-SA 3.0](https://easylist.to/pages/licence.html), donc livrables avec attribution |
 | Client Tor | [Arti](https://arti.torproject.org/FAQs) dans un programme à part, `tor/` | Utilisé au proto 2 |
@@ -225,7 +232,7 @@ Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mise
 
 ## Fonctions courantes (V1)
 
-- **Pages internes :** `naviguateur://hub/`, `historique/`, `telechargements/` et `reglages/` sont rendues en Rust, sans script. Les actions sont des formulaires. Un site ne peut ni les lire, ni les afficher chez lui, ni leur envoyer un formulaire : chacun porte un jeton secret, car une redirection 307 passe la barrière de Chromium (essai de bout en bout). Les onglets éphémères et la fenêtre Tor n'y ont pas accès.
+- **Pages internes :** `naviguateur://hub/`, `historique/`, `telechargements/` et `reglages/` sont rendues en Rust. Les actions sont des formulaires. Le seul script autorisé est celui du fond, `src/moteur/grille.js` : la CSP porte son empreinte SHA-256 (`script-src 'sha256-…'`), sans `'unsafe-inline'`. L'empreinte suffit, car le moteur n'exécute que ce texte exact : un titre ou un nom de site mal échappé ne pourrait ajouter ni un script ni un gestionnaire `onclick`. Aucune donnée n'est insérée dans le script, qui lit sa couleur dans une variable CSS. S'il change sans son empreinte, il ne tourne plus et un essai de bout en bout échoue. Un site ne peut ni les lire, ni les afficher chez lui, ni leur envoyer un formulaire : chacun porte un jeton secret, car une redirection 307 passe la barrière de Chromium (essai de bout en bout). Les onglets éphémères et la fenêtre Tor n'y ont pas accès.
 - **Ce qui est écrit :** la base `navigation.sqlite` n'est ouverte que par la fenêtre Comptes. Ni un onglet éphémère ni un onglet Tor n'y laisse rien. Elle garde :
 
   | Table | Contenu |
