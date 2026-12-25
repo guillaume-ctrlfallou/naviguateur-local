@@ -27,6 +27,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 mod compte;
+mod glisser;
 mod groupes;
 
 struct Onglet {
@@ -155,6 +156,8 @@ struct Etat {
     onglets: Vec<Onglet>,
     actif: usize,
     groupes: groupes::Groupes,
+    /// Onglet ou groupe que la souris est en train de déplacer.
+    glisse: Option<glisser::Glisse>,
     /// Un menu de la barre est ouvert.
     menu: bool,
     /// Un compte Google est connecté dans l'espace Comptes.
@@ -3768,7 +3771,7 @@ wrap_button_delegate! {
 
     impl ButtonDelegate {
         fn on_button_pressed(&self, bouton: Option<&mut Button>) {
-            let Some(bouton) = bouton else { return };
+            let Some(bouton) = bouton.filter(|_| !glisser::clic_avale()) else { return };
             let id = bouton.id();
             if let Some(action) = TOUTES.iter().find(|a| **a as i32 + 1 == id) {
                 return agir(*action);
@@ -3777,12 +3780,7 @@ wrap_button_delegate! {
             if groupes::clic(&mut vue) {
                 return;
             }
-            let indice = ETAT.with_borrow(|e| {
-                e.onglets.iter().position(|o| {
-                    let mut parties = o.bouts.iter().chain([&o.bouton]);
-                    parties.any(|b| b.is_same(Some(&mut vue)) == 1)
-                })
-            });
+            let indice = ETAT.with_borrow(|e| onglet_du_bouton(e, &mut vue));
             if let Some(indice) = indice {
                 // La fermeture de la fenêtre a été refusée par une page.
                 ETAT.with_borrow_mut(|e| e.fermeture = false);
@@ -3790,7 +3788,21 @@ wrap_button_delegate! {
                 focus_page();
             }
         }
+
+        fn on_button_state_changed(&self, bouton: Option<&mut Button>) {
+            if let Some(bouton) = bouton {
+                glisser::enfonce(bouton);
+            }
+        }
     }
+}
+
+/// Onglet dont ce bouton est le titre ou un des bouts.
+fn onglet_du_bouton(e: &Etat, vue: &mut View) -> Option<usize> {
+    e.onglets.iter().position(|o| {
+        let mut parties = o.bouts.iter().chain([&o.bouton]);
+        parties.any(|b| b.is_same(Some(vue)) == 1)
+    })
 }
 
 wrap_panel_delegate! {

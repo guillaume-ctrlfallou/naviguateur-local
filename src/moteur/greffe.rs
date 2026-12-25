@@ -328,7 +328,7 @@ wrap_task! {
 
 // --- Fenêtres du système ---
 
-pub use natif::{activite, clic_en_cours, numero, possible};
+pub use natif::{activite, clic_en_cours, numero, possible, souris};
 
 /// En pixels, dans la fenêtre commune.
 #[derive(Clone, Copy, Debug)]
@@ -377,6 +377,19 @@ pub mod natif {
                 eprintln!("Fenêtre Tor : {erreur}");
             }
         });
+    }
+
+    /// Position dans la fenêtre, en pixels, et vrai si le bouton principal est enfoncé.
+    pub fn souris(fenetre: u64) -> Option<(i32, bool)> {
+        SERVEUR.with(|s| {
+            let etat = s
+                .as_ref()?
+                .query_pointer(fenetre as u32)
+                .ok()?
+                .reply()
+                .ok()?;
+            Some((etat.win_x.into(), etat.mask.contains(KeyButMask::BUTTON1)))
+        })
     }
 
     pub fn adopter(enfant: u64, parent: u64, cadre: Cadre) {
@@ -582,7 +595,7 @@ pub mod natif {
     use super::Cadre;
     use cef::{ImplWindow, Window};
     use windows_sys::Win32::Foundation::{HWND, POINT};
-    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+    use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, GetKeyState, VK_LBUTTON,
     };
@@ -658,6 +671,18 @@ pub mod natif {
     pub fn clic_en_cours() -> bool {
         // SAFETY : ces fonctions lisent un état, sans condition.
         unsafe { GetAsyncKeyState(VK_LBUTTON as i32) < 0 || GetKeyState(VK_LBUTTON as i32) < 0 }
+    }
+
+    /// Position dans la fenêtre, en pixels, et vrai si le bouton principal est enfoncé, au moment du
+    /// dernier message lu : le clic qui suit le relâchement est donc déjà traité.
+    pub fn souris(fenetre: u64) -> Option<(i32, bool)> {
+        let mut point = POINT { x: 0, y: 0 };
+        // SAFETY : voir `adopter`, et `point` vit pendant les appels.
+        unsafe {
+            let lue =
+                GetCursorPos(&mut point) != 0 && ScreenToClient(poignee(fenetre), &mut point) != 0;
+            lue.then_some((point.x, GetKeyState(VK_LBUTTON as i32) < 0))
+        }
     }
 
     /// Pour le moteur d'Edge, qui ne se montre pas lui-même.

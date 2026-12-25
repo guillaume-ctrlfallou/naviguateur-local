@@ -63,6 +63,10 @@ impl Groupes {
         self.liste.iter().map(|g| g.poignees.puce.clone()).collect()
     }
 
+    pub fn puce(&self, id: i32) -> Option<Panel> {
+        Some(self.trouver(Some(id))?.poignees.puce.clone())
+    }
+
     pub fn poignees(&self) -> Vec<Poignees> {
         self.liste.iter().map(|g| g.poignees.clone()).collect()
     }
@@ -273,6 +277,14 @@ fn quitter(id: i32) {
         }
         None => nouvel_onglet(Contexte::principal(), None, String::new()),
     }
+}
+
+/// Groupe dont ce bouton est la puce, sauf ses trois points.
+pub fn du_bouton(vue: &mut View) -> Option<i32> {
+    let mut groupes = ETAT.with_borrow(|e| e.groupes.poignees()).into_iter();
+    let est = |bouton: &LabelButton, vue: &mut View| bouton.is_same(Some(vue)) == 1;
+    let groupe = groupes.find(|g| est(&g.bouts[0], vue) || est(&g.bouton, vue))?;
+    Some(groupe.id)
 }
 
 /// Clic sur une puce ou une couleur. Rend faux si ce bouton est autre chose.
