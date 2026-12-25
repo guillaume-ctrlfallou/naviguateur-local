@@ -33,6 +33,16 @@
   .fiche [value=enregistrer] { margin: 0; }
   .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
   .actions + .actions { padding-top: 1rem; border-top: 1px solid var(--line); }
+  .groupes { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr)); gap: .75rem; }
+  .groupes > li { display: flex; flex-direction: column; gap: .75rem; min-width: 0; padding: 1rem; border: 1px solid var(--line); border-radius: .75rem; background: var(--card); }
+  .groupes h3 { display: flex; align-items: center; gap: .625rem; margin: 0; font-size: 1rem; line-height: 1.3; }
+  .groupes .fiche h3 { margin: 0 0 1rem; font-size: 1.125rem; }
+  .groupes h3 > small { flex: none; margin-left: auto; font-weight: 400; }
+  .pastille { flex: none; width: .75rem; height: .75rem; border-radius: 50%; forced-color-adjust: none; }
+  .apercu { list-style: none; margin: 0; padding: 0; color: var(--mut); font-size: .875rem; }
+  .groupes h3 > span, .apercu li { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .groupes .actions { margin-top: auto; }
+  .discret { background: none; color: var(--mut); }
 </style>
 <main>
 <h1 class="cache">Nouvel onglet</h1>
@@ -42,5 +52,6 @@
 <p>Vos recherches passent par Tor. « + Direct », dans la barre d'onglets, reste en connexion directe.</p>
 </div>
 <!--sites-->
+<!--groupes-->
 </main>
 </html>

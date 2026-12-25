@@ -12,7 +12,7 @@ use url::Url;
 use crate::adresse;
 
 /// Un script par version du schéma. On ajoute à la fin, on ne modifie jamais un script publié.
-const MIGRATIONS: [&str; 2] = [
+const MIGRATIONS: [&str; 3] = [
     "
     CREATE TABLE visites (
         id INTEGER PRIMARY KEY, url TEXT NOT NULL, titre TEXT NOT NULL, date INTEGER NOT NULL);
@@ -33,6 +33,10 @@ const MIGRATIONS: [&str; 2] = [
     CREATE TABLE onglets_groupes (
         id INTEGER PRIMARY KEY, groupe INTEGER NOT NULL, url TEXT NOT NULL, titre TEXT NOT NULL,
         direct INTEGER NOT NULL);
+",
+    "
+    ALTER TABLE groupes ADD COLUMN ferme INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE onglets_groupes ADD COLUMN tor INTEGER NOT NULL DEFAULT 0;
 ",
 ];
 /// Une icône de site n'en approche jamais.
@@ -71,6 +75,7 @@ pub struct OngletGarde {
     pub url: String,
     pub titre: String,
     pub direct: bool,
+    pub tor: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -353,55 +358,116 @@ impl Stockage {
 
     // --- Groupes d'onglets ---
 
-    /// Remplace tous les groupes gardés. Un onglet qui n'est pas une page web est laissé de côté.
+    /// Remplace les groupes ouverts ; les fermés restent. Un onglet qui n'est pas une page web est
+    /// laissé de côté.
     pub fn garder_groupes(&self, groupes: &[GroupeGarde]) -> rusqlite::Result<()> {
         let transaction = self.0.unchecked_transaction()?;
-        transaction.execute_batch("DELETE FROM onglets_groupes; DELETE FROM groupes;")?;
+        transaction.execute_batch(
+            "DELETE FROM groupes WHERE NOT ferme;
+             DELETE FROM onglets_groupes WHERE groupe NOT IN (SELECT id FROM groupes);",
+        )?;
         for groupe in groupes {
-            transaction.execute(
-                "INSERT INTO groupes (nom, couleur) VALUES (?1, ?2)",
-                params![groupe.nom, groupe.couleur as i64],
-            )?;
-            let id = transaction.last_insert_rowid();
-            for onglet in &groupe.onglets {
-                if let Some(url) = adresse_web(&onglet.url) {
-                    transaction.execute(
-                        "INSERT INTO onglets_groupes (groupe, url, titre, direct)
-                         VALUES (?1, ?2, ?3, ?4)",
-                        params![id, url, onglet.titre, onglet.direct],
-                    )?;
-                }
-            }
+            self.inserer_groupe(groupe, false)?;
         }
         transaction.commit()?;
         self.vider_journal()
     }
 
-    pub fn groupes(&self) -> rusqlite::Result<Vec<GroupeGarde>> {
-        let groupes: Vec<(i64, String, i64)> = self.lignes(
-            "SELECT id, nom, couleur FROM groupes ORDER BY id",
-            [],
-            |l| Ok((l.get(0)?, l.get(1)?, l.get(2)?)),
+    /// Met un groupe de côté, pour le hub. Sans effet si aucun onglet n'est une page web.
+    pub fn fermer_groupe(&self, groupe: &GroupeGarde) -> rusqlite::Result<()> {
+        if groupe.onglets.iter().all(|o| adresse_web(&o.url).is_none()) {
+            return Ok(());
+        }
+        let transaction = self.0.unchecked_transaction()?;
+        self.inserer_groupe(groupe, true)?;
+        transaction.commit()
+    }
+
+    /// À appeler dans une transaction.
+    fn inserer_groupe(&self, groupe: &GroupeGarde, ferme: bool) -> rusqlite::Result<()> {
+        self.0.execute(
+            "INSERT INTO groupes (nom, couleur, ferme) VALUES (?1, ?2, ?3)",
+            params![groupe.nom, groupe.couleur as i64, ferme],
         )?;
-        let garde = |(id, nom, couleur): (i64, String, i64)| {
-            let onglets = self.lignes(
-                "SELECT url, titre, direct FROM onglets_groupes WHERE groupe = ?1 ORDER BY id",
-                [id],
+        let id = self.0.last_insert_rowid();
+        for onglet in &groupe.onglets {
+            if let Some(url) = adresse_web(&onglet.url) {
+                self.0.execute(
+                    "INSERT INTO onglets_groupes (groupe, url, titre, direct, tor)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![id, url, onglet.titre, onglet.direct, onglet.tor],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Les groupes ouverts.
+    pub fn groupes(&self) -> rusqlite::Result<Vec<GroupeGarde>> {
+        let groupes = self.lire_groupes(false, None)?;
+        Ok(groupes.into_iter().map(|g| g.1).collect())
+    }
+
+    /// Le plus récent d'abord.
+    pub fn groupes_fermes(&self) -> rusqlite::Result<Vec<(i64, GroupeGarde)>> {
+        let mut groupes = self.lire_groupes(true, None)?;
+        groupes.reverse();
+        Ok(groupes)
+    }
+
+    fn lire_groupes(
+        &self,
+        ferme: bool,
+        id: Option<i64>,
+    ) -> rusqlite::Result<Vec<(i64, GroupeGarde)>> {
+        let mut groupes = self.lignes(
+            "SELECT id, nom, couleur FROM groupes
+             WHERE ferme = ?1 AND (?2 IS NULL OR id = ?2) ORDER BY id",
+            params![ferme, id],
+            |l| {
+                let groupe = GroupeGarde {
+                    nom: l.get(1)?,
+                    couleur: usize::try_from(l.get::<_, i64>(2)?).unwrap_or_default(),
+                    onglets: Vec::new(),
+                };
+                Ok((l.get(0)?, groupe))
+            },
+        )?;
+        for (id, groupe) in &mut groupes {
+            groupe.onglets = self.lignes(
+                "SELECT url, titre, direct, tor FROM onglets_groupes WHERE groupe = ?1 ORDER BY id",
+                [*id],
                 |l| {
                     Ok(OngletGarde {
                         url: l.get(0)?,
                         titre: l.get(1)?,
                         direct: l.get(2)?,
+                        tor: l.get(3)?,
                     })
                 },
             )?;
-            Ok(GroupeGarde {
-                nom,
-                couleur: usize::try_from(couleur).unwrap_or_default(),
-                onglets,
-            })
-        };
-        groupes.into_iter().map(garde).collect()
+        }
+        Ok(groupes)
+    }
+
+    /// Repasse un groupe fermé parmi les ouverts et le rend.
+    pub fn reprendre_groupe(&self, id: i64) -> rusqlite::Result<Option<GroupeGarde>> {
+        let groupe = self.lire_groupes(true, Some(id))?.pop();
+        if groupe.is_some() {
+            self.0
+                .execute("UPDATE groupes SET ferme = 0 WHERE id = ?1", [id])?;
+        }
+        Ok(groupe.map(|g| g.1))
+    }
+
+    /// Sans effet sur un groupe ouvert.
+    pub fn oublier_groupe(&self, id: i64) -> rusqlite::Result<()> {
+        let transaction = self.0.unchecked_transaction()?;
+        if transaction.execute("DELETE FROM groupes WHERE id = ?1 AND ferme", [id])? == 1 {
+            transaction.execute("DELETE FROM onglets_groupes WHERE groupe = ?1", [id])?;
+        }
+        transaction.commit()?;
+        self.vider_journal()
     }
 
     // --- Téléchargements ---
@@ -561,6 +627,7 @@ pub(crate) mod tests {
             url: url.into(),
             titre: "T".into(),
             direct,
+            tor: !direct,
         };
         let groupe = |nom: &str, onglets| GroupeGarde {
             nom: nom.into(),
@@ -585,6 +652,69 @@ pub(crate) mod tests {
         groupes[0].onglets.pop();
         assert_eq!(s.groupes().unwrap(), groupes);
         assert!(!present(&d, "a.fr"));
+    }
+
+    #[test]
+    fn migration_depuis_la_version_2() {
+        let d = dossier("version2");
+        let base = Connection::open(d.join("navigation.sqlite")).unwrap();
+        base.execute_batch(&MIGRATIONS[..2].concat()).unwrap();
+        base.execute_batch(
+            "INSERT INTO groupes (nom, couleur) VALUES ('G', 3);
+             INSERT INTO onglets_groupes (groupe, url, titre, direct)
+             VALUES (1, 'https://a.fr/', 'A', 1);
+             PRAGMA user_version = 2;",
+        )
+        .unwrap();
+        drop(base);
+        let s = Stockage::ouvrir(&d).unwrap();
+        let groupes = s.groupes().unwrap();
+        assert_eq!((groupes.len(), groupes[0].onglets.len()), (1, 1));
+        assert!(!groupes[0].onglets[0].tor);
+        assert!(s.groupes_fermes().unwrap().is_empty());
+    }
+
+    #[test]
+    fn groupes_fermes() {
+        let d = dossier("fermes");
+        let s = Stockage::ouvrir(&d).unwrap();
+        let groupe = |hote: &str| GroupeGarde {
+            nom: hote.into(),
+            couleur: 1,
+            onglets: vec![OngletGarde {
+                url: format!("https://{hote}/"),
+                titre: "T".into(),
+                direct: false,
+                tor: true,
+            }],
+        };
+        let [a, b, c] = ["a.fr", "b.fr", "c.fr"].map(groupe);
+        s.garder_groupes(std::slice::from_ref(&a)).unwrap();
+        s.fermer_groupe(&b).unwrap();
+        s.fermer_groupe(&c).unwrap();
+        let mut interne = groupe("x");
+        interne.onglets[0].url = "naviguateur://hub/".into();
+        s.fermer_groupe(&interne).unwrap();
+
+        // Garder les ouverts ne touche pas aux fermés.
+        s.garder_groupes(std::slice::from_ref(&a)).unwrap();
+        assert_eq!(s.groupes().unwrap(), std::slice::from_ref(&a));
+        let fermes = s.groupes_fermes().unwrap();
+        let [(id_c, lu_c), (id_b, lu_b)] = &fermes[..] else {
+            panic!("{fermes:?}");
+        };
+        assert_eq!((lu_c, lu_b), (&c, &b));
+
+        assert_eq!(s.reprendre_groupe(*id_b).unwrap(), Some(b.clone()));
+        assert_eq!(s.reprendre_groupe(*id_b).unwrap(), None);
+        assert_eq!(s.reprendre_groupe(99).unwrap(), None);
+        // Un groupe ouvert ne s'oublie pas d'ici.
+        s.oublier_groupe(*id_b).unwrap();
+        assert!(s.groupes().unwrap().contains(&b));
+
+        s.oublier_groupe(*id_c).unwrap();
+        assert!(s.groupes_fermes().unwrap().is_empty());
+        assert!(!present(&d, "c.fr") && present(&d, "b.fr"));
     }
 
     #[test]

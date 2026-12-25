@@ -4,7 +4,7 @@ mod assistant;
 mod clients;
 mod coffre;
 mod danger;
-mod dessin;
+pub(crate) mod dessin;
 mod donnees;
 mod edge;
 mod fenetre;

@@ -2730,6 +2730,9 @@ pub fn onglet_depuis(navigateur: Option<&mut Browser>, url: String) {
     }
 }
 
+/// Appelée depuis le fil réseau.
+pub fn rouvrir_groupe(_groupe: crate::stockage::GroupeGarde) {}
+
 pub fn navigateur_cree() {
     ETAT.with_borrow_mut(|e| e.navigateurs += 1);
 }

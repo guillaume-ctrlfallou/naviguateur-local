@@ -634,7 +634,12 @@ pub fn garder() {
                     // Une page interne ou pas encore chargée : l'adresse connue avant, s'il y en a une.
                     let url = adresse::externe(&url_affichee(navigateur.as_ref()))
                         .or_else(|| adresse::externe(&fixe))?;
-                    Some(OngletGarde { url, titre, direct })
+                    Some(OngletGarde {
+                        url,
+                        titre,
+                        direct,
+                        tor: false,
+                    })
                 })
                 .collect(),
         })
