@@ -154,11 +154,17 @@ export function rendusConfines(pidPrincipal) {
 
 export const temporaire = () => fs.mkdtempSync(path.join(os.tmpdir(), "naviguateur-"));
 
-/** Chaque essai a son port et son dossier de données : plusieurs peuvent tourner à la fois. */
-export async function executer(essais, enParallele) {
+/** Vrai clavier et vrai écran sous Windows : voir `clavier.ps1`. */
+export const clavier = (...args) =>
+  execFileSync("pwsh", ["-NoProfile", "-Command", `& '${path.join(import.meta.dirname, "clavier.ps1")}' ${args.map(citer).join(" ")}`], {
+    encoding: "utf8",
+  }).trim();
+const citer = (a) => (/^-/.test(a) ? a : a.split(",").map((t) => `'${t.replaceAll("'", "''")}'`).join());
+
+/** Chaque essai a son port et son dossier de données : plusieurs peuvent tourner à la fois. `seuls` passe ensuite, un par un. */
+export async function executer(essais, enParallele, seuls = []) {
   let echecs = 0;
-  const file = essais[Symbol.iterator]();
-  const ouvrier = async () => {
+  const ouvrier = async (file) => {
     for (const [nom, corps] of file) {
       try {
         const limite = attendre(120_000).then(() => {
@@ -172,7 +178,9 @@ export async function executer(essais, enParallele) {
       }
     }
   };
-  await Promise.all(Array.from({ length: enParallele }, ouvrier));
+  const file = essais[Symbol.iterator]();
+  await Promise.all(Array.from({ length: enParallele }, () => ouvrier(file)));
+  await ouvrier(seuls);
   if (echecs) for (const p of lances) console.log(`--- journal du processus ${p.pid}\n${p.erreurs.slice(-3000)}`);
   for (const p of lances) p.kill("SIGKILL");
   process.exit(echecs ? 1 : 0);

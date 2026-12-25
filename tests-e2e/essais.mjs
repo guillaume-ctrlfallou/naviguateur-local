@@ -8,10 +8,13 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { setTimeout as attendre } from "node:timers/promises";
-import { DELAI, Session, WINDOWS, executer, jusqua, lancer, portLibre, portOuvert, relier, rendusConfines, temporaire } from "./outils.mjs";
+import { DELAI, Session, WINDOWS, clavier, executer, jusqua, lancer, portLibre, portOuvert, relier, rendusConfines, temporaire } from "./outils.mjs";
 import { Publication } from "./tuf.mjs";
 
 const essais = [];
+// Ceux qui demandent le clavier, passés un par un.
+const seuls = [];
+const TOUCHES = { "ctrl+shift+l": "^+l", "ctrl+shift+s": "^+s", "ctrl+Tab": "^{TAB}", Tab: "{TAB}", Return: "{ENTER}" };
 const essai = (nom, corps) => essais.push([nom, corps]);
 
 const serveur = http.createServer((req, res) => {
@@ -480,17 +483,20 @@ if (premier === "--refus") {
     assert(publication.demandes.every((d) => !d.url.includes("?")));
     for (const d of [installation, envoi]) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
   });
-  // Les petites fenêtres natives ne se pilotent pas par le port de débogage : vrai clavier, sur un
-  // écran à part pour ne pas gêner les autres essais. Linux seulement.
-  if (!WINDOWS) {
-    essai("coffre : créé, rempli avec un mot de passe inventé, et muet pour un autre site", async () => {
-      const ecran = spawn("Xvfb", ["-displayfd", "3", "-screen", "0", "1280x900x24"], { stdio: ["ignore", "ignore", "ignore", "pipe"] });
+  // Les petites fenêtres natives ne se pilotent pas par le port de débogage : vrai clavier. Sous Linux,
+  // sur un écran à part ; sous Windows il n'y a qu'un écran, donc après les autres essais.
+  (WINDOWS ? seuls : essais).push([
+    "coffre : créé, rempli avec un mot de passe inventé, et muet pour un autre site",
+    async () => {
+      const ecran = !WINDOWS && spawn("Xvfb", ["-displayfd", "3", "-screen", "0", "1280x900x24"], { stdio: ["ignore", "ignore", "ignore", "pipe"] });
       try {
-        const DISPLAY = await new Promise((ok) => ecran.stdio[3].once("data", (d) => ok(`:${String(d).trim()}`)));
+        const DISPLAY = ecran ? await new Promise((ok) => ecran.stdio[3].once("data", (d) => ok(`:${String(d).trim()}`))) : "";
         const xdotool = (...args) => execFileSync("xdotool", args, { env: { ...process.env, DISPLAY }, encoding: "utf8" });
-        const fenetre = (titre) => jusqua(`fenêtre « ${titre} »`, () => xdotool("search", "--onlyvisible", "--name", titre).trim().split("\n")[0]);
-        // Sans gestionnaire de fenêtres, c'est à nous de donner le clavier.
+        const visible = (titre) => (WINDOWS ? clavier("-Titre", titre) : xdotool("search", "--onlyvisible", "--name", titre).trim().split("\n")[0]);
+        const fenetre = (titre) => jusqua(`fenêtre « ${titre} »`, () => visible(titre));
         const taper = async (titre, ...touches) => {
+          if (WINDOWS) return jusqua(`touches dans « ${titre} »`, () => clavier("-Titre", titre, "-Touches", touches.map((t) => TOUCHES[t] ?? t.slice(1)).join()));
+          // Sans gestionnaire de fenêtres, c'est à nous de donner le clavier.
           xdotool("windowfocus", "--sync", await fenetre(titre));
           await attendre(300);
           for (const t of touches) xdotool(...(t.startsWith("=") ? ["type", t.slice(1)] : ["key", t]));
@@ -520,7 +526,7 @@ if (premier === "--refus") {
         await aller(ephemere, "https://essai.test/");
         await taper("Naviguateur", "ctrl+shift+l");
         await attendre(1000);
-        assert.throws(() => xdotool("search", "--onlyvisible", "--name", "coffre de mots"), "aucune fenêtre du coffre");
+        assert.throws(() => visible("coffre de mots"), "aucune fenêtre du coffre");
 
         await taper("Naviguateur", "ctrl+Tab");
         await aller(page, "https://essai.test/");
@@ -558,16 +564,18 @@ if (premier === "--refus") {
         assert.match(html, /moi/);
         assert.match(html, /https:\/\/essai\.test/);
         assert(!html.includes(secret), "la page ne contient pas le mot de passe");
-        // Un coffre bloqué ne doit pas geler les autres onglets.
-        const coffre = execFileSync("pgrep", ["-P", String(s.processus.pid), "-f", "naviguateur-coffre"], { encoding: "utf8" }).trim();
-        process.kill(Number(coffre), "SIGSTOP");
-        await liste.envoyer("Page.reload");
-        await attendre(500);
-        await ephemere.envoyer("Fetch.disable");
-        await ephemere.envoyer("Page.navigate", { url: `${SITE}/libre` });
-        await jusqua("autre onglet libre", () => ephemere.evaluer("location.pathname === '/libre' && document.readyState === 'complete'"), 5000);
-        process.kill(Number(coffre), "SIGCONT");
-        await jusqua("page revenue", () => liste.evaluer("document.readyState === 'complete' && document.body.innerText.includes('essai.test')"));
+        // Un coffre bloqué ne doit pas geler les autres onglets. Windows ne sait pas suspendre un processus.
+        if (!WINDOWS) {
+          const coffre = execFileSync("pgrep", ["-P", String(s.processus.pid), "-f", "naviguateur-coffre"], { encoding: "utf8" }).trim();
+          process.kill(Number(coffre), "SIGSTOP");
+          await liste.envoyer("Page.reload");
+          await attendre(500);
+          await ephemere.envoyer("Fetch.disable");
+          await ephemere.envoyer("Page.navigate", { url: `${SITE}/libre` });
+          await jusqua("autre onglet libre", () => ephemere.evaluer("location.pathname === '/libre' && document.readyState === 'complete'"), 5000);
+          process.kill(Number(coffre), "SIGCONT");
+          await jusqua("page revenue", () => liste.evaluer("document.readyState === 'complete' && document.body.innerText.includes('essai.test')"));
+        }
         const presser = (nom) => liste.evaluer(`document.querySelector('button[value=${nom}]').click()`, true);
         await presser("verrouiller");
         await jusqua("coffre fermé", () => liste.evaluer("document.body.innerText.includes('Le coffre est fermé')"));
@@ -580,10 +588,10 @@ if (premier === "--refus") {
         await jusqua("compte supprimé", () => liste.evaluer("document.body.innerText.includes('Le coffre est vide')"));
         await s.quitter();
       } finally {
-        ecran.kill();
+        if (ecran) ecran.kill();
       }
-    });
-  }
+    },
+  ]);
 
   if (second) {
     essai("la version distribuée ignore les options dangereuses", async () => {
@@ -606,4 +614,5 @@ if (premier === "--refus") {
 }
 
 // ESSAI=mot : seulement les essais dont le nom contient ce mot.
-await executer(essais.filter(([nom]) => nom.includes(process.env.ESSAI ?? "")), 3);
+const choisi = ([nom]) => nom.includes(process.env.ESSAI ?? "");
+await executer(essais.filter(choisi), 3, seuls.filter(choisi));
