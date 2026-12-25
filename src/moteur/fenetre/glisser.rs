@@ -13,8 +13,7 @@ const APRES: i64 = 100;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Objet {
-    /// Numéro, et vrai s'il est dans l'instance Tor : les deux espaces ont leur propre numérotation.
-    Onglet(i32, bool),
+    Onglet(Cle),
     Groupe(i32),
 }
 
@@ -186,8 +185,8 @@ pub fn enfonce(bouton: &Button) {
     }
     let mut vue = View::from(bouton);
     let objet =
-        match ETAT.with_borrow(|e| onglet_du_bouton(e, &mut vue).map(|i| cle(&e.onglets[i]))) {
-            Some(onglet) => Some(onglet),
+        match ETAT.with_borrow(|e| onglet_du_bouton(e, &mut vue).map(|i| e.onglets[i].cle())) {
+            Some(cle) => Some(Objet::Onglet(cle)),
             None => groupes::du_bouton(&mut vue).map(Objet::Groupe),
         };
     let (Some(objet), Some(ui)) = (objet, interface()) else {
@@ -260,10 +259,6 @@ fn suivre() -> Option<i64> {
     Some(if glisse.fini { APRES } else { PERIODE })
 }
 
-fn cle(onglet: &Onglet) -> Objet {
-    Objet::Onglet(onglet.numero, onglet.distant())
-}
-
 /// Ce que la souris emmène : le cadre de l'onglet, ou la puce et tous les onglets du groupe.
 fn vues(objet: Objet) -> Vec<View> {
     ETAT.with_borrow(|e| {
@@ -272,19 +267,28 @@ fn vues(objet: Objet) -> Vec<View> {
             Objet::Onglet(..) => None,
         };
         let onglets = tires(e, objet).into_iter().map(|i| &e.onglets[i]);
-        let visibles = onglets.filter(|o| !e.groupes.cache(o.groupe));
+        let visibles = onglets.filter(|o| e.dans_la_barre(o));
         let onglets = visibles.map(|o| View::from(&o.cadre));
         puce.iter().map(View::from).chain(onglets).collect()
     })
 }
 
+/// Un onglet emmène ceux qu'il recouvre.
 fn tires(e: &Etat, objet: Objet) -> Vec<usize> {
-    (0..e.onglets.len())
-        .filter(|i| match objet {
-            Objet::Onglet(..) => cle(&e.onglets[*i]) == objet,
-            Objet::Groupe(id) => e.onglets[*i].groupe == Some(id),
-        })
-        .collect()
+    let mut tires = Vec::new();
+    match objet {
+        Objet::Onglet(cle) => {
+            let mut suivant = e.place(cle);
+            while let Some(i) = suivant {
+                tires.push(i);
+                suivant = e.onglets[i].dessous.and_then(|cle| e.place(cle));
+            }
+        }
+        Objet::Groupe(id) => {
+            tires.extend((0..e.onglets.len()).filter(|i| e.onglets[*i].groupe == Some(id)));
+        }
+    }
+    tires
 }
 
 /// Lit la barre telle qu'elle est disposée. Les vues d'abord : l'état ne reste pas emprunté.
@@ -292,7 +296,8 @@ fn barre() -> (Vec<Element>, Vec<Option<i32>>) {
     let (vues, groupes) = ETAT.with_borrow(|e| {
         let mut vues = Vec::new();
         let mut dernier = None;
-        for (i, onglet) in e.onglets.iter().enumerate() {
+        let visibles = e.onglets.iter().enumerate().filter(|(_, o)| !o.cache);
+        for (i, onglet) in visibles {
             let replie = e.groupes.cache(onglet.groupe);
             if onglet.groupe != dernier
                 && let Some(puce) = onglet.groupe.and_then(|id| e.groupes.puce(id))
@@ -362,7 +367,7 @@ fn deplacer(ui: &Interface, glisse: &Glisse) -> Option<i32> {
         groupes::replacer(ui);
         colorer_onglets();
     }
-    suivre_des_yeux(ui, objet, gauche);
+    suivre_des_yeux(objet, gauche);
     if vise != glisse.vise
         && let Objet::Onglet(..) = objet
     {
@@ -378,15 +383,16 @@ fn deplacer(ui: &Interface, glisse: &Glisse) -> Option<i32> {
     vise
 }
 
-/// L'objet reste sous la souris, sans sortir de la rangée d'onglets.
-fn suivre_des_yeux(ui: &Interface, objet: Objet, gauche: i32) {
+/// L'objet reste sous la souris, sans passer sur les boutons après le dernier onglet.
+fn suivre_des_yeux(objet: Objet, gauche: i32) {
     let vues = vues(objet);
     let (Some(debut), Some(fin)) = (vues.first(), vues.last()) else {
         return;
     };
     let (debut, fin) = (debut.bounds(), fin.bounds());
     let largeur = fin.x + fin.width - debut.x;
-    let place = gauche.min(ui.onglets.bounds().width - largeur).max(0);
+    let limite = barre().0.last().map_or(0, |e| e.fin);
+    let place = gauche.min(limite - largeur).max(0);
     for vue in vues {
         let position = vue.position();
         vue.set_position(Some(&Point {

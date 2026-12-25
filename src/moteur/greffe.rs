@@ -21,6 +21,8 @@ pub enum Ordre {
     Ouvrir(Option<String>),
     Activer(i32),
     Fermer(i32),
+    /// Cet onglet recouvre une page de l'autre espace : « Retour » peut y mener.
+    Precedente(i32),
     Agir(i32),
     Montrer,
     Cacher,
@@ -40,6 +42,10 @@ pub enum Nouvelle {
     Actif(i32),
     Ferme(i32),
     Comptes(Option<String>),
+    /// La page de cet onglet mène à cette adresse, à ouvrir en direct à sa place.
+    Passage(i32, String),
+    /// « Retour » vers la page que cet onglet recouvre.
+    Retour(i32),
     Agir(i32),
     PleinEcran(bool),
     /// La fenêtre commune doit se fermer (Alt+F4 dans la page Tor).
@@ -60,6 +66,7 @@ impl Ordre {
             Ordre::Ouvrir(url) => format!("ouvrir\t{}", url.as_deref().unwrap_or("")),
             Ordre::Activer(n) => format!("activer\t{n}"),
             Ordre::Fermer(n) => format!("fermer\t{n}"),
+            Ordre::Precedente(n) => format!("precedente\t{n}"),
             Ordre::Agir(n) => format!("agir\t{n}"),
             Ordre::Montrer => "montrer\t".into(),
             Ordre::Cacher => "cacher\t".into(),
@@ -74,6 +81,7 @@ impl Ordre {
             "ouvrir" => Ordre::Ouvrir(adresse_lue(reste)?),
             "activer" => Ordre::Activer(reste.parse().ok()?),
             "fermer" => Ordre::Fermer(reste.parse().ok()?),
+            "precedente" => Ordre::Precedente(reste.parse().ok()?),
             "agir" => Ordre::Agir(reste.parse().ok()?),
             "montrer" => Ordre::Montrer,
             "cacher" => Ordre::Cacher,
@@ -93,6 +101,8 @@ impl Nouvelle {
             Nouvelle::Actif(n) => format!("actif\t{n}"),
             Nouvelle::Ferme(n) => format!("ferme\t{n}"),
             Nouvelle::Comptes(url) => format!("comptes\t{}", url.as_deref().unwrap_or("")),
+            Nouvelle::Passage(n, url) => format!("passage\t{n}\t{url}"),
+            Nouvelle::Retour(n) => format!("retour\t{n}"),
             Nouvelle::Agir(n) => format!("agir\t{n}"),
             Nouvelle::PleinEcran(oui) => format!("plein\t{}", *oui as i32),
             Nouvelle::Quitter => "quitter".into(),
@@ -114,6 +124,11 @@ impl Nouvelle {
             "actif" => Nouvelle::Actif(reste.parse().ok()?),
             "ferme" => Nouvelle::Ferme(reste.parse().ok()?),
             "comptes" => Nouvelle::Comptes(adresse_lue(reste)?),
+            "passage" => {
+                let (n, url) = reste.split_once('\t')?;
+                Nouvelle::Passage(n.parse().ok()?, adresse::externe(url)?)
+            }
+            "retour" => Nouvelle::Retour(reste.parse().ok()?),
             "agir" => Nouvelle::Agir(reste.parse().ok()?),
             "plein" => Nouvelle::PleinEcran(reste == "1"),
             "quitter" => Nouvelle::Quitter,
@@ -724,6 +739,7 @@ mod tests {
             Ordre::Ouvrir(None),
             Ordre::Activer(3),
             Ordre::Fermer(3),
+            Ordre::Precedente(3),
             Ordre::Agir(7),
             Ordre::Montrer,
             Ordre::Cacher,
@@ -738,6 +754,8 @@ mod tests {
             Nouvelle::Adresse(1, "https://exemple.fr/".into()),
             Nouvelle::Actif(1),
             Nouvelle::Ferme(1),
+            Nouvelle::Passage(2, url.clone().unwrap()),
+            Nouvelle::Retour(2),
             Nouvelle::Comptes(url),
             Nouvelle::Comptes(None),
             Nouvelle::Agir(2),
@@ -754,6 +772,7 @@ mod tests {
         assert!(!piege.contains('\n'));
         assert_eq!(Nouvelle::lire("comptes\tfile:///etc/passwd"), None);
         assert_eq!(Nouvelle::lire("adresse\t1\tnaviguateur://hub/"), None);
+        assert_eq!(Nouvelle::lire("passage\t1\tfile:///etc/passwd"), None);
         assert_eq!(Ordre::lire("ouvrir\tjavascript:alert(1)"), None);
     }
 }
