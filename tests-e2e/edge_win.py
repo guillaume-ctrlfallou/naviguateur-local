@@ -125,7 +125,7 @@ try:
         (g, h, d, b), (G, H, D, B) = cadre(E), interieur(P)
         return abs(g - G) < 3 and abs(d - D) < 3 and H + 40 < h < H + 200 and b <= B + 2 and b - h > 300
     jusqua("Netflix sous la barre d'adresse", en_place)
-    jusqua("page chargée", lambda: "netflix.com" in evaluer("document.readyState=='complete' && location.host"))
+    jusqua("page chargée", lambda: evaluer("document.readyState=='complete' && location.host.endsWith('netflix.com')"))
     time.sleep(2)
     image("page")
 
@@ -147,12 +147,12 @@ try:
     time.sleep(0.5)
     taper("https://www.netflix.com/login")
     touches(ENTREE)
-    jusqua("adresse tapée suivie", lambda: "login" in evaluer("location.pathname"))
+    jusqua("adresse tapée suivie", lambda: evaluer("location.pathname.includes('login')"))
     jusqua("clavier rendu après l'adresse", lambda: u.GetForegroundWindow() == E)
     time.sleep(1)
     image("adresse")
     touches(ALT, 0x25)
-    jusqua("Alt+Gauche revient", lambda: "login" not in evaluer("location.pathname"))
+    jusqua("Alt+Gauche revient", lambda: evaluer("!location.pathname.includes('login')"))
 
     evaluer("document.documentElement.requestFullscreen()")
     ecran = (0, 0, u.GetSystemMetrics(0), u.GetSystemMetrics(1))
@@ -177,7 +177,7 @@ try:
 
     evaluer("location.href = 'https://example.com/'")
     time.sleep(2)
-    assert "netflix.com" in evaluer("location.host"), "un autre site ne s'affiche pas ici"
+    assert evaluer("location.host.endsWith('netflix.com')"), "un autre site ne s'affiche pas ici"
     image("fin")
 
     u.PostMessageW(P, 0x10, 0, 0)
