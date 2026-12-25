@@ -126,8 +126,11 @@ export class Session {
       await fetch(`http://127.0.0.1:${this.port}/json/close/${cible.id}`);
     }
     const fin = await Promise.race([this.processus.fini, attendre(DELAI)]);
+    // Un arrêt manqué est rare et vu seulement sous Windows : dire quel onglet restait.
+    const restes = fin ? [] : await this.pages().catch((e) => [{ url: e.message }]);
     if (!fin) this.processus.kill();
-    assert.deepEqual(fin, { code: 0, signal: null }, "arrêt propre après le dernier onglet");
+    const message = `arrêt propre après le dernier onglet, restait : ${restes.map((c) => c.url)}`;
+    assert.deepEqual(fin, { code: 0, signal: null }, message);
   }
 }
 

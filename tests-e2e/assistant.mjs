@@ -279,8 +279,11 @@ essai("l'assistant n'a ni les cookies de l'utilisateur ni son affichage", async 
   const comptes = await s.page(`${BOUTIQUE}/pose/comptes`);
   const ephemere = await s.page(`${BOUTIQUE}/pose/ephemere`);
   const etats = async () => [await comptes.evaluer("document.visibilityState"), await ephemere.evaluer("document.visibilityState")];
-  const affiches = await etats();
-  assert(affiches.includes("visible"), `un onglet affiché, obtenu ${affiches}`);
+  // Sous Linux, la fenêtre d'un autre essai peut recouvrir celle-ci : tout y est alors « hidden ».
+  const affiches = await jusqua("un onglet affiché", async () => {
+    const vus = await etats();
+    return vus.includes("visible") && vus.join();
+  });
 
   const c = await claude();
   const onglet = await c.ouvrir(`${BOUTIQUE}/pose/assistant`);
@@ -294,7 +297,7 @@ essai("l'assistant n'a ni les cookies de l'utilisateur ni son affichage", async 
     assert.equal(await page.evaluer("document.cookie"), cookie);
     assert((await page.evaluer("fetch('/lu').then((r) => r.text())")).includes(`<p>${cookie}</p>`));
   }
-  assert.deepEqual(await etats(), affiches, "l'onglet affiché n'a pas changé");
+  await jusqua("même onglet affiché qu'avant", async () => (await etats()).join() === affiches);
   await s.quitter();
 });
 
