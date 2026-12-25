@@ -847,7 +847,8 @@ if (premier === "--refus") {
     await cliquerLien(direct);
     await tor.page("http://exemple.example/suite");
     await attendre(1000);
-    await taper("^Naviguateur$", "alt+Left");
+    // Sous Windows, la fenêtre de la page Tor affichée prend le clavier dès que la nôtre passe devant.
+    await taper(WINDOWS ? "^Naviguateur : Tor" : "^Naviguateur$", "alt+Left");
     await jusqua("page Tor du dessus fermée", async () => (await adresses(tor)).join() === "http://exemple.example/depart");
     assert.equal(await direct.evaluer("window.marque"), 1, "la page en direct n'a pas été rechargée");
     await attendre(1000);
