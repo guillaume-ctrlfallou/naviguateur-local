@@ -13,6 +13,8 @@ const DOSSIER: &str = "profils";
 const NOM: &str = "nom.txt";
 const VERROU: &str = "verrou";
 const LONGUEUR: usize = 40;
+/// Nom affiché du profil principal.
+pub const PRINCIPAL: &str = "Principal";
 
 pub struct Profil {
     /// 0 : le profil principal.
@@ -52,7 +54,7 @@ pub fn lister(racine: &Path) -> Vec<Profil> {
     let base = base(racine);
     let mut profils = vec![Profil {
         numero: 0,
-        nom: "Principal".into(),
+        nom: PRINCIPAL.into(),
         dossier: base.into(),
     }];
     for entree in fs::read_dir(base.join(DOSSIER))

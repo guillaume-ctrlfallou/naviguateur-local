@@ -1,4 +1,5 @@
-//! Pages internes, rendues en Rust et sans aucun script : les actions sont des formulaires.
+//! Pages internes, rendues en Rust. Les actions sont des formulaires. Le seul script est celui du
+//! fond, `grille.js`, le même partout : la CSP n'accepte que son empreinte, donc aucun autre.
 //!
 //! Un site peut envoyer ici son propre formulaire par une redirection 307, et Chromium n'indique
 //! alors aucune origine fiable. Chaque formulaire porte donc un jeton qu'un site ne peut pas lire.
@@ -37,6 +38,17 @@ pub enum Reponse {
 
 /// L'accès de Claude est ouvert.
 pub static ACCES_ASSISTANT: AtomicBool = AtomicBool::new(false);
+/// Une session Google existe dans l'espace Comptes.
+pub static COMPTE_CONNECTE: AtomicBool = AtomicBool::new(false);
+
+/// Fond décoratif, avec son script. Rien n'y est jamais inséré.
+const GRILLE: &str = concat!(
+    r#"<div class="grille" aria-hidden="true"><canvas></canvas></div><script>"#,
+    include_str!("moteur/grille.js"),
+    "</script>"
+);
+/// Empreinte de `grille.js`. Les essais de bout en bout échouent si elle ne suit pas.
+const EMPREINTE: &str = "sha256-/H8cUaHR+MCRW4yUUdlAzfqVRFr9Y5R/C9e5Syb0Tfc=";
 
 /// Adresse, titre et tracé de l'icône (20x20).
 const PAGES: [(&str, &str, &str); 7] = [
@@ -56,11 +68,7 @@ const PAGES: [(&str, &str, &str); 7] = [
         "Mots de passe",
         "M7 9a4 4 0 1 0 0 8 4 4 0 0 0 0-8M10 10l7-7M14 6l2 2",
     ),
-    (
-        "profils",
-        "Profils",
-        "M10 4a3 3 0 1 0 0 6 3 3 0 0 0 0-6M4 17c.5-3.500 3-5 6-5s5.500 1.500 6 5",
-    ),
+    ("profils", "Profils", PERSONNE),
     (
         "reglages",
         "Réglages",
@@ -69,6 +77,7 @@ const PAGES: [(&str, &str, &str); 7] = [
     ("assistant", "Claude", "M4 4h12v9H9l-3 3v-3H4z"),
 ];
 const HUB: &str = "naviguateur://hub/";
+const PERSONNE: &str = "M10 4a3 3 0 1 0 0 6 3 3 0 0 0 0-6M4 17c.5-3.500 3-5 6-5s5.500 1.500 6 5";
 const PAR_PAGE: usize = 100;
 /// Choix, titre, explication et glyphe du trajet.
 const BASCULES: [(Bascule, &str, &str, &str); 3] = [
@@ -96,13 +105,18 @@ const BASCULES: [(Bascule, &str, &str, &str); 3] = [
 pub const STYLE: &str = "
 :root { color-scheme: dark; font: 16px/1.5 'Segoe UI Variable', 'Segoe UI', Inter, system-ui, sans-serif;
   --page: #120E19; --card: #1C1626; --txt: #F5F2F9; --mut: #B0A7C0; --line: #3A2F4D; --hover: #3A2F4D;
-  --tor: #B99CFF; --torInk: #1A0F33; --torS: #2B1F4D; --dir: #FF4D6D; --dirInk: #22040C; --dirS: #35131F; }
-* { box-sizing: border-box; }
-body { margin: 0; padding: 2rem 1.5rem 3rem; background: var(--page); color: var(--txt); overflow-wrap: anywhere; }
+  --tor: #B99CFF; --torInk: #1A0F33; --dir: #FF4D6D; --dirInk: #22040C;
+  --grille: 255,77,109; --bord: #241C33; --dirBord: #A3213B; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+body { position: relative; z-index: 0; margin: 0; padding: 2rem 1.5rem 3rem; background: var(--page); color: var(--txt); overflow-wrap: anywhere; }
 h1 { margin: 0 0 1rem; font-size: 1.75rem; line-height: 1.2; letter-spacing: -.02em; font-weight: 600; }
 h2, legend { margin: 2rem 0 .75rem; padding: 0; font-size: 1.125rem; font-weight: 600; }
 a { color: var(--dir); }
 a:hover { color: var(--txt); }
+.grille { position: fixed; inset: 0; z-index: -1; pointer-events: none; -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent);
+  background: linear-gradient(rgba(var(--grille), .07) 1px, transparent 1px) 0 0 / 36px 36px, linear-gradient(90deg, rgba(var(--grille), .07) 1px, transparent 1px) 0 0 / 36px 36px; }
+.grille canvas { display: block; width: 100%; height: 100%; }
+@media (forced-colors: active) { .grille { display: none; } }
 svg { flex: none; width: 1.25rem; height: 1.25rem; }
 small { display: block; color: var(--mut); font-size: .8125rem; }
 .cadre { display: flex; flex-wrap: wrap; gap: 2.25rem; max-width: 58rem; margin: 0 auto; }
@@ -112,6 +126,7 @@ nav { flex: 0 0 12rem; display: flex; flex-direction: column; gap: .25rem; align
 nav a { display: flex; align-items: center; gap: .75rem; min-height: 2.75rem; padding: 0 .875rem; border: 1px solid transparent; border-radius: .875rem; color: var(--txt); text-decoration: none; font-size: .875rem; }
 nav a svg { color: var(--mut); }
 nav a:hover { background: var(--hover); }
+nav a:active { background: var(--bord); }
 nav a[aria-current] { font-weight: 600; background: var(--card); }
 nav a[aria-current] svg { color: var(--txt); }
 @media (max-width: 44rem) { .cadre { gap: 1.25rem; } nav { flex: 1 1 100%; flex-direction: row; flex-wrap: wrap; } }
@@ -122,34 +137,54 @@ ul.liste div { flex: 1 1 16rem; min-width: 0; }
 pre { white-space: pre-wrap; padding: .75rem 1rem; border-radius: 1rem; background: var(--card); }
 form { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 input, button, select, .bouton { min-height: 2.5rem; padding: .375rem .875rem; border: 1px solid var(--mut); border-radius: .75rem; background: var(--page); color: var(--txt); font: inherit; font-size: .9375rem; }
-button, .bouton { border-color: transparent; background: var(--hover); font-weight: 600; cursor: pointer; }
-button:disabled { opacity: .45; cursor: default; }
-button:enabled:hover, .bouton:hover { box-shadow: inset 0 0 0 1px var(--txt); }
-button[value=enregistrer], button[value=creer], .bouton { background: var(--dir); color: var(--dirInk); }
+/* Une touche : son épaisseur se voit dessous, et disparaît quand elle s'enfonce. */
+button, .bouton { border-color: transparent; background: var(--hover); box-shadow: 0 3px 0 var(--bord); font-weight: 600; cursor: pointer; }
+button:disabled { opacity: .45; box-shadow: none; cursor: default; }
+button:enabled:hover { background: #4C3E65; }
+button[value=enregistrer], button[value=creer], .bouton { background: var(--dir); box-shadow: 0 3px 0 var(--dirBord); color: var(--dirInk); }
+button:is([value=enregistrer], [value=creer]):enabled:hover, .bouton:hover { background: #FF7A93; color: var(--dirInk); }
+button:enabled:active, .bouton:active { box-shadow: 0 0 0 var(--bord); }
 button[value=enregistrer] { padding: .5rem 1.25rem; margin-top: 1rem; }
 .bouton { display: inline-flex; align-items: center; text-decoration: none; }
-.bouton:hover { color: var(--dirInk); }
+select { appearance: none; padding-right: 2.25rem; background: conic-gradient(from -45deg at 50% 100%, var(--mut) 90deg, transparent 0) right .875rem center / .75rem .375rem no-repeat, var(--card); cursor: pointer; }
+:is(input:not([type=radio]), select):hover { border-color: var(--txt); }
 input[type=search], input[type=text] { flex: 1 1 12rem; min-width: 0; }
 input[type=radio] { flex: none; width: 1.125rem; height: 1.125rem; min-height: 0; margin: 0; padding: 0; accent-color: var(--dir); }
 ::placeholder { color: var(--mut); opacity: 1; }
-summary { min-height: 2.5rem; padding: .5rem 0; cursor: pointer; }
+summary { width: fit-content; min-height: 2.5rem; padding: .5rem .75rem; margin-left: -.75rem; border-radius: .75rem; cursor: pointer; }
+summary:hover { background: var(--hover); }
+summary:active { background: var(--bord); }
 details, form[role=search] { margin: .5rem 0; }
 details form { margin-top: .5rem; }
 fieldset { flex-basis: 100%; min-width: 0; border: 0; padding: 0; margin: 0; display: grid; gap: .625rem; }
 fieldset + fieldset { margin-top: 1.5rem; }
 .choix { display: flex; align-items: center; gap: 1rem; padding: .875rem 1.125rem; border: 1px solid transparent; border-radius: 1rem; background: var(--card); font-weight: 600; cursor: pointer; }
-.choix:has(:checked) { box-shadow: inset 0 0 0 2px var(--dir); }
+.choix:hover { background: #251D32; border-color: var(--mut); }
+.choix:active { background: var(--bord); }
+.choix:has(:checked) { border-color: var(--dir); box-shadow: inset 0 0 0 1px var(--dir); }
 .choix small { margin-top: .125rem; font-weight: 400; }
 .trajet { width: 2.75rem; height: 1.25rem; text-align: center; font-size: 1.5rem; line-height: 1.25rem; }
 .dir { color: var(--dir); }
 .tor { color: var(--tor); }
 .ligne { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem .75rem; padding: .5rem 0; border-top: 1px solid var(--line); }
 select { max-width: 100%; min-width: 13rem; }
-:focus-visible { outline: 3px solid var(--txt); outline-offset: 2px; }
+a { border-radius: .25rem; }
+:focus-visible { outline: 2px solid var(--txt); outline-offset: 3px; }
 .cache { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 form.barre { position: relative; width: 100%; max-width: 42rem; margin: 0 auto; }
 .barre input { flex: 1; width: 100%; min-height: 3.5rem; padding: 0 3.5rem 0 1.25rem; border-radius: 1.75rem; background: var(--card); font-size: 1rem; }
-.barre button { position: absolute; right: .375rem; display: grid; place-items: center; width: 2.75rem; height: 2.75rem; padding: 0; border-radius: 50%; }
+.barre button { position: absolute; right: .375rem; display: grid; place-items: center; width: 2.75rem; height: 2.75rem; padding: 0; border-radius: 50%; box-shadow: none; }
+.barre button:enabled:hover { background: var(--dir); color: var(--dirInk); }
+@media (prefers-reduced-motion: no-preference) {
+  a, button, select, summary, .choix, .barre input { transition: background-color .14s, border-color .14s, color .14s, box-shadow .16s, transform .16s cubic-bezier(.3, 1.7, .5, 1); }
+  :is(button, a, summary, .choix):active { transition-duration: .05s; }
+  button:enabled:active, .bouton:active { transform: translateY(3px); }
+  .choix:active, nav a:active { transform: scale(.985); }
+  .barre button:enabled:active { transform: scale(.9); }
+  /* La zone cliquable ne suit pas la touche : un clic sur son bord compterait pour rien. */
+  button:active::before, .bouton:active::before { content: ''; position: absolute; inset: -4px 0 0; }
+  button, .bouton { position: relative; }
+}
 ";
 
 fn icone(trace: &str) -> String {
@@ -158,10 +193,12 @@ fn icone(trace: &str) -> String {
     )
 }
 
-/// `racine` : dossier des réglages, partagés avec la fenêtre Tor. `None` : adresse inconnue. Le corps d'un POST est en `application/x-www-form-urlencoded`.
+/// `racine` : dossier des réglages, partagés avec la fenêtre Tor. `profil` : son nom, `None` pour le
+/// principal. Rend `None` pour une adresse inconnue. Le corps d'un POST est en `application/x-www-form-urlencoded`.
 pub fn repondre(
     stockage: &Stockage,
     racine: &Path,
+    profil: Option<&str>,
     methode: &str,
     url: &str,
     corps: &[u8],
@@ -225,7 +262,7 @@ pub fn repondre(
             return Ok(Some(Reponse::MotsDePasse { jeton }));
         }
         "hub" => {
-            let html = hub(Some(&stockage.favoris()?), stockage.jeton());
+            let html = hub(Some(&stockage.favoris()?), profil, stockage.jeton());
             return Ok(Some(Reponse::Page(html)));
         }
         "historique" => historique(stockage, &recherche, avant)?,
@@ -266,9 +303,10 @@ fn habiller(page: &str, titre: &str, contenu: &str, jeton: &str) -> String {
 <html lang="fr">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src '{EMPREINTE}'; form-action 'self'; base-uri 'none'">
 <title>{titre}</title>
 <style>{STYLE}</style>
+{GRILLE}
 <div class="cadre">
 <nav aria-label="Pages du navigateur">{liens}</nav>
 <main>
@@ -460,13 +498,41 @@ pub fn accueil(modele: &str, adresse: &str) -> String {
     );
     modele
         .replace("/*commun*/", STYLE)
+        .replace("/*empreinte*/", EMPREINTE)
+        .replace("<!--grille-->", GRILLE)
         .replace("<!--recherche-->", &barre)
 }
 
-/// `sites` : `None` si la base manque ou hors de l'espace Comptes.
-pub fn hub(sites: Option<&[Favori]>, jeton: &str) -> String {
-    let tableau = sites.map(|s| tableau_de_bord(s, jeton)).unwrap_or_default();
-    accueil(include_str!("moteur/hub.html"), HUB).replace("<!--sites-->", &tableau)
+/// `sites` : `None` si la base manque ou hors de l'espace Comptes. Le compte n'y est alors pas montré.
+pub fn hub(sites: Option<&[Favori]>, profil: Option<&str>, jeton: &str) -> String {
+    let (compte, tableau) = sites
+        .map(|s| (compte(profil), tableau_de_bord(s, jeton)))
+        .unwrap_or_default();
+    accueil(include_str!("moteur/hub.html"), HUB)
+        .replace("<!--compte-->", &compte)
+        .replace("<!--sites-->", &tableau)
+}
+
+/// Le profil et le compte Google, en haut à droite. Ni nom ni photo du compte : on ne les lit pas.
+fn compte(profil: Option<&str>) -> String {
+    let personne = icone(PERSONNE);
+    let profil = format!(
+        r#"<a class="profil" href="naviguateur://profils/">{personne}<span><span class="cache">Profil : </span>{}</span></a>"#,
+        echapper(profil.unwrap_or(profils::PRINCIPAL))
+    );
+    let google = if COMPTE_CONNECTE.load(SeqCst) {
+        format!(
+            r#"<button class="avatar" popovertarget="compte" aria-label="Compte Google connecté">{personne}</button>
+<nav class="menu" id="compte" popover aria-label="Compte Google">
+<a href="https://myaccount.google.com/">Gérer le compte Google</a>
+<a href="https://accounts.google.com/AddSession">Ajouter un autre compte</a>
+<a href="naviguateur://profils/">Profils</a>
+<a href="https://accounts.google.com/Logout">Se déconnecter de Google</a></nav>"#
+        )
+    } else {
+        r#"<a class="bouton" href="https://accounts.google.com/">Se connecter</a>"#.into()
+    };
+    format!("<header>{profil}{google}</header>")
 }
 
 fn tableau_de_bord(sites: &[Favori], jeton: &str) -> String {
@@ -839,7 +905,7 @@ mod tests {
     use crate::stockage::tests::dossier;
 
     fn page(s: &Stockage, url: &str) -> String {
-        match repondre(s, Path::new(""), "GET", url, b"").unwrap() {
+        match repondre(s, Path::new(""), None, "GET", url, b"").unwrap() {
             Some(Reponse::Page(html)) => html,
             _ => panic!("pas de page pour {url}"),
         }
@@ -847,13 +913,13 @@ mod tests {
 
     fn post(s: &Stockage, d: &Path, url: &str, corps: &str) -> String {
         assert!(
-            repondre(s, d, "POST", url, corps.as_bytes())
+            repondre(s, d, None, "POST", url, corps.as_bytes())
                 .unwrap()
                 .is_none(),
             "sans jeton, rien ne se fait"
         );
         let corps = format!("jeton={}&{corps}", s.jeton());
-        match repondre(s, d, "POST", url, corps.as_bytes()).unwrap() {
+        match repondre(s, d, None, "POST", url, corps.as_bytes()).unwrap() {
             Some(Reponse::Redirection(vers)) => vers,
             _ => panic!("pas de redirection pour {url}"),
         }
@@ -878,7 +944,10 @@ mod tests {
             page(&s, "naviguateur://hub/?q=%3Cscript%3E"),
             page(&s, "naviguateur://historique/?q=%22%3E%3Cscript%3E"),
         ] {
-            assert!(!html.contains("<script"), "{html}");
+            // Le seul script est le nôtre, à l'octet près.
+            assert_eq!(html.matches(GRILLE).count(), 1);
+            assert_eq!(html.matches("<script").count(), 1, "{html}");
+            assert!(html.contains(&format!("script-src '{EMPREINTE}';")));
             assert!(html.contains("&quot;&gt;&lt;script&gt;"));
             assert!(!html.contains("href=\"javascript:"));
         }
@@ -926,8 +995,29 @@ mod tests {
         post(&s, &d, HUB, &format!("action=retirer&id={id}"));
         assert_eq!(sites(), [b]);
 
-        let sans_base = hub(None, "");
+        let sans_base = hub(None, None, "");
+        assert!(!sans_base.contains("accounts.google.com"));
         assert!(sans_base.contains("role=\"search\"") && !sans_base.contains("method=\"post\""));
+    }
+
+    #[test]
+    fn compte_du_hub() {
+        let anonyme = hub(Some(&[]), None, "");
+        assert!(anonyme.contains("Principal</span>") && anonyme.contains("Se connecter"));
+        assert!(!anonyme.contains("popovertarget=\"compte\""));
+        COMPTE_CONNECTE.store(true, SeqCst);
+        let connecte = hub(Some(&[]), Some("<b>"), "");
+        COMPTE_CONNECTE.store(false, SeqCst);
+        assert!(connecte.contains("&lt;b&gt;</span>") && !connecte.contains("<b>"));
+        assert!(connecte.contains("popovertarget=\"compte\"") && connecte.contains("/Logout"));
+        assert!(!connecte.contains("Se connecter"));
+    }
+
+    #[test]
+    fn avertissements_sans_script() {
+        for html in [danger("a.fr", "", ""), avis_edge("")] {
+            assert!(!html.contains("<script") && !html.contains("script-src"));
+        }
     }
 
     #[test]
@@ -982,12 +1072,12 @@ mod tests {
         let prete = |autre| etat_maj(Maj::Prete("1.2.3".into()), autre);
         assert!(prete(false).contains("<form") && !prete(true).contains("<form"));
         assert!(
-            repondre(&s, &d, "POST", page, b"action=mettre-a-jour")
+            repondre(&s, &d, None, "POST", page, b"action=mettre-a-jour")
                 .unwrap()
                 .is_none()
         );
         let corps = format!("jeton={}&action=mettre-a-jour", s.jeton());
-        let reponse = repondre(&s, &d, "POST", page, corps.as_bytes()).unwrap();
+        let reponse = repondre(&s, &d, None, "POST", page, corps.as_bytes()).unwrap();
         assert!(matches!(reponse, Some(Reponse::MiseAJour)));
 
         let page = "naviguateur://profils/";
@@ -995,7 +1085,7 @@ mod tests {
         let html = super::page_profils(&d);
         assert!(html.contains("&lt;b&gt;") && !html.contains("<b>"));
         let corps = format!("jeton={}&action=ouvrir&id=1", s.jeton());
-        match repondre(&s, &d, "POST", page, corps.as_bytes()).unwrap() {
+        match repondre(&s, &d, None, "POST", page, corps.as_bytes()).unwrap() {
             Some(Reponse::Profil(dossier)) => assert_eq!(dossier, d.join("profils").join("1")),
             _ => panic!("profil non ouvert"),
         }
@@ -1007,7 +1097,11 @@ mod tests {
             "naviguateur://hub/x",
             "https://hub/",
         ] {
-            assert!(repondre(&s, &d, "GET", inconnue, b"").unwrap().is_none());
+            assert!(
+                repondre(&s, &d, None, "GET", inconnue, b"")
+                    .unwrap()
+                    .is_none()
+            );
         }
     }
 }

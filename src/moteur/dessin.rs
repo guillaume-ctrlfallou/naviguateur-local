@@ -192,15 +192,6 @@ pub fn trajet(tor: bool, x: f32, milieu: f32, largeur: f32, encre: u32) -> Vec<(
     formes
 }
 
-/// Une personne, dans un rond de 28 au centre d'un carré de 36.
-pub fn personne(rond: u32, encre: u32) -> Vec<(Forme, u32)> {
-    vec![
-        (Forme::Rond(4., 4., 28., 28., 14.), rond),
-        (Forme::Rond(13.5, 10., 9., 9., 4.5), encre),
-        (Forme::Rond(10.5, 20.5, 15., 7., 3.5), encre),
-    ]
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Icone {
     Retour,
