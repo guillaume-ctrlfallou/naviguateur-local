@@ -547,8 +547,11 @@ pub mod natif {
                         annoncer(&s, enfant, false)?;
                     }
                 }
-                // Une fenêtre qu'on cache oublie qu'elle avait le clavier.
-                Event::MapNotify(e) if e.window == enfant => reprendre()?,
+                // Une fenêtre qu'on remontre croit avoir gardé le clavier, et ignorerait l'annonce.
+                Event::MapNotify(e) if e.window == enfant => {
+                    annoncer(&s, enfant, false)?;
+                    reprendre()?;
+                }
                 Event::KeyPress(mut e) | Event::KeyRelease(mut e) if enfant != 0 => {
                     e.event = enfant;
                     let masque = if e.response_type == KEY_PRESS_EVENT {
