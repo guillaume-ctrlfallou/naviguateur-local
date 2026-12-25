@@ -793,7 +793,8 @@ if (premier === "--refus") {
     // Les trois points, au bout de la puce (l'écran de la CI Windows, plus étroit, serre les onglets) : « Fermer et garder dans le hub ».
     await cliquer(WINDOWS ? 278 : 296, 22, "Down", "Down", "Down", "Down", "Return");
     await attendu(1, "deux un");
-    assert.equal(garde(0), "");
+    // Ses onglets se ferment l'un après l'autre.
+    await attendu(0, "");
     await jusqua("onglets du groupe fermés", async () => (await s.pages()).every((c) => c.url === `${SITE}/trois`));
     await lancer(premier, [`--donnees=${donnees}`]).fini;
     const hub = await s.page("naviguateur://hub/");
