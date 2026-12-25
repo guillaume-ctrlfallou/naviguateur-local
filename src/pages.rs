@@ -113,8 +113,7 @@ h1 { margin: 0 0 1rem; font-size: 1.75rem; line-height: 1.2; letter-spacing: -.0
 h2, legend { margin: 2rem 0 .75rem; padding: 0; font-size: 1.125rem; font-weight: 600; }
 a { color: var(--dir); }
 a:hover { color: var(--txt); }
-.grille { position: fixed; inset: 0; z-index: -1; pointer-events: none; -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent);
-  background: linear-gradient(rgba(var(--grille), .07) 1px, transparent 1px) 0 0 / 36px 36px, linear-gradient(90deg, rgba(var(--grille), .07) 1px, transparent 1px) 0 0 / 36px 36px; }
+.grille { position: fixed; inset: 0; z-index: -1; pointer-events: none; -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent); }
 .grille canvas { display: block; width: 100%; height: 100%; }
 @media (forced-colors: active) { .grille { display: none; } }
 svg { flex: none; width: 1.25rem; height: 1.25rem; }
