@@ -129,7 +129,8 @@ try:
 
     def en_place():
         (g, h, d, b), (G, H, D, B) = cadre(E), interieur(P)
-        return abs(g - G) < 3 and abs(d - D) < 3 and H + 40 < h < H + 200 and b <= B + 2 and b - h > 300
+        # La fenêtre garde un bord de 4 points pour la souris.
+        return abs(g - G) < 10 and abs(d - D) < 10 and H + 40 < h < H + 200 and b <= B + 2 and b - h > 300
     print("commune", P, "Netflix", E)
     jusqua("Netflix sous la barre d'adresse", en_place)
     jusqua("page chargée", lambda: evaluer("document.readyState=='complete' && location.host.endsWith('netflix.com')"))
