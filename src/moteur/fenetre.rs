@@ -1945,7 +1945,12 @@ wrap_task! {
 
     impl Task {
         fn execute(&self) {
-            if onglet_tor().is_some() && !clavier_occupe() {
+            // Sous Windows, le clic qui ouvre un menu active d'abord la fenêtre. Rendre le clavier
+            // avant la fin du clic refermerait ce menu.
+            if greffe::clic_en_cours() {
+                let mut suite = RendreClavier::new();
+                post_delayed_task(ThreadId::UI, Some(&mut suite), 50);
+            } else if onglet_tor().is_some() && !clavier_occupe() {
                 greffe::rendre_clavier();
             }
         }
@@ -3626,8 +3631,8 @@ wrap_window_delegate! {
                 return;
             }
             // Revenir à la fenêtre redonne le clavier à la page Tor.
-            if active == 1 && onglet_tor().is_some() && !clavier_occupe() {
-                greffe::rendre_clavier();
+            if active == 1 {
+                post_task(ThreadId::UI, Some(&mut RendreClavier::new()));
             }
         }
 
