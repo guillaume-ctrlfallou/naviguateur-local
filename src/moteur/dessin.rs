@@ -210,6 +210,7 @@ pub enum Icone {
     Bas,
     Coche,
     Groupe,
+    Piece,
 }
 
 /// Dessinée dans un carré de 20, puis placée à ce centre.
@@ -267,6 +268,21 @@ pub fn icone(icone: Icone, centre: Point, taille: f32, encre: u32) -> Vec<(Forme
         Icone::Haut => vec![vec![(5., 12.5), (10., 7.5), (15., 12.5)]],
         Icone::Bas => vec![vec![(5., 7.5), (10., 12.5), (15., 7.5)]],
         Icone::Coche => vec![vec![(4.5, 10.5), (8.5, 14.5), (15.5, 6.)]],
+        // Pièce de puzzle.
+        Icone::Piece => {
+            let bosse = |x: f32, y: f32, debut: f32| {
+                (0..=8).map(move |i| {
+                    let angle = (debut + i as f32 * 22.5).to_radians();
+                    (x + 2. * angle.cos(), y + 2. * angle.sin())
+                })
+            };
+            let mut trait_ = vec![(4., 16.), (4., 6.5)];
+            trait_.extend(bosse(8.7, 5.6, 180.));
+            trait_.extend([(13.5, 6.5)]);
+            trait_.extend(bosse(14.4, 11.2, -90.));
+            trait_.extend([(13.5, 16.), (4., 16.)]);
+            vec![trait_]
+        }
         // Des onglets réunis sous un trait.
         Icone::Groupe => vec![
             vec![(3.5, 4.5), (16.5, 4.5)],

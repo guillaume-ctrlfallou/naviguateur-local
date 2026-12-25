@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Essai",
+  "version": "1.0",
+  "permissions": ["tabs", "scripting", "debugger", "declarativeNetRequest"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "service.js" },
+  "action": { "default_popup": "popup.html" },
+  "content_scripts": [{ "matches": ["<all_urls>"], "js": ["contenu.js"], "run_at": "document_start" }],
+  "declarative_net_request": { "rule_resources": [{ "id": "regles", "enabled": true, "path": "regles.json" }] }
+}

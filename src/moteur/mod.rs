@@ -7,6 +7,7 @@ mod danger;
 pub(crate) mod dessin;
 mod donnees;
 mod edge;
+mod extensions;
 mod fenetre;
 mod filtre;
 mod greffe;
@@ -250,6 +251,9 @@ wrap_app! {
                     Some(&hotes.as_str().into()),
                 );
             }
+            // Laisse un essai installer une extension par le port de débogage.
+            #[cfg(feature = "essais")]
+            ligne.append_switch(Some(&"enable-unsafe-extension-debugging".into()));
             // `command_line_args_disabled` a vidé la ligne de commande. On y remet la seule adresse
             // à ouvrir, pour qu'une deuxième instance la transmette à la première.
             if let Some(url) = instance::adresse_demandee() {
@@ -273,9 +277,35 @@ wrap_app! {
             Some(ProcessusPrincipal::new())
         }
 
-        #[cfg(any(target_os = "windows", feature = "essais"))]
         fn render_process_handler(&self) -> Option<RenderProcessHandler> {
-            Some(passkey::ProcessusPages::new())
+            Some(ProcessusPages::new())
+        }
+    }
+}
+
+wrap_render_process_handler! {
+    struct ProcessusPages;
+
+    impl RenderProcessHandler {
+        fn on_browser_created(
+            &self,
+            navigateur: Option<&mut Browser>,
+            infos: Option<&mut DictionaryValue>,
+        ) {
+            extensions::page_creee(navigateur, infos);
+        }
+
+        // Avant tout script de la page, dans chaque cadre.
+        fn on_context_created(
+            &self,
+            navigateur: Option<&mut Browser>,
+            _cadre: Option<&mut Frame>,
+            contexte: Option<&mut V8Context>,
+        ) {
+            let Some(contexte) = contexte else { return };
+            #[cfg(any(target_os = "windows", feature = "essais"))]
+            passkey::contexte_cree(contexte);
+            extensions::contexte_cree(navigateur, contexte);
         }
     }
 }
@@ -284,6 +314,10 @@ wrap_browser_process_handler! {
     struct ProcessusPrincipal;
 
     impl BrowserProcessHandler {
+        fn default_client(&self) -> Option<Client> {
+            Some(extensions::client_de_passage())
+        }
+
         fn on_context_initialized(&self) {
             let erreur = donnees::ouvrir();
             danger::programmer();
@@ -298,6 +332,11 @@ wrap_browser_process_handler! {
                 return instance::lancer_tor();
             }
             maj::programmer();
+            extensions::suivre();
+            #[cfg(feature = "essais")]
+            if let Ok(url) = std::env::var("NAVIGUATEUR_ESSAI_EXTENSIONS_URL") {
+                extensions::ouvrir(&url);
+            }
             #[cfg(feature = "essais")]
             if std::env::var_os("NAVIGUATEUR_ESSAI_ASSISTANT").is_some() {
                 assistant::ouvrir_acces();

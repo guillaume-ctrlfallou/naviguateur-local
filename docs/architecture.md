@@ -106,6 +106,25 @@ TikTok, Facebook, franceinfo et Arte échouent aussi faute de H.264. Ils n'y son
 - **Ce qui dépend de Microsoft :** les mises à jour et la sandbox de ce moteur. Voir aussi « Connexions de fond ».
 - **Limites :** ni recherche dans la page, ni zoom, ni impression. Pas de mise en veille. Rien sous Linux. « Se connecter avec Google » ne marche pas dans cet onglet.
 
+## Extensions
+
+Les extensions du Chrome Web Store s'installent et tournent dans l'espace Comptes, avec le moteur officiel de CEF. Aucune n'est livrée avec le navigateur.
+
+| Où | Extensions |
+|---|---|
+| Onglets en connexion directe | Oui |
+| Onglets Tor | Non : autre processus, autre dossier, profil en mémoire |
+| Onglets éphémères et onglets de Claude | Non : contextes en mémoire, où Chromium n'active pas une extension sans accord |
+| Services vidéo (moteur d'Edge) | Non |
+
+- **Installer, régler, retirer :** l'écran `chrome://extensions` de Chromium, dans une fenêtre à part de style Chrome, sans barre d'adresse (menu des réglages, Extensions). Elle ne sort pas de cet écran et de la boutique : tout autre site s'ouvre dans un onglet, avec les règles habituelles. C'est Chromium qui affiche les autorisations demandées et qui vérifie la signature du paquet. La boutique conseille Chrome mais installe sans qu'on imite son identité (uBlock Origin Lite, Dark Reader, Bitwarden et SponsorBlock, sous Linux le 25 décembre 2026).
+- **Petites fenêtres :** le bouton en forme de pièce de puzzle apparaît avec la première extension qui en a une. `src/extensions.rs` lit la liste dans la préférence `extensions.settings` de Chromium.
+- **Fenêtres demandées par une extension :** Chromium ouvrirait les siennes, avec sa barre d'adresse et sans nos règles. `default_client` les ferme aussitôt et ouvre leur adresse dans un onglet. Les raccourcis de Chromium qui ouvriraient autre chose (nouvel onglet, navigation privée, outils de développement) sont refusés dans la fenêtre des extensions.
+- **Ce qu'une extension peut lire :** avec l'accès à tous les sites, tout ce qui s'affiche et se tape dans les onglets directs, cookies de connexion compris, et donc un mot de passe rempli par le coffre. C'est la même chose dans Chrome. Elle ne lit ni le hub, ni la page des mots de passe, ni les autres pages internes. Avec l'autorisation `tabs`, elle voit leur adresse et leur titre.
+- **Limites :** pour Chromium, nos onglets n'ont pas de fenêtre. `chrome.tabs.query` ne les trouve pas et `tabs.create` échoue. `fenetre_extension.js` y remédie dans les petites fenêtres, en retrouvant l'onglet affiché par son numéro. Rien ne le permet dans un service worker : une extension qui en dépend y perd ces fonctions. Exemple vu : Dark Reader assombrit bien les pages, mais sa petite fenêtre ne reconnaît pas le site affiché, donc pas de réglage par site. Une extension sans petite fenêtre, qui agit au clic sur son icône, n'a pas de bouton. Ni raccourcis clavier, ni pastille sur l'icône, ni panneau latéral, ni entrée dans notre clic droit.
+- **Sans Safe Browsing**, la liste des extensions malveillantes de Google n'est pas consultée.
+- **Sous Linux**, les écrans de Chromium suivent la langue du système : CEF y ignore notre réglage, d'après son en-tête. Sous Windows, il devrait les mettre en français (pas encore vu).
+
 ## Modules
 
 | Module | Responsabilité | Règle |
@@ -145,7 +164,7 @@ TikTok, Facebook, franceinfo et Arte échouent aussi faute de H.264. Ils n'y son
 - Deux contextes CEF différents ne partagent pas de processus de rendu ([en-tête CEF](https://github.com/chromiumembedded/cef/blob/master/include/cef_request_context.h)).
 - H.264 et AAC sont absents des builds officiels de CEF : mesuré sur la version 156.0.35. VP9, AV1, Opus et MP3 sont présents. Les sites qui ne servent que du H.264 n'afficheront pas leurs vidéos. Quelques services passent par le moteur d'Edge (voir plus haut). Les ajouter demande de compiler CEF nous-mêmes ([option de compilation](https://github.com/chromium/chromium/blob/156.0.8078.149/build/config/features.gni), sans réglage à l'exécution) et de régler la question des brevets. [BoCEFwPC](https://github.com/KodeinKoders/BoCEFwPC) le fait gratuitement sur GitHub et annonce 12 h 30 pour Linux et 21 h 30 pour Windows : non vérifié chez nous.
 - Le pilote NVIDIA peut limiter les applications en arrière-plan (20 images par seconde dès que l'option est activée). Il compte notre processus graphique parmi elles, car la fenêtre appartient à un autre processus : les vidéos saccadent. Mesuré sur un PC avec une RTX 4060, avec le même défaut dans le `cefclient` officiel. Chrome et Edge y échappent, car le pilote les reconnaît à leur nom. Le réglage `0x1077A11A` à 0 dans une fiche à notre nom lève la limite : `outils/fiche-nvidia.ps1` la crée, une fois, en administrateur. Ce réglage n'est pas documenté par NVIDIA, une mise à jour du pilote peut donc le changer. Mettre le processus graphique dans celui de la fenêtre lève aussi la limite, mais retire sa sandbox : exclu. L'installateur de la V1 créera la fiche et la retirera à la désinstallation.
-- Une fenêtre CEF n'accepte qu'une seule vue de style Chrome. Des onglets dans une même fenêtre imposent donc le style Alloy, sans les écrans de Chrome (permissions, extensions).
+- Une fenêtre CEF n'accepte qu'une seule vue de style Chrome. Des onglets dans une même fenêtre imposent donc le style Alloy, sans les écrans de Chrome. Les extensions tournent quand même dans ces onglets (mesuré sur la 156.0.35) : seuls leurs écrans manquent, voir « Extensions ».
 
 **Google**
 - Google a annoncé [bloquer la connexion dans les applications CEF](https://developers.googleblog.com/en/guidance-to-developers-affected-by-our-effort-to-block-less-secure-browsers-and-applications/) à partir de 2021. La situation actuelle pour CEF est **non confirmée**.
@@ -227,6 +246,7 @@ Relevées sous Linux avec le journal réseau du moteur, profil neuf, au repos su
 | `raw.githubusercontent.com` : liste des sites dangereux, au plus toutes les 12 h, sans cookie | Ajoutée : GitHub voit l'adresse IP et l'heure, jamais les sites visités. La fenêtre Tor ne la demande pas |
 | Microsoft, seulement si un service vidéo accepté est ouvert : WebView2 envoie des [données de diagnostic](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-privacy), dont une part obligatoire | Exception à « aucune télémétrie », impossible à couper. SmartScreen et l'envoi des plantages sont coupés. Les hôtes contactés restent à relever |
 | Adresse des mises à jour (à choisir), au plus une fois par jour, par `naviguateur-maj` | Ajoutée, inactive tant que l'adresse et la clé manquent. En direct, comme tout l'espace Comptes, jamais depuis l'instance Tor : le serveur voit l'adresse IP et l'heure, sans identifiant, ni version, ni cookie |
+| `clients2.google.com` et `clients2.googleusercontent.com` (installation), `update.googleapis.com` (mises à jour), seulement avec des extensions | Gardées : une extension sans correctifs serait un danger. Google voit l'adresse IP et la liste des extensions installées, comme avec Chrome |
 | Icône de chaque site visité | Gardée : demandée au site lui-même, dans le contexte de l'onglet |
 
 Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mises à jour de composants (`update.googleapis.com`, `redirector.gvt1.com`) y sont demandées à travers Tor.
@@ -331,4 +351,4 @@ Dans le navigateur :
 | Protection contre l'hameçonnage et les fichiers malveillants (Safe Browsing est coupé) | Avant la V1 |
 | Adresse publique des mises à jour et garde de la clé de signature | Avant la première version publiée |
 | Obligations européennes (CRA), à faire confirmer par un juriste | Avant toute distribution |
-| Extensions tierces | Après la V3 |
+| Extensions : compiler CEF avec un correctif pour que `chrome.tabs.query` et `tabs.create` voient nos onglets depuis un service worker | Avec le moteur compilé par nous, s'il se fait |
