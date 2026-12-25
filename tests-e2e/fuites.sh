@@ -15,7 +15,8 @@ chown "$utilisateur" "$travail"
 mkdir -p "/etc/netns/$espace"
 echo "nameserver 10.99.0.53" > "/etc/netns/$espace/resolv.conf"
 ip netns add "$espace"
-trap 'ip netns pids "$espace" | xargs -r kill -9; ip netns del "$espace"; rm -rf "/etc/netns/$espace" "$travail"' EXIT
+# Un processus peut finir seul entre la liste et l'arrêt : ce n'est pas un échec.
+trap 'ip netns pids "$espace" | xargs -r kill -9 || true; ip netns del "$espace"; rm -rf "/etc/netns/$espace" "$travail"' EXIT
 dans() { ip netns exec "$espace" "$@"; }
 
 dans ip link set lo up
