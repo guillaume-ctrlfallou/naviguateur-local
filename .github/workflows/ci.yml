@@ -136,11 +136,6 @@ jobs:
         env:
           PYTHONIOENCODING: utf-8
         timeout-minutes: 6
-      - name: TEMPORAIRE visite de la version
-        if: always()
-        continue-on-error: true
-        run: node tests-e2e/visite.mjs dist-essais/naviguateur-windows64
-        timeout-minutes: 15
       - name: Aucune fuite de la fenêtre Tor (journal de Windows)
         run: tests-e2e/fuites.ps1 dist-essais/naviguateur-windows64
         timeout-minutes: 6
