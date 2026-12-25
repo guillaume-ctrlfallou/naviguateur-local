@@ -61,7 +61,8 @@ Le résultat est comparé à Brave et à Tor Browser, sans promettre leur niveau
 - [x] Profils et réglages par service.
 - [x] Avertissement avant un site dangereux, avec une liste publique gardée sur le PC. Elle reconnaît environ un faux site récent sur quatre (voir l'architecture).
 - [ ] Mises à jour signées : branchées, avec retour à l'ancienne version si la nouvelle ne démarre pas. Il reste l'adresse publique et la clé (voir l'architecture), puis un essai sur un vrai PC Windows.
-- [x] Tor par défaut pour ce qu'on tape et pour les liens venus d'autres programmes.
+- [x] Tor par défaut pour ce qu'on tape et pour les liens venus d'autres programmes. Un seul « + » : un clic vers YouTube, un service Google, Netflix ou un site de la liste passe en direct à la même place, sans question.
+- [ ] À essayer sur un vrai PC Windows : le passage de Tor au direct, puis « Retour ».
 - [ ] Passkey Google sur un vrai PC.
 - [ ] Netflix sous Windows, par le moteur d'Edge : intégré. Il reste à lire un film avec un compte dans le navigateur lui-même.
 - [ ] Non prévu pour l'instant, à décider : restauration des onglets hors groupe au démarrage, suggestions dans la barre d'adresse.

@@ -8,7 +8,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { setTimeout as attendre } from "node:timers/promises";
-import { DELAI, Session, WINDOWS, clavier, executer, jusqua, lancer, lances, portLibre, portOuvert, relier, rendusConfines, temporaire } from "./outils.mjs";
+import { DELAI, Session, WINDOWS, clavier, cliquer as cliquerLien, executer, jusqua, lancer, lances, portLibre, portOuvert, proxy, relier, rendusConfines, temporaire } from "./outils.mjs";
 import { Publication } from "./tuf.mjs";
 
 const essais = [];
@@ -32,6 +32,10 @@ const serveur = http.createServer((req, res) => {
   }
   if (req.url === "/liste") {
     res.end("piege.localhost\n" + Array.from({ length: 100_000 }, (_, i) => `n${i}.invalid\n`).join(""));
+    return;
+  }
+  if (req.url === "/vers-direct") {
+    res.writeHead(302, { Location: `${SITE}/direct-seul` }).end();
     return;
   }
   if (req.url === "/pose") res.setHeader("Set-Cookie", "session=oui; Max-Age=3600; SameSite=Lax");
@@ -669,7 +673,7 @@ if (premier === "--refus") {
     const page = await s.page(`${SITE}/comptes`);
     await page.evaluer("document.body.innerHTML = '<input autofocus>'; document.querySelector('input').focus(); 0");
     // Le menu des groupes s'ouvre, puis se referme.
-    await cliquer(385, 22, "Escape", "=suite");
+    await cliquer(298, 22, "Escape", "=suite");
     assert.equal(await page.evaluer("document.querySelector('input').value"), "suite");
     await s.quitter();
   });
@@ -710,6 +714,64 @@ if (premier === "--refus") {
     await s.quitter();
   });
 
+  auClavier("un lien Tor vers un site de la liste passe en direct sur place, et « Retour » y revient", async ({ DISPLAY, taper }) => {
+    const donnees = temporaire();
+    fs.writeFileSync(path.join(donnees, "reglages.txt"), "autorise=127.0.0.1\n");
+    const p = await proxy(serveur.address().port);
+    const portTor = await portLibre();
+    const s = await Session.ouvrir(premier, donnees, undefined, undefined, {
+      DISPLAY,
+      NAVIGUATEUR_PORT_ESSAIS_TOR: String(portTor),
+      NAVIGUATEUR_ESSAI_SOCKS: String(p.port),
+    });
+    const tor = Object.assign(new Session(), { port: portTor });
+    const lien = (page, url) =>
+      page.evaluer(`document.body.innerHTML = '<a id=lien>lien</a>'; document.getElementById("lien").href = "${url}"; window.marque = 1; 0`);
+    const adresses = async (session) => (await session.pages()).map((c) => c.url);
+    await s.page("naviguateur://hub/");
+    await taper("^Naviguateur$", "ctrl+l", "=http://exemple.example/depart", "Return");
+    const depart = await tor.page("http://exemple.example/depart");
+    await jusqua("accueil remplacé", async () => (await s.pages()).length === 0);
+
+    // Sans clic, ou par une redirection, l'adresse IP ne part pas sans question.
+    await depart.evaluer(`location.href = "${SITE}/direct-seul"; 0`);
+    await attendre(1500);
+    await lien(depart, "http://exemple.example/vers-direct");
+    await cliquerLien(depart);
+    await attendre(1500);
+    assert.deepEqual(await adresses(s), [], "rien en direct sans clic");
+    assert.equal(await depart.evaluer("location.pathname"), "/depart");
+
+    await lien(depart, `${SITE}/direct`);
+    await cliquerLien(depart);
+    const direct = await s.page(`${SITE}/direct`);
+    assert.equal(await direct.evaluer("document.referrer"), "");
+    assert(!p.demandes.some((d) => d.includes("127.0.0.1")), "le site en direct n'est pas demandé à Tor");
+    await attendre(1000);
+
+    // Du direct vers un autre site : une page Tor par-dessus. « Retour » défait un pas à la fois.
+    await lien(direct, "http://exemple.example/suite");
+    await cliquerLien(direct);
+    await tor.page("http://exemple.example/suite");
+    await attendre(1000);
+    // Sous Windows, la fenêtre de la page Tor affichée prend le clavier dès que la nôtre passe devant.
+    await taper(WINDOWS ? "^Naviguateur : Tor" : "^Naviguateur$", "alt+Left");
+    await jusqua("page Tor du dessus fermée", async () => (await adresses(tor)).join() === "http://exemple.example/depart");
+    assert.equal(await direct.evaluer("window.marque"), 1, "la page en direct n'a pas été rechargée");
+    await attendre(1000);
+    await taper("^Naviguateur$", "alt+Left");
+    await jusqua("page en direct fermée", async () => (await s.pages()).length === 0);
+    assert.equal(await depart.evaluer("window.marque"), 1, "la page Tor n'a pas été rechargée");
+
+    // Fermer l'onglet ferme aussi la page qu'il recouvre : la fenêtre n'a plus rien.
+    await cliquerLien(depart);
+    const { id } = await jusqua("de nouveau en direct", async () => (await s.pages()).find((c) => c.url === `${SITE}/direct`));
+    await attendre(1000);
+    await fetch(`http://127.0.0.1:${s.port}/json/close/${id}`);
+    const fin = await Promise.race([s.processus.fini, attendre(DELAI)]);
+    assert.deepEqual(fin, { code: 0, signal: null });
+  });
+
   auClavier("un onglet Tor retrouvé d'un clic reprend le clavier", async ({ DISPLAY, taper, cliquer }) => {
     const portTor = await portLibre();
     const s = await Session.ouvrir(premier, temporaire(), `${SITE}/comptes`, undefined, {
@@ -748,7 +810,7 @@ if (premier === "--refus") {
     await attendre(2000);
 
     // Le bouton « groupes » suit l'onglet. Les trois points sont ensuite au bout de la puce, à gauche.
-    await cliquer(385, 22, "Down", "Return", "=Voyage", "Return");
+    await cliquer(298, 22, "Down", "Return", "=Voyage", "Return");
     await cliquer(75, 22, "Down", "Down", "Return");
     await s.page("naviguateur://hub/");
     await taper("Naviguateur", "ctrl+l", `=${SITE}/comptes`, "Return");

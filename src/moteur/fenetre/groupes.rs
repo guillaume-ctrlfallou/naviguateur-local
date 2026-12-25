@@ -154,7 +154,11 @@ fn modifier(id: i32, changer: impl FnOnce(&mut Groupe)) {
 fn nommer(id: i32) {
     let trouve = ETAT.with_borrow(|e| {
         let groupe = e.groupes.trouver(Some(id))?;
-        let nombre = e.onglets.iter().filter(|o| o.groupe == Some(id)).count();
+        let nombre = e
+            .onglets
+            .iter()
+            .filter(|o| o.groupe == Some(id) && !o.cache)
+            .count();
         Some((
             groupe.poignees.clone(),
             groupe.nom.clone(),
@@ -195,6 +199,16 @@ pub fn ranger(ui: &Interface) {
 /// Remet les contrôles de la barre dans l'ordre des onglets.
 pub fn replacer(ui: &Interface) {
     let (vues, vides) = ETAT.with_borrow_mut(|e| {
+        // Un onglet caché suit celui qui le recouvre.
+        for i in 0..e.onglets.len() {
+            let mut haut = i;
+            while !e.onglets[i].cache
+                && let Some(bas) = e.onglets[haut].dessous.and_then(|cle| e.place(cle))
+            {
+                e.onglets[bas].groupe = e.onglets[i].groupe;
+                haut = bas;
+            }
+        }
         let groupes: Vec<_> = e.onglets.iter().map(|o| o.groupe).collect();
         // Un groupe est à la place de son premier onglet.
         let place = |i: usize| {
@@ -222,7 +236,7 @@ pub fn replacer(ui: &Interface) {
                 vues.push((View::from(&groupe.poignees.puce), true));
             }
             dernier = onglet.groupe;
-            let visible = !e.groupes.cache(onglet.groupe);
+            let visible = e.dans_la_barre(onglet);
             vues.push((View::from(&onglet.cadre), visible));
         }
         (vues, vides)
@@ -272,8 +286,7 @@ fn basculer(id: i32) {
 /// Affiche un onglet visible hors de ce groupe : le plus proche, sinon un nouveau.
 fn quitter(id: i32) {
     let voisin = ETAT.with_borrow(|e| {
-        let libre =
-            |i: &usize| e.onglets[*i].groupe != Some(id) && !e.groupes.cache(e.onglets[*i].groupe);
+        let libre = |i: &usize| e.onglets[*i].groupe != Some(id) && e.dans_la_barre(&e.onglets[*i]);
         (0..e.onglets.len())
             .filter(libre)
             .min_by_key(|i| i.abs_diff(e.actif))
@@ -446,16 +459,18 @@ wrap_menu_model_delegate! {
                 }
                 FERMER => {
                     let (tous, numeros) = ETAT.with_borrow(|e| {
-                        let dedans = e.onglets.iter().filter(|o| o.groupe == Some(self.id));
+                        // Les onglets cachés se ferment avec celui qui les recouvre.
+                        let visibles = || e.onglets.iter().filter(|o| !o.cache);
+                        let dedans = visibles().filter(|o| o.groupe == Some(self.id));
                         let numeros: Vec<_> = dedans.map(|o| (o.numero, o.distant())).collect();
-                        (numeros.len() == e.onglets.len(), numeros)
+                        (numeros.len() == visibles().count(), numeros)
                     });
                     // Sans autre onglet, la fenêtre se fermerait avec eux.
                     if tous {
                         nouvel_onglet(Contexte::principal(), None, String::new());
                     }
                     for (numero, distant) in numeros {
-                        fermer_onglet(numero, distant);
+                        fermer_onglet(numero, distant, false);
                     }
                 }
                 _ => {}

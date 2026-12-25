@@ -7,10 +7,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
-import net from "node:net";
 import path from "node:path";
 import { setTimeout as attendre } from "node:timers/promises";
-import { Session, executer, jusqua, portLibre, temporaire } from "./outils.mjs";
+import { Session, cliquer, executer, jusqua, portLibre, proxy, temporaire } from "./outils.mjs";
 
 const [mode, dossier] = process.argv.slice(2);
 const essais = [];
@@ -77,42 +76,6 @@ const site = http.createServer((req, res) => {
 });
 await new Promise((ok) => site.listen(0, "127.0.0.1", ok));
 
-/** Proxy SOCKS5 qui envoie tout vers `site`. `demandes` : « type hôte:port ». */
-async function proxy() {
-  const demandes = [];
-  const ouvertes = new Set();
-  const s = net.createServer((c) => {
-    ouvertes.add(c);
-    c.on("error", () => {}).on("close", () => ouvertes.delete(c));
-    c.once("data", () => {
-      c.write(Buffer.from([5, 0]));
-      c.once("data", (d) => {
-        const nom = d[3] === 3;
-        const hote = nom ? d.subarray(5, 5 + d[4]).toString() : d[3] === 1 ? [...d.subarray(4, 8)].join(".") : "ipv6";
-        const port = d.readUInt16BE(d.length - 2);
-        demandes.push(`${nom ? "nom" : "ip"} ${hote}:${port}`);
-        const vers = net.connect(site.address().port, "127.0.0.1", () => {
-          c.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0]));
-          c.pipe(vers).pipe(c);
-        });
-        vers.on("error", () => c.destroy());
-        c.on("close", () => vers.destroy());
-      });
-    });
-  });
-  await new Promise((ok) => s.listen(0, "127.0.0.1", ok));
-  return { port: s.address().port, demandes, couper: () => (s.close(), ouvertes.forEach((c) => c.destroy())) };
-}
-
-/** Clic réel : seul un geste de l'utilisateur compte comme un clic. */
-async function cliquer(page) {
-  await page.evaluer("document.getElementById('lien').style = 'position:fixed;inset:0;z-index:9'; 0");
-  await page.evaluer("new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => ok(0))))");
-  for (const type of ["mousePressed", "mouseReleased"]) {
-    await page.envoyer("Input.dispatchMouseEvent", { type, x: 50, y: 50, button: "left", clickCount: 1 });
-  }
-}
-
 function regler(donnees, texte) {
   fs.writeFileSync(path.join(donnees, "reglages.txt"), texte);
 }
@@ -128,7 +91,7 @@ if (mode === "temoin") {
 } else if (mode === "tor") {
   essai("une page piégée ne joint rien sans le proxy", async () => {
     const donnees = temporaire();
-    const p = await proxy();
+    const p = await proxy(site.address().port);
     // localhost : contexte sécurisé, donc service workers. Il passe lui aussi par le proxy.
     const s = await Session.ouvrirTor(dossier, donnees, p.port, "http://localhost:8000/piege");
     const page = await s.page("http://localhost:8000/piege");
@@ -156,7 +119,7 @@ if (mode === "temoin") {
   });
 
   essai("un traqueur est bloqué par toutes les voies, service worker compris", async () => {
-    const p = await proxy();
+    const p = await proxy(site.address().port);
     const s = await Session.ouvrirTor(dossier, temporaire(), p.port, "http://localhost:8000/pistee");
     for (const hote of ["innocent", "fin"]) {
       await jusqua(`${hote} demandé`, () => p.demandes.includes(`nom ${hote}.example:80`));
@@ -168,7 +131,7 @@ if (mode === "temoin") {
   });
 
   essai("Tor coupé en pleine navigation : une erreur, rien en direct", async () => {
-    const p = await proxy();
+    const p = await proxy(site.address().port);
     const s = await Session.ouvrirTor(dossier, temporaire(), p.port, "http://localhost:8000/debut");
     const page = await s.page("http://localhost:8000/debut");
     p.couper();
@@ -197,7 +160,8 @@ if (mode === "temoin") {
 } else {
   essai("clic vers YouTube : question, Comptes ou Tor selon le réglage, sans cookie ni source", async () => {
     const donnees = temporaire();
-    const p = await proxy();
+    regler(donnees, "passage=demander\n");
+    const p = await proxy(site.address().port);
     const portComptes = await portLibre();
     const s = await Session.ouvrirTor(dossier, donnees, p.port, "http://localhost:8000/pose", {
       NAVIGUATEUR_PORT_ESSAIS: String(portComptes),
@@ -235,7 +199,7 @@ if (mode === "temoin") {
 
   essai("une adresse venue d'un autre programme s'ouvre sous Tor, à la place de l'accueil", async () => {
     const donnees = temporaire();
-    const p = await proxy();
+    const p = await proxy(site.address().port);
     const portTor = await portLibre();
     const comptes = await Session.ouvrir(dossier, donnees, "http://dehors.example/pose", undefined, {
       NAVIGUATEUR_ESSAI_SOCKS: String(p.port),
@@ -252,7 +216,7 @@ if (mode === "temoin") {
 
   essai("un lien de Comptes vers un site signalé part sous Tor avant l'avertissement", async () => {
     const donnees = temporaire();
-    const p = await proxy();
+    const p = await proxy(site.address().port);
     const base = `http://127.0.0.1:${site.address().port}`;
     regler(donnees, "bascule=demander\nautorise=127.0.0.1\n");
     const portTor = await portLibre();
@@ -274,7 +238,7 @@ if (mode === "temoin") {
 
   essai("un lien qui sort de Comptes s'ouvre sous Tor", async () => {
     const donnees = temporaire();
-    const p = await proxy();
+    const p = await proxy(site.address().port);
     // Un site autorisé dans Comptes joue le rôle du service : aucun vrai compte n'est nécessaire.
     regler(donnees, "bascule=demander\nautorise=127.0.0.1\n");
     const portTor = await portLibre();
@@ -303,19 +267,25 @@ if (mode === "temoin") {
     );
     assert(!p.demandes.some((d) => d.includes("youtube.com")), "YouTube n'a jamais été demandé à Tor");
 
-    // Fermer le dernier onglet Tor laisse les autres, puis un lien relance une instance neuve.
-    for (const cible of await tor.pages()) await fetch(`http://127.0.0.1:${portTor}/json/close/${cible.id}`);
-    const arrete = () => tor.pages().then(() => false, () => true);
-    await jusqua("arrêt de l'instance Tor", arrete);
-    // Une page en arrière-plan ne dessine plus : on ferme YouTube pour revenir au service.
+    // La page Tor a pris la place du service, et YouTube la sienne : fermer YouTube ferme la pile.
     const youtube = (await comptes.pages()).find((c) => c.url.includes("youtube.com"));
     await fetch(`http://127.0.0.1:${comptes.port}/json/close/${youtube.id}`);
-    await cliquer(page);
-    await tor.page("http://localhost:8000/sortie");
+    assert.deepEqual(await Promise.race([comptes.processus.fini, attendre(30_000)]), { code: 0, signal: null });
+    const arrete = () => tor.pages().then(() => false, () => true);
+    await jusqua("arrêt de l'instance Tor", arrete);
+  });
 
-    // Tuer la fenêtre commune ne laisse pas d'instance Tor derrière elle.
+  essai("tuer la fenêtre commune ne laisse pas d'instance Tor", async () => {
+    const p = await proxy(site.address().port);
+    const portTor = await portLibre();
+    const comptes = await Session.ouvrir(dossier, temporaire(), "http://dehors.example/pose", undefined, {
+      NAVIGUATEUR_ESSAI_SOCKS: String(p.port),
+      NAVIGUATEUR_PORT_ESSAIS_TOR: String(portTor),
+    });
+    const tor = Object.assign(new Session(), { port: portTor });
+    await tor.page("http://dehors.example/pose");
     comptes.processus.kill("SIGKILL");
-    await jusqua("fin de l'instance Tor orpheline", arrete);
+    await jusqua("fin de l'instance Tor orpheline", () => tor.pages().then(() => false, () => true));
   });
 }
 
