@@ -259,6 +259,68 @@ if (premier === "--refus") {
     await s.quitter();
   });
 
+  // L'extension est installée par le port de débogage : la boutique n'est pas joignable partout.
+  const installer = async (s) => {
+    const adresse = (chemin) => `http://127.0.0.1:${s.port}/json/${chemin}`;
+    const moteur = await relier(await (await fetch(adresse("version"))).json());
+    // Une copie : Chromium y écrit ses règles compilées.
+    const copie = temporaire();
+    fs.cpSync(path.join(import.meta.dirname, "extension"), copie, { recursive: true });
+    await moteur.envoyer("Extensions.loadUnpacked", { path: copie });
+    moteur.fermer();
+    const cibles = async () => (await fetch(adresse("list"))).json();
+    const service = await jusqua("extension lancée", async () => (await cibles()).find((c) => c.url.endsWith("/service.js")));
+    return { cibles, service: await relier(service) };
+  };
+  const touchee = (page) => page.evaluer("document.documentElement.dataset.extension === 'oui'");
+  const interdit = (page) => page.evaluer("fetch('/interdit').then(() => false, () => true)");
+
+  essai("une extension agit dans Comptes, mais ni dans Éphémère, ni sous Tor, ni sur les pages internes", async () => {
+    const donnees = temporaire();
+    const s = await Session.ouvrir(premier, donnees, undefined, `${SITE}/ephemere`);
+    const { service } = await installer(s);
+    await lancer(premier, [`--donnees=${donnees}`, `${SITE}/comptes`]).fini;
+    const comptes = await s.page(`${SITE}/comptes`);
+    assert.deepEqual([await touchee(comptes), await interdit(comptes)], [true, true]);
+    const ephemere = await s.page(`${SITE}/ephemere`);
+    await ephemere.evaluer("location.reload(); 0");
+    await attendre(1000);
+    assert.deepEqual([await touchee(ephemere), await interdit(ephemere)], [false, false]);
+
+    const p = await proxy(serveur.address().port);
+    const tor = await Session.ouvrirTor(premier, donnees, p.port, "http://exemple.example/");
+    const cachee = await tor.page("http://exemple.example/");
+    assert.deepEqual([await touchee(cachee), await interdit(cachee)], [false, false]);
+    tor.processus.kill();
+
+    // Ce qu'une extension voit : les pages de Comptes, sans pouvoir lire le hub ni le coffre.
+    const vues = JSON.parse(
+      await service.evaluer(`(async () => {
+        const cibles = (await chrome.debugger.getTargets()).filter((c) => c.type === "page");
+        const lire = (cible) => chrome.debugger.attach(cible, "1.3").then(() => "lue", (e) => e.message);
+        return JSON.stringify(await Promise.all(cibles.map(async (c) => [c.url, await lire({ targetId: c.id })])));
+      })()`),
+    );
+    const hub = vues.find(([url]) => url.startsWith("naviguateur://hub/"));
+    assert.match(hub[1], /^Cannot/, JSON.stringify(vues));
+    assert(!vues.some(([url]) => url.includes("/ephemere") || url.includes("exemple.example")), JSON.stringify(vues));
+    s.processus.kill();
+  });
+
+  essai("une fenêtre demandée par une extension devient un de nos onglets", async () => {
+    const s = await Session.ouvrir(premier, temporaire(), `${SITE}/comptes`);
+    await s.page(`${SITE}/comptes`);
+    const { cibles, service } = await installer(s);
+    await service.evaluer(`chrome.windows.create({ url: "${SITE}/demandee" }).then(() => 0)`);
+    await s.page(`${SITE}/demandee`);
+    await service.evaluer("chrome.windows.create({}).then(() => 0)").catch(() => {});
+    await attendre(1000);
+    const restes = (await cibles()).filter((c) => c.type !== "service_worker").map((c) => c.url);
+    assert.deepEqual(restes.sort(), [`${SITE}/comptes`, `${SITE}/demandee`]);
+    service.fermer();
+    await s.quitter();
+  });
+
   essai("un site signalé est arrêté, et s'ouvre seulement si l'utilisateur insiste", async () => {
     // Chromium résout tout `*.localhost` vers cette machine.
     const PIEGE = SITE.replace("127.0.0.1", "faux.piege.localhost");
@@ -393,13 +455,12 @@ if (premier === "--refus") {
 
   essai("deux profils ne partagent rien, et un profil ouvert ne s'efface pas", async () => {
     const donnees = temporaire();
-    const principal = await Session.ouvrir(premier, donnees, `${SITE}/pose`);
+    const principal = await Session.ouvrir(premier, donnees);
+    const hub = await principal.page("naviguateur://hub/");
+    await lancer(premier, [`--donnees=${donnees}`, `${SITE}/pose`]).fini;
     await principal.page(SITE);
-    const profils = async () => {
-      await fetch(`http://127.0.0.1:${principal.port}/json/new?naviguateur://profils/`, { method: "PUT" });
-      return principal.page("naviguateur://profils/");
-    };
-    let page = await profils();
+    await hub.evaluer("location.href = 'naviguateur://profils/'; 0");
+    let page = await principal.page("naviguateur://profils/");
     await page.evaluer("nom.value = 'Travail'; document.querySelector('[value=creer]').click()");
     const dossier = path.join(donnees, "profils", "1");
     await jusqua("création du profil", () => fs.existsSync(path.join(dossier, "nom.txt")));
@@ -689,6 +750,18 @@ if (premier === "--refus") {
     await cliquer(298, 22, "Escape", "=suite");
     assert.equal(await page.evaluer("document.querySelector('input').value"), "suite");
     await s.quitter();
+  });
+
+  auClavier("la petite fenêtre d'une extension connaît l'onglet affiché", async ({ DISPLAY, cliquer }) => {
+    const s = await Session.ouvrir(premier, temporaire(), `${SITE}/comptes`, undefined, { DISPLAY });
+    await s.page(`${SITE}/comptes`);
+    const { cibles, service } = await installer(s);
+    service.fermer();
+    await attendre(1000);
+    // Le bouton est à droite, et l'écran de la CI Windows n'a que 1024 points de large.
+    await cliquer(WINDOWS ? 914 : 1097, 70, "Down", "Return");
+    await jusqua("petite fenêtre", async () => (await cibles()).some((c) => c.url.endsWith("/popup.html") && c.title === `${SITE}/comptes`));
+    s.processus.kill();
   });
 
   auClavier("un onglet réveillé retrouve sa position, « Retour » et « Suivant »", async ({ DISPLAY, taper }) => {

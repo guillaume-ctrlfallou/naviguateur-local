@@ -20,20 +20,12 @@ const SCRIPT: &str = "(() => {
   } }.get;
 })()";
 
-wrap_render_process_handler! {
-    pub struct ProcessusPages;
-
-    impl RenderProcessHandler {
-        // Avant tout script de la page, dans chaque cadre.
-        fn on_context_created(
-            &self,
-            _navigateur: Option<&mut Browser>,
-            _cadre: Option<&mut Frame>,
-            contexte: Option<&mut V8Context>,
-        ) {
-            if let Some(contexte) = contexte {
-                contexte.eval(Some(&SCRIPT.into()), None, 0, Some(&mut None), Some(&mut None));
-            }
-        }
-    }
+pub fn contexte_cree(contexte: &V8Context) {
+    contexte.eval(
+        Some(&SCRIPT.into()),
+        None,
+        0,
+        Some(&mut None),
+        Some(&mut None),
+    );
 }

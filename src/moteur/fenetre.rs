@@ -16,10 +16,11 @@ use super::{
     clients::{ClientOnglet, telecharger_icone},
     coffre, donnees,
     donnees::PagesInternes,
-    telechargements, veille,
+    extensions, telechargements, veille,
 };
 use crate::adresse::{self, nettoyer};
 use crate::bascule::{self, Decision};
+use crate::extensions::Extension;
 use crate::reglages::{self, Bascule, Reglages};
 use crate::video;
 use cef::*;
@@ -132,6 +133,8 @@ struct Interface {
     espace: LabelButton,
     adresse: Textfield,
     favori: LabelButton,
+    /// Absent de la barre tant qu'aucune extension n'est installée.
+    extensions: LabelButton,
     regler: LabelButton,
     menu: LabelButton,
     recherche: Panel,
@@ -264,9 +267,13 @@ enum Action {
     Minimiser,
     Maximiser,
     FermerFenetre,
+    /// Écran de Chromium qui règle les extensions.
+    Extensions,
+    /// Menu des extensions installées.
+    MenuExtensions,
 }
 
-const TOUTES: [Action; 44] = [
+const TOUTES: [Action; 46] = [
     Action::NouvelOnglet,
     Action::NouvelEphemere,
     Action::FermerOnglet,
@@ -311,6 +318,8 @@ const TOUTES: [Action; 44] = [
     Action::Minimiser,
     Action::Maximiser,
     Action::FermerFenetre,
+    Action::Extensions,
+    Action::MenuExtensions,
 ];
 
 /// (action, touche Windows, maj, ctrl, alt). L'indice sert d'identifiant de commande.
@@ -511,7 +520,7 @@ fn marquer_dernier(changer: impl FnOnce(&mut Onglet)) {
 }
 
 /// Même stockage que le contexte global, qui n'accepte pas de filtre lui-même.
-fn contexte_comptes() -> Option<RequestContext> {
+pub fn contexte_comptes() -> Option<RequestContext> {
     if let Some(existant) = ETAT.with_borrow(|e| e.comptes.clone()) {
         return Some(existant);
     }
@@ -1716,6 +1725,7 @@ fn de_la_fenetre(action: Action) -> bool {
             | RemplirMotDePasse
             | Reglages
             | Assistant
+            | Extensions
     )
 }
 
@@ -1873,6 +1883,8 @@ fn agir(action: Action) {
         Action::Profils => page_interne("profils"),
         Action::Reglages => page_interne("reglages"),
         Action::MenuReglages => ouvrir_menu_reglages(),
+        Action::Extensions => extensions::gerer(),
+        Action::MenuExtensions => ouvrir_menu_extensions(),
         Action::Groupes => groupes::ouvrir_menu(),
         Action::FinGroupe => {
             groupes::finir_edition();
@@ -2061,6 +2073,7 @@ fn ouvrir_menu_reglages() {
         ("Historique", Action::Historique),
         ("Téléchargements", Action::Telechargements),
         ("Mots de passe (expérimental)", Action::MotsDePasse),
+        ("Extensions", Action::Extensions),
         ("Profils", Action::Profils),
         ("Claude", Action::Assistant),
     ] {
@@ -2069,6 +2082,83 @@ fn ouvrir_menu_reglages() {
     menu.add_separator();
     ajouter_au_menu(&menu, "Tous les réglages", Action::Reglages);
     deplier_menu(&ui, menu, &View::from(&ui.regler), true);
+}
+
+/// Les extensions installées, chacune avec sa petite fenêtre.
+fn ouvrir_menu_extensions() {
+    let Some(ui) = interface() else { return };
+    let liste = extensions::a_montrer();
+    let Some(menu) = habillage::menu(&mut MenuExtensions::new(liste.clone())) else {
+        return;
+    };
+    for (rang, extension) in liste.iter().enumerate() {
+        menu.add_item(
+            rang as i32 + 1,
+            Some(&nettoyer(&extension.nom, 60).as_str().into()),
+        );
+    }
+    menu.add_separator();
+    menu.add_item(liste.len() as i32 + 1, Some(&"Gérer les extensions".into()));
+    deplier_menu(&ui, menu, &View::from(&ui.extensions), true);
+}
+
+wrap_menu_model_delegate! {
+    struct MenuExtensions {
+        liste: Vec<Extension>,
+    }
+
+    impl MenuModelDelegate {
+        fn execute_command(
+            &self,
+            _menu: Option<&mut MenuModel>,
+            commande: i32,
+            _drapeaux: EventFlags,
+        ) {
+            match self.liste.get(commande as usize - 1) {
+                Some(extension) => montrer_extension(extension),
+                None => extensions::gerer(),
+            }
+        }
+
+        fn menu_closed(&self, _menu: Option<&mut MenuModel>) {
+            menu_ferme();
+        }
+    }
+}
+
+fn montrer_extension(extension: &Extension) {
+    let Some(ui) = interface() else { return };
+    let direct = ETAT.with_borrow(|e| {
+        let onglet = e.onglets.get(e.actif);
+        onglet.is_some_and(|o| o.contexte == Contexte::Comptes && o.edge.is_none())
+    });
+    if !direct {
+        return statut("Les extensions ne marchent que dans les onglets en connexion directe.");
+    }
+    let cadre = ui.extensions.bounds_in_screen();
+    let ancre = Point {
+        x: cadre.x + cadre.width,
+        y: cadre.y + cadre.height + 4,
+    };
+    extensions::montrer(&extension.popup, ancre);
+}
+
+/// Montre le bouton des extensions s'il y en a.
+pub fn extensions_changees() {
+    if let Some(ui) = interface()
+        && instance().espace == Espace::Comptes
+    {
+        let presentes = !extensions::a_montrer().is_empty();
+        ui.extensions.set_visible(presentes as i32);
+        ui.barre_outils.layout();
+    }
+}
+
+/// Page d'une extension, comme ses réglages : seul l'espace Comptes a des extensions.
+pub fn page_d_extension(url: &str) {
+    if instance().espace == Espace::Comptes {
+        nouvel_onglet(Contexte::Comptes, Some(url.into()), String::new());
+    }
 }
 
 fn ajouter_au_menu(menu: &MenuModel, nom: &str, action: Action) {
@@ -3424,6 +3514,8 @@ fn construire(fenetre: &Window) -> Option<Interface> {
         "Recharger la page (F5)",
         Action::Recharger,
     )?;
+    let extensions = outil(Icone::Piece, "Extensions", Action::MenuExtensions)?;
+    extensions.set_visible(0);
     let regler = outil(
         Icone::Reglages,
         "Réglages, historique et autres pages",
@@ -3530,7 +3622,7 @@ fn construire(fenetre: &Window) -> Option<Interface> {
         bouton.set_font_list(Some(&police(false, 13)));
         h.texte(bouton, barre, Teinte::Encre);
     }
-    for bouton in [&reglage, &autre, &regler, &menu] {
+    for bouton in [&reglage, &autre, &extensions, &regler, &menu] {
         barre_outils.add_child_view(Some(&mut View::from(bouton)));
     }
 
@@ -3767,6 +3859,7 @@ fn construire(fenetre: &Window) -> Option<Interface> {
         espace,
         adresse,
         favori,
+        extensions,
         regler,
         menu,
         recherche,
@@ -3902,6 +3995,7 @@ wrap_window_delegate! {
             drop(ancien);
             coffre::arreter();
             permissions::arreter();
+            extensions::arreter();
             telechargements::arreter();
             veille::arreter();
             greffe::arreter();
