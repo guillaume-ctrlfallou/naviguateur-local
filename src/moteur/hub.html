@@ -2,55 +2,45 @@
 <html lang="fr">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; base-uri 'none'">
 <title>Hub</title>
 <style>/*commun*/
-  main { max-width: 54rem; margin: 0 auto; padding-top: 1.5rem; }
-  h1 { font-size: 2rem; margin-bottom: .375rem; }
-  .entete { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; margin-bottom: 1.25rem; }
-  .entete div { flex: 1 1 18rem; }
-  .entete p { margin: 0; color: var(--mut); font-size: .9375rem; }
-  .entete .bouton { background: var(--card); color: var(--txt); }
-  .tuiles, .pastilles { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .75rem; }
-  .tuiles li { flex: 1 1 7.25rem; }
-  .tuiles a { display: flex; flex-direction: column; justify-content: space-between; gap: 1.5rem; min-height: 7rem; padding: 1rem; border: 1px solid transparent; border-radius: 1.125rem; background: var(--card); color: var(--txt); text-decoration: none; font-weight: 600; }
-  .tuiles svg { width: 1.75rem; height: 1.75rem; color: var(--dir); }
-  .pastilles li { max-width: 100%; }
-  .pastilles a { display: flex; align-items: center; gap: .625rem; min-height: 2.75rem; padding: .375rem 1rem .375rem .75rem; border: 1px solid transparent; border-radius: .875rem; background: var(--card); color: var(--txt); text-decoration: none; font-size: .875rem; }
-  .pastilles svg { color: var(--mut); }
-  .tuiles a:hover, .pastilles a:hover { box-shadow: inset 0 0 0 1px var(--txt); }
-  .panneau { display: flex; flex-wrap: wrap; align-items: center; gap: 1.5rem; margin-top: 2.5rem; padding: 1.5rem; border: 1px solid transparent; border-radius: 1.375rem; background: var(--torS); }
-  .panneau .trajet { width: 6.5rem; height: 2.75rem; }
-  .panneau div { flex: 1 1 17rem; }
-  .panneau h2 { margin: 0 0 .25rem; }
-  .panneau p { margin: 0; font-size: .875rem; }
-  nav { flex-direction: row; flex-wrap: wrap; margin-top: 2.5rem; }
+  main { max-width: 62rem; margin: 0 auto; }
+  .centre { position: relative; display: grid; align-content: center; height: 17rem; margin-bottom: 1.5rem; }
+  .centre > svg { position: absolute; inset: 0; width: 100%; height: 100%; color: var(--torS); }
+  .centre p { position: relative; margin: .75rem auto 0; padding: 0 .75rem; border-radius: .75rem; background: var(--page); color: var(--mut); font-size: .875rem; text-align: center; }
+  .vide { margin: 0 auto 1.5rem; max-width: 34rem; color: var(--mut); text-align: center; }
+  .sites { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: .75rem; }
+  .sites li { position: relative; width: 9rem; }
+  .sites li > a, .ajout { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .75rem; width: 100%; height: 8.5rem; padding: .75rem; border: 1px solid var(--line); border-radius: .75rem; background: var(--card); color: var(--txt); font-size: .875rem; font-weight: 400; line-height: 1.3; text-align: center; text-decoration: none; }
+  .ajout { border-style: dashed; background: none; color: var(--mut); }
+  .sites li > a:hover, .sites li > a:focus-visible, .ajout:enabled:hover, .ajout:focus-visible { border-color: var(--dir); color: var(--txt); box-shadow: none; }
+  .sites li > a > span:last-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .vignette { flex: none; display: grid; place-items: center; width: 3rem; height: 3rem; border-radius: .625rem; font-size: 1.375rem; font-weight: 600; }
+  img.vignette { padding: .5rem; background: var(--hover); object-fit: contain; }
+  .c0 { background: #1F5F7A; } .c1 { background: #2A6647; } .c2 { background: #7A4A1F; }
+  .c3 { background: #7A2F5C; } .c4 { background: #3B5296; } .c5 { background: #5A5F1E; }
+  .plus { position: absolute; top: .25rem; right: .25rem; min-height: 0; width: 2rem; height: 2rem; padding: 0; background: none; color: var(--mut); line-height: 1; }
+  .plus:enabled:hover { background: var(--hover); color: var(--txt); box-shadow: none; }
+  .fiche { width: min(27rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow: auto; padding: 1.25rem; border: 1px solid var(--line); border-radius: .75rem; background: var(--page); color: var(--txt); }
+  .fiche::backdrop { background: rgb(0 0 0 / .6); }
+  .fiche h3 { margin: 0 0 1rem; font-size: 1.125rem; }
+  .fiche form { display: grid; gap: 1rem; }
+  .fiche form > label { display: grid; gap: .25rem; font-size: .875rem; font-weight: 600; }
+  .fiche input { font-weight: 400; }
+  .fiche legend { margin: 0 0 .5rem; font-size: .875rem; }
+  .fiche .choix { padding: .625rem .875rem; border-radius: .75rem; }
+  .fiche [value=enregistrer] { margin: 0; }
+  .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+  .actions + .actions { padding-top: 1rem; border-top: 1px solid var(--line); }
 </style>
 <main>
-<div class="entete">
-  <div><h1>Vos services</h1>
-  <p>Connexion directe. « Connecter Google » ouvre la vraie page de Google : le navigateur garde la session sur ce PC, jamais votre mot de passe.</p></div>
-  <a class="bouton" href="https://accounts.google.com/">Connecter Google</a>
+<h1 class="cache">Nouvel onglet</h1>
+<div class="centre">
+<svg aria-hidden="true" viewBox="0 0 960 272" preserveAspectRatio="xMidYMid slice" fill="currentColor"><path d="M30 110L190 226 330 40 480 236 640 36 790 214 930 96" fill="none" stroke="currentColor" stroke-width="5"/><circle cx="30" cy="110" r="13"/><circle cx="190" cy="226" r="13"/><circle cx="330" cy="40" r="13"/><circle cx="480" cy="236" r="13"/><circle cx="640" cy="36" r="13"/><circle cx="790" cy="214" r="13"/><circle cx="930" cy="96" r="13"/></svg>
+<!--recherche-->
+<p>Vos recherches passent par Tor. « + Direct », dans la barre d'onglets, reste en connexion directe.</p>
 </div>
-<ul class="tuiles">
-  <li><a href="https://www.youtube.com/"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5.500h14v9H3zM8.500 8v4l3.500-2z"/></svg>YouTube</a>
-  <li><a href="https://mail.google.com/"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h14v10H3zM3 6l7 5 7-5"/></svg>Gmail</a>
-  <li><a href="https://drive.google.com/"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h5l2 2h7v8H3z"/></svg>Drive</a>
-  <li><a href="https://docs.google.com/document/"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h7l3 3v11H5zM8 9h4M8 12h4"/></svg>Docs</a>
-  <li><a href="https://calendar.google.com/"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h12v11H4zM4 9h12M7 3v3M13 3v3"/></svg>Agenda</a>
-</ul>
-<section class="panneau">
-  <svg class="trajet tor" aria-hidden="true" viewBox="-1 0 40 17" fill="currentColor"><path d="M3 11L11 4 19 12 27 4 35 9" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="3" cy="11" r="2.6"/><circle cx="11" cy="4" r="2.6"/><circle cx="19" cy="12" r="2.6"/><circle cx="27" cy="4" r="2.6"/><circle cx="35" cy="9" r="2.6"/></svg>
-  <div><h2>Le reste passe par Tor</h2>
-  <p>Vos recherches et les adresses tapées ici partent sous Tor, comme un lien qui sort de ces services. Pour un site qui refuse Tor, comme une banque, ouvrez un onglet avec « + Direct » : ce qu'on y tape reste en connexion directe, et le site voit votre adresse IP.</p></div>
-</section>
-<!--favoris-->
-<nav aria-label="Pages du navigateur">
-<a href="naviguateur://favoris/"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3l2.1 4.400 4.800.6-3.500 3.300.9 4.800L10 13.800l-4.300 2.300.9-4.800-3.500-3.300 4.800-.6z"/></svg>Favoris</a>
-<a href="naviguateur://historique/"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14M10 6v4l3 2"/></svg>Historique</a>
-<a href="naviguateur://telechargements/"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3v9M6 9l4 4 4-4M4 16h12"/></svg>Téléchargements</a>
-<a href="naviguateur://profils/"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4a3 3 0 1 0 0 6 3 3 0 0 0 0-6M4 17c.5-3.500 3-5 6-5s5.500 1.500 6 5"/></svg>Profils</a>
-<a href="naviguateur://reglages/"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h8M15 6h2M3 14h2M9 14h8M13 4v4M7 12v4"/></svg>Réglages</a>
-</nav>
+<!--sites-->
 </main>
 </html>

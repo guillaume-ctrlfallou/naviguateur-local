@@ -230,6 +230,8 @@ wrap_app! {
                 toutes = format!("{FONCTIONS_COUPEES_TOR},{toutes}");
             }
             ligne.append_switch_with_value(Some(&nom), Some(&toutes.trim_end_matches(',').into()));
+            // Sans cela, le tour des menus suit le thème du système. Les sites voient aussi « sombre ».
+            ligne.append_switch(Some(&"force-dark-mode".into()));
             // Sous Wayland, la fenêtre commune passe par XWayland : voir greffe.rs.
             if cfg!(target_os = "linux") && greffe::possible() {
                 ligne.append_switch_with_value(Some(&"ozone-platform".into()), Some(&"x11".into()));

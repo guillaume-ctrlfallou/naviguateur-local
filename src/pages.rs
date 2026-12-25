@@ -16,7 +16,7 @@ use crate::coffre;
 use crate::maj::{self, Etat as Maj};
 use crate::profils;
 use crate::reglages::{self, Bascule};
-use crate::stockage::{Etat, Stockage};
+use crate::stockage::{Etat, Favori, Stockage};
 
 pub enum Reponse {
     Page(String),
@@ -40,11 +40,7 @@ pub static ACCES_ASSISTANT: AtomicBool = AtomicBool::new(false);
 
 /// Adresse, titre et tracé de l'icône (20x20).
 const PAGES: [(&str, &str, &str); 7] = [
-    (
-        "favoris",
-        "Favoris",
-        "M10 3l2.1 4.400 4.800.6-3.500 3.300.9 4.800L10 13.800l-4.300 2.300.9-4.800-3.500-3.300 4.800-.6z",
-    ),
+    ("hub", "Hub", "M3 9l7-6 7 6v8H3z"),
     (
         "historique",
         "Historique",
@@ -72,6 +68,7 @@ const PAGES: [(&str, &str, &str); 7] = [
     ),
     ("assistant", "Claude", "M4 4h12v9H9l-3 3v-3H4z"),
 ];
+const HUB: &str = "naviguateur://hub/";
 const PAR_PAGE: usize = 100;
 /// Choix, titre, explication et glyphe du trajet.
 const BASCULES: [(Bascule, &str, &str, &str); 3] = [
@@ -97,17 +94,14 @@ const BASCULES: [(Bascule, &str, &str, &str); 3] = [
 
 /// Commun à toutes les pages internes. Les bordures transparentes apparaissent en couleurs forcées.
 pub const STYLE: &str = "
-:root { color-scheme: light dark; font: 16px/1.5 'Segoe UI Variable', 'Segoe UI', Inter, system-ui, sans-serif;
-  --page: #F7F6FA; --card: #FFFFFF; --txt: #1D1A27; --mut: #575266; --line: #C6C1D3; --hover: #E6E2EE;
-  --tor: #5633C0; --torInk: #FFFFFF; --torS: #EEE7FF; --dir: #8A5200; }
-@media (prefers-color-scheme: dark) { :root {
-  --page: #211F2A; --card: #2E2B39; --txt: #F1EFF6; --mut: #B8B3C6; --line: #454154; --hover: #3A3746;
-  --tor: #C3AEFF; --torInk: #1E1238; --torS: #33274F; --dir: #F5BF5A; } }
+:root { color-scheme: dark; font: 16px/1.5 'Segoe UI Variable', 'Segoe UI', Inter, system-ui, sans-serif;
+  --page: #120E19; --card: #1C1626; --txt: #F5F2F9; --mut: #B0A7C0; --line: #3A2F4D; --hover: #3A2F4D;
+  --tor: #B99CFF; --torInk: #1A0F33; --torS: #2B1F4D; --dir: #FF4D6D; --dirInk: #22040C; --dirS: #35131F; }
 * { box-sizing: border-box; }
 body { margin: 0; padding: 2rem 1.5rem 3rem; background: var(--page); color: var(--txt); overflow-wrap: anywhere; }
 h1 { margin: 0 0 1rem; font-size: 1.75rem; line-height: 1.2; letter-spacing: -.02em; font-weight: 600; }
 h2, legend { margin: 2rem 0 .75rem; padding: 0; font-size: 1.125rem; font-weight: 600; }
-a { color: var(--tor); }
+a { color: var(--dir); }
 a:hover { color: var(--txt); }
 svg { flex: none; width: 1.25rem; height: 1.25rem; }
 small { display: block; color: var(--mut); font-size: .8125rem; }
@@ -129,20 +123,22 @@ pre { white-space: pre-wrap; padding: .75rem 1rem; border-radius: 1rem; backgrou
 form { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 input, button, select, .bouton { min-height: 2.5rem; padding: .375rem .875rem; border: 1px solid var(--mut); border-radius: .75rem; background: var(--page); color: var(--txt); font: inherit; font-size: .9375rem; }
 button, .bouton { border-color: transparent; background: var(--hover); font-weight: 600; cursor: pointer; }
-button:hover, .bouton:hover { box-shadow: inset 0 0 0 1px var(--txt); }
-button[value=enregistrer], button[value=creer], .bouton { background: var(--tor); color: var(--torInk); }
+button:disabled { opacity: .45; cursor: default; }
+button:enabled:hover, .bouton:hover { box-shadow: inset 0 0 0 1px var(--txt); }
+button[value=enregistrer], button[value=creer], .bouton { background: var(--dir); color: var(--dirInk); }
 button[value=enregistrer] { padding: .5rem 1.25rem; margin-top: 1rem; }
 .bouton { display: inline-flex; align-items: center; text-decoration: none; }
-.bouton:hover { color: var(--torInk); }
+.bouton:hover { color: var(--dirInk); }
 input[type=search], input[type=text] { flex: 1 1 12rem; min-width: 0; }
-input[type=radio] { flex: none; width: 1.125rem; height: 1.125rem; min-height: 0; margin: 0; padding: 0; accent-color: var(--tor); }
+input[type=radio] { flex: none; width: 1.125rem; height: 1.125rem; min-height: 0; margin: 0; padding: 0; accent-color: var(--dir); }
+::placeholder { color: var(--mut); opacity: 1; }
 summary { min-height: 2.5rem; padding: .5rem 0; cursor: pointer; }
 details, form[role=search] { margin: .5rem 0; }
 details form { margin-top: .5rem; }
 fieldset { flex-basis: 100%; min-width: 0; border: 0; padding: 0; margin: 0; display: grid; gap: .625rem; }
 fieldset + fieldset { margin-top: 1.5rem; }
 .choix { display: flex; align-items: center; gap: 1rem; padding: .875rem 1.125rem; border: 1px solid transparent; border-radius: 1rem; background: var(--card); font-weight: 600; cursor: pointer; }
-.choix:has(:checked) { box-shadow: inset 0 0 0 2px var(--txt); }
+.choix:has(:checked) { box-shadow: inset 0 0 0 2px var(--dir); }
 .choix small { margin-top: .125rem; font-weight: 400; }
 .trajet { width: 2.75rem; height: 1.25rem; text-align: center; font-size: 1.5rem; line-height: 1.25rem; }
 .dir { color: var(--dir); }
@@ -151,6 +147,9 @@ fieldset + fieldset { margin-top: 1.5rem; }
 select { max-width: 100%; min-width: 13rem; }
 :focus-visible { outline: 3px solid var(--txt); outline-offset: 2px; }
 .cache { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+form.barre { position: relative; width: 100%; max-width: 42rem; margin: 0 auto; }
+.barre input { flex: 1; width: 100%; min-height: 3.5rem; padding: 0 3.5rem 0 1.25rem; border-radius: 1.75rem; background: var(--card); font-size: 1rem; }
+.barre button { position: absolute; right: .375rem; display: grid; place-items: center; width: 2.75rem; height: 2.75rem; padding: 0; border-radius: 50%; }
 ";
 
 fn icone(trace: &str) -> String {
@@ -203,6 +202,9 @@ pub fn repondre(
             return Ok(Some(Reponse::Coffre(demande)));
         }
         let efface = agir(stockage, racine, page, corps)?;
+        if page == "hub" {
+            return Ok(Some(Reponse::Redirection(HUB.into())));
+        }
         let mut suite = Serializer::new(String::new());
         if !recherche.is_empty() {
             suite.append_pair("q", &recherche);
@@ -222,7 +224,10 @@ pub fn repondre(
             let jeton = stockage.jeton().into();
             return Ok(Some(Reponse::MotsDePasse { jeton }));
         }
-        "favoris" => favoris(stockage)?,
+        "hub" => {
+            let html = hub(Some(&stockage.favoris()?), stockage.jeton());
+            return Ok(Some(Reponse::Page(html)));
+        }
         "historique" => historique(stockage, &recherche, avant)?,
         "telechargements" => telechargements(stockage)?,
         "profils" => page_profils(racine),
@@ -243,10 +248,7 @@ fn habiller(page: &str, titre: &str, contenu: &str, jeton: &str) -> String {
         r#"<form method="post">"#,
         &format!(r#"<form method="post"><input type="hidden" name="jeton" value="{jeton}">"#),
     );
-    let mut liens = format!(
-        r#"<a href="naviguateur://hub/">{}Hub</a>"#,
-        icone("M3 9l7-6 7 6v8H3z")
-    );
+    let mut liens = String::new();
     for (nom, libelle, trace) in PAGES {
         let courant = if nom == page {
             r#" aria-current="page""#
@@ -332,12 +334,18 @@ fn agir(stockage: &Stockage, racine: &Path, page: &str, corps: &[u8]) -> rusqlit
     let action = champ("action").unwrap_or_default();
     let id: Option<i64> = champ("id").and_then(|v| v.parse().ok());
     match (page, &*action, id) {
-        ("favoris", "renommer", Some(id)) => {
-            if let Some(titre) = champ("titre") {
-                stockage.renommer_favori(id, titre.trim())?;
+        ("hub", "enregistrer", _) => {
+            if let Some(url) = champ("url").and_then(|u| adresse::site(&u)) {
+                let titre = nettoyer(champ("titre").unwrap_or_default().trim(), 200);
+                let tor = champ("tor").as_deref() != Some("0");
+                match id {
+                    Some(id) => stockage.modifier_favori(id, &url, &titre, tor)?,
+                    None => stockage.ajouter_favori(&url, &titre, tor)?,
+                }
             }
         }
-        ("favoris", "retirer", Some(id)) => stockage.retirer_favori(id)?,
+        ("hub", "avant" | "apres", Some(id)) => stockage.deplacer_favori(id, action == "avant")?,
+        ("hub", "retirer", Some(id)) => stockage.retirer_favori(id)?,
         ("historique", "oublier", Some(id)) => {
             stockage.oublier_visite(id)?;
         }
@@ -439,38 +447,106 @@ fn bouton(action: &str, id: i64, texte: &str, nom: &str) -> String {
     )
 }
 
-/// Les favoris à insérer dans la liste du hub.
-pub fn favoris_du_hub(stockage: &Stockage) -> rusqlite::Result<String> {
-    Ok(stockage
-        .favoris()?
-        .iter()
-        .filter(|f| adresse::externe(&f.url).is_some())
-        .map(|f| {
-            let texte = format!("{}{}", icone(PAGES[0].2), libelle(&f.titre, &f.url));
-            format!("<li>{}\n", lien(&f.url, &texte))
-        })
-        .collect())
+/// Page d'accueil d'un espace, avec sa barre de recherche. La fenêtre intercepte ce formulaire.
+pub fn accueil(modele: &str, adresse: &str) -> String {
+    let barre = format!(
+        r#"<form class="barre" role="search" method="get" action="{adresse}"><input type="search" name="q" aria-label="Rechercher ou saisir une adresse" placeholder="Rechercher ou saisir une adresse" autocomplete="off" autocapitalize="off" spellcheck="false" required><button aria-label="Rechercher">{}</button></form>"#,
+        icone("M9 3.500a5.500 5.500 0 1 0 0 11 5.500 5.500 0 0 0 0-11M13 13l4 4")
+    );
+    modele
+        .replace("/*commun*/", STYLE)
+        .replace("<!--recherche-->", &barre)
 }
 
-fn favoris(stockage: &Stockage) -> rusqlite::Result<String> {
-    let favoris = stockage.favoris()?;
-    if favoris.is_empty() {
-        return Ok("<p>Vous n'avez pas encore de favori. Les pages que vous ajoutez apparaîtront ici et sur le hub.</p>".into());
+/// `sites` : `None` si la base manque ou hors de l'espace Comptes.
+pub fn hub(sites: Option<&[Favori]>, jeton: &str) -> String {
+    let tableau = sites.map(|s| tableau_de_bord(s, jeton)).unwrap_or_default();
+    accueil(include_str!("moteur/hub.html"), HUB).replace("<!--sites-->", &tableau)
+}
+
+fn tableau_de_bord(sites: &[Favori], jeton: &str) -> String {
+    let mut html = String::from("<h2 class=\"cache\">Vos sites</h2>\n");
+    if sites.is_empty() {
+        html += "<p class=\"vide\">Ajoutez ici les sites que vous ouvrez souvent. L'étoile, à côté de l'adresse d'une page, les ajoute aussi.</p>\n";
     }
-    let mut html = String::from("<ul class=\"liste\">\n");
-    for f in favoris {
-        let nom = libelle(&f.titre, &f.url);
+    html += "<ul class=\"sites\">\n";
+    // Une base altérée sur le disque peut contenir autre chose qu'une adresse web.
+    let web = |f: &&Favori| adresse::externe(&f.url).is_some();
+    let sites: Vec<_> = sites.iter().filter(web).collect();
+    for (rang, f) in sites.iter().enumerate() {
         let id = f.id;
+        let hote = Url::parse(&f.url).ok();
+        let hote = hote.as_ref().and_then(Url::host_str).unwrap_or_default();
+        let hote = hote.trim_start_matches("www.");
+        let nom = libelle(&f.titre, hote);
         let _ = writeln!(
             html,
-            r#"<li><div>{}<small>{}</small><details><summary>Renommer<span class="cache"> {nom}</span></summary><form method="post"><input type="hidden" name="id" value="{id}"><label class="cache" for="t{id}">Nouveau nom de {nom}</label><input type="text" id="t{id}" name="titre" value="{}"><button name="action" value="renommer">Enregistrer</button></form></details></div>{}"#,
-            lien(&f.url, &nom),
-            libelle("", &f.url),
-            echapper(&nettoyer(&f.titre, 200)),
-            bouton("retirer", id, "Retirer", &nom),
+            r#"<li>{}<button class="plus" popovertarget="site{id}" aria-label="Modifier {nom}">⋯</button>{}"#,
+            lien(&f.url, &format!("{}<span>{nom}</span>", vignette(f, hote))),
+            fiche(Some(f), &nom, rang == 0, rang + 1 == sites.len(), jeton),
         );
     }
-    Ok(html + "</ul>\n")
+    let _ = writeln!(
+        html,
+        r#"<li><button class="ajout" popovertarget="ajout"><span class="vignette" aria-hidden="true">+</span>Ajouter un site</button>{}"#,
+        fiche(None, "", true, true, jeton)
+    );
+    html + "</ul>\n"
+}
+
+/// L'icône gardée, sinon la première lettre du nom sur une couleur propre au site.
+fn vignette(f: &Favori, hote: &str) -> String {
+    if let Some(png) = &f.icone {
+        let octets = png.iter().fold(String::new(), |mut octets, o| {
+            let _ = write!(octets, "%{o:02X}");
+            octets
+        });
+        return format!(r#"<img class="vignette" alt="" src="data:image/png,{octets}">"#);
+    }
+    let lettre = |texte: &str| texte.chars().find(|c| c.is_alphanumeric());
+    let lettre = lettre(&f.titre).or_else(|| lettre(hote)).unwrap_or('?');
+    let couleur = hote.bytes().map(usize::from).sum::<usize>() % 6;
+    format!(
+        r#"<span class="vignette c{couleur}" aria-hidden="true">{}</span>"#,
+        lettre.to_uppercase()
+    )
+}
+
+/// Formulaire d'ajout, ou de modification si le site existe. `nom` est déjà échappé.
+fn fiche(f: Option<&Favori>, nom: &str, premier: bool, dernier: bool, jeton: &str) -> String {
+    let (cle, titre, cache) = match f {
+        Some(f) => (
+            format!("site{}", f.id),
+            format!("Modifier {nom}"),
+            format!(r#"<input type="hidden" name="id" value="{}">"#, f.id),
+        ),
+        None => ("ajout".into(), "Ajouter un site".into(), String::new()),
+    };
+    let inactif = |oui| if oui { " disabled" } else { "" };
+    // Sans `formnovalidate`, une adresse à moitié corrigée empêcherait de déplacer ou de retirer.
+    let gestion = f.map_or(String::new(), |_| {
+        format!(
+            r#"<div class="actions"><button name="action" value="avant" formnovalidate{}>Déplacer avant</button><button name="action" value="apres" formnovalidate{}>Déplacer après</button><button name="action" value="retirer" formnovalidate>Retirer</button></div>"#,
+            inactif(premier),
+            inactif(dernier)
+        )
+    });
+    let coche = |oui| if oui { " checked" } else { "" };
+    let tor = f.is_none_or(|f| f.tor);
+    format!(
+        r#"<div class="fiche" id="{cle}" popover role="dialog" aria-labelledby="{cle}-titre"><h3 id="{cle}-titre">{titre}</h3>
+<form method="post" action="{HUB}"><input type="hidden" name="jeton" value="{jeton}">{cache}
+<label>Nom<input type="text" name="titre" value="{}" autocomplete="off" autofocus></label>
+<label>Adresse<input type="text" name="url" value="{}" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="exemple.fr" required pattern="\s*\S+[.:]\S+\s*" title="Une adresse web, comme exemple.fr"></label>
+<fieldset><legend>Connexion</legend>
+<label class="choix"><input type="radio" name="tor" value="1"{}><span>Tor<small>Le site ne voit pas votre adresse IP. Vos services Google et Netflix s'ouvrent quand même avec votre compte.</small></span></label>
+<label class="choix"><input type="radio" name="tor" value="0"{}><span>Directe<small>Le site voit votre adresse IP. Utile pour une banque, par exemple.</small></span></label></fieldset>
+<div class="actions"><button name="action" value="enregistrer">Enregistrer</button><button type="button" popovertarget="{cle}" popovertargetaction="hide">Annuler</button></div>{gestion}</form></div>"#,
+        f.map_or(String::new(), |f| echapper(&nettoyer(&f.titre, 200))),
+        f.map_or(String::new(), |f| echapper(&f.url)),
+        coche(tor),
+        coche(!tor),
+    )
 }
 
 fn historique(stockage: &Stockage, q: &str, avant: Option<i64>) -> rusqlite::Result<String> {
@@ -795,15 +871,59 @@ mod tests {
             )
             .unwrap();
         for html in [
-            page(&s, "naviguateur://favoris/"),
+            page(&s, "naviguateur://hub/?q=%3Cscript%3E"),
             page(&s, "naviguateur://historique/?q=%22%3E%3Cscript%3E"),
-            favoris_du_hub(&s).unwrap(),
         ] {
             assert!(!html.contains("<script"), "{html}");
             assert!(html.contains("&quot;&gt;&lt;script&gt;"));
             assert!(!html.contains("href=\"javascript:"));
         }
-        assert!(!favoris_du_hub(&s).unwrap().contains("piège"));
+        assert!(!page(&s, HUB).contains("piège"));
+    }
+
+    #[test]
+    fn tableau_de_bord_modifiable() {
+        let d = dossier("hub");
+        let s = Stockage::ouvrir(&d).unwrap();
+        assert!(page(&s, HUB).contains("class=\"vide\""));
+        let sites = || -> Vec<(String, String, bool)> {
+            let favoris = s.favoris().unwrap().into_iter();
+            favoris.map(|f| (f.titre, f.url, f.tor)).collect()
+        };
+        let hub_cherche = "naviguateur://hub/?q=x";
+        for corps in [
+            "action=enregistrer&titre=+A+&url=a.fr&tor=0",
+            "action=enregistrer&titre=&url=https%3A%2F%2Fwww.b.fr%2F%3Fx%3D%22%3E%27",
+            "action=enregistrer&titre=C&url=javascript%3Aalert(1)",
+            "action=enregistrer&titre=C&url=chercher+moi",
+            "action=retirer&id=x",
+        ] {
+            assert_eq!(post(&s, &d, hub_cherche, corps), HUB, "{corps}");
+        }
+        let b = ("".into(), "https://www.b.fr/?x=%22%3E%27".into(), true);
+        assert_eq!(
+            sites(),
+            [("A".into(), "https://a.fr/".into(), false), b.clone()]
+        );
+        let html = page(&s, HUB);
+        assert!(html.contains("Modifier b.fr") && !html.contains("class=\"vide\""));
+        let jetons = format!(r#"name="jeton" value="{}""#, s.jeton());
+        assert_eq!(html.matches("method=\"post\"").count(), 3);
+        assert_eq!(html.matches(&jetons).count(), 3);
+
+        s.garder_icone("https://a.fr/", b"\x89PNG\r\n").unwrap();
+        assert!(page(&s, HUB).contains("data:image/png,%89%50%4E%47%0D%0A\""));
+        let id = s.favoris().unwrap()[0].id;
+        post(&s, &d, HUB, &format!("action=apres&id={id}"));
+        assert_eq!(sites()[0], b);
+        let corps = format!("action=enregistrer&id={id}&titre=Z&url=z.fr&tor=1");
+        post(&s, &d, HUB, &corps);
+        assert_eq!(sites()[1], ("Z".into(), "https://z.fr/".into(), true));
+        post(&s, &d, HUB, &format!("action=retirer&id={id}"));
+        assert_eq!(sites(), [b]);
+
+        let sans_base = hub(None, "");
+        assert!(sans_base.contains("role=\"search\"") && !sans_base.contains("method=\"post\""));
     }
 
     #[test]
@@ -875,9 +995,9 @@ mod tests {
         assert_eq!(profils::lister(&d).len(), 1);
 
         for inconnue in [
-            "naviguateur://hub/",
-            "naviguateur://favoris/x",
-            "https://favoris/",
+            "naviguateur://favoris/",
+            "naviguateur://hub/x",
+            "https://hub/",
         ] {
             assert!(repondre(&s, &d, "GET", inconnue, b"").unwrap().is_none());
         }

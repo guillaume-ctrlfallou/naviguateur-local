@@ -183,6 +183,16 @@ pub fn montrer(oui: bool) {
     }
 }
 
+/// Un onglet demandé ici n'est pas encore arrivé.
+pub fn attendu() -> bool {
+    LIEN.with_borrow(|l| l.as_ref().is_some_and(|l| l.attendu.is_some()))
+}
+
+/// Garde le clavier dans la fenêtre commune, alors qu'une page Tor est affichée.
+pub fn lacher_clavier() {
+    natif::rendre_clavier(None);
+}
+
 /// Redonne le clavier à la page Tor affichée.
 pub fn rendre_clavier() {
     if let Some(enfant) = LIEN.with_borrow(|l| l.as_ref()?.fenetre) {

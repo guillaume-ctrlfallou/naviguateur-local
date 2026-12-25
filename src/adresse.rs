@@ -30,6 +30,12 @@ pub fn externe(argument: &str) -> Option<String> {
     matches!(url.scheme(), "http" | "https").then(|| url.into())
 }
 
+/// Adresse d'un site tapée dans un formulaire : web seulement, et jamais une recherche.
+pub fn site(saisie: &str) -> Option<String> {
+    let saisie = saisie.trim();
+    externe(saisie).or_else(|| sans_schema(saisie))
+}
+
 /// Adresse à charger pour ouvrir `cible` dans un nouvel onglet depuis la page `source`.
 ///
 /// Un onglet que nous ouvrons passe pour une adresse tapée : le site visé reçoit alors ses cookies
@@ -139,6 +145,23 @@ mod tests {
             assert_eq!(interpreter(saisie).as_deref(), Some(attendu), "{saisie}");
         }
         assert_eq!(interpreter("  "), None);
+    }
+
+    #[test]
+    fn site_du_tableau_de_bord() {
+        for (saisie, attendu) in [
+            (" exemple.fr/a ", Some("https://exemple.fr/a")),
+            ("http://exemple.fr", Some("http://exemple.fr/")),
+            ("localhost:3000", Some("http://localhost:3000/")),
+            ("exemple", None),
+            ("météo à paris.fr", None),
+            ("javascript:alert(1)//a.fr", None),
+            ("file:///a.fr", None),
+            ("naviguateur://hub/", None),
+            ("", None),
+        ] {
+            assert_eq!(site(saisie).as_deref(), attendu, "{saisie}");
+        }
     }
 
     #[test]
