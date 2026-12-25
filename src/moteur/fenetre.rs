@@ -727,6 +727,12 @@ fn activer(indice: usize) {
     });
     // Le plein écran d'un onglet ne doit jamais masquer l'adresse d'un autre.
     quitter_plein_ecran(&ui);
+    if onglet_tor().is_some() {
+        // La page qui a le clavier va être cachée. Chromium le passerait au premier bouton de la
+        // barre d'onglets, entouré d'un cadre.
+        ui.zone.set_focusable(1);
+        ui.zone.request_focus();
+    }
     for (i, vue) in vues.iter().enumerate() {
         if let Some(vue) = vue {
             vue.set_visible((i == indice) as i32);
@@ -1270,6 +1276,9 @@ fn focus_page() {
     }
     if let Some((vue, _)) = vue_active() {
         vue.request_focus();
+        if let Some(ui) = interface() {
+            ui.zone.set_focusable(0);
+        }
     } else if onglet_tor().is_some() {
         greffe::rendre_clavier();
     }
