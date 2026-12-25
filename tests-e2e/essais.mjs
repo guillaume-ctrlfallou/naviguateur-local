@@ -54,17 +54,42 @@ if (premier === "--refus") {
     assert.match(p.erreurs, /sandbox/i);
   });
 } else {
-  essai("le hub s'ouvre, sans script, et un site ne peut pas l'atteindre", async () => {
+  essai("le hub s'ouvre, avec le seul script du fond, et un site ne peut pas l'atteindre", async () => {
     const s = await Session.ouvrir(premier, temporaire());
     const hub = await s.page("naviguateur://hub/");
     assert(await hub.evaluer("!!document.querySelector('form[role=search] input[name=q]')"), "barre de recherche au centre");
     assert.doesNotMatch(await hub.evaluer("document.body.innerText"), /Connecter Google/);
-    assert.equal(await hub.evaluer("document.scripts.length"), 0);
+    assert.equal(await hub.evaluer("document.scripts.length"), 1);
     await hub.envoyer("Page.navigate", { url: `${SITE}/` });
     const site = await s.page(SITE);
     await site.evaluer("location.href = 'naviguateur://hub/'", true);
     await attendre(1000);
     assert((await s.pages()).every((c) => c.url.startsWith(SITE)), "navigation vers le hub refusée");
+    await s.quitter();
+  });
+
+  // Échoue si `grille.js` change sans son empreinte dans `pages.rs` : la CSP refuse alors le script.
+  essai("le fond des pages internes s'allume sous la souris, et aucun autre script n'y tourne", async () => {
+    const s = await Session.ouvrir(premier, temporaire());
+    let page = await s.page("naviguateur://hub/");
+    assert(await page.evaluer("!!document.querySelector('header a[href=\"https://accounts.google.com/\"]')"), "bouton de connexion du hub");
+    for (const url of ["naviguateur://hub/", "naviguateur://reglages/"]) {
+      await page.envoyer("Page.navigate", { url });
+      page = await s.page(url);
+      assert.equal(await page.evaluer("typeof organicGrid"), "function", `script du fond accepté sur ${url}`);
+      // Sans souris sur la machine d'essai, le fond reste volontairement éteint.
+      if (await page.evaluer("matchMedia('(hover:hover)').matches && !matchMedia('(prefers-reduced-motion:reduce)').matches")) {
+        let x = 100;
+        await jusqua(`fond allumé sur ${url}`, async () => {
+          await page.envoyer("Page.bringToFront");
+          await page.envoyer("Input.dispatchMouseEvent", { type: "mouseMoved", x: (x = (x + 40) % 400), y: 120 });
+          return page.evaluer("(() => { const c = document.querySelector('.grille canvas'); return c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some(Boolean); })()");
+        });
+      } else console.log("  fond non allumé : ni souris ni animations sur cette machine");
+      const intrus = await page.evaluer(`(() => { const s = document.createElement("script"); s.textContent = "window.intrus = 1"; document.body.append(s);
+        const b = document.createElement("b"); b.setAttribute("onclick", "window.intrus = 2"); document.body.append(b); b.click(); return window.intrus ?? "aucun"; })()`);
+      assert.equal(intrus, "aucun", `script ajouté refusé sur ${url}`);
+    }
     await s.quitter();
   });
 

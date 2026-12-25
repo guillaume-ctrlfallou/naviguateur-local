@@ -51,7 +51,7 @@ Le résultat est comparé à Brave et à Tor Browser, sans promettre leur niveau
 - [x] Favoris, historique, téléchargements, permissions par site, pop-ups par site, veille des onglets.
 - [x] Veille intelligente : trois onglets éveillés, position et « Suivant » retrouvés au réveil. Reste à vérifier sur une semaine d'usage que rien ne se perd.
 - [x] Hub : recherche au centre et tableau de bord de sites, qui remplace la page des favoris. Chaque site choisit Tor ou la connexion directe.
-- [x] En haut à droite du hub : profil et « Se connecter », puis avatar et son menu quand une session Google existe.
+- [x] En haut à droite du hub : profil et bouton « Se connecter », puis avatar et son menu quand une session Google existe.
 - [x] Boutons dessinés, avec retour au survol et au clic.
 - [x] Groupes d'onglets : puce repliable, onglets de Comptes gardés et rouverts en veille.
 - [x] Historique, téléchargements, mots de passe, profils, Claude et réglages dans le menu du bouton Réglages.
