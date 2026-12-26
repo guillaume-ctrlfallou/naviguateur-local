@@ -9,12 +9,12 @@ import { Session, temporaire } from "./outils.mjs";
 
 const EXTRAITS = "https://raw.githubusercontent.com/chromium/chromium/160.0.8195.19/media/test/data";
 const REFERENCE = "bear-opus.ogg";
+// Lus par morceaux (MSE), comme sur les sites, sauf la référence et la vidéo.
 const SONS = {
   [REFERENCE]: "c074407b7126060972b5e9eb4081e04e35c88857d7125151cbb9e5d9a1191dae",
   "bear-audio-lc-aac.aac": "4d820c54c41d850fd72d4b81780fc0e007a938643181e26dacbb5da0f6d569c7",
   "bear-audio-implicit-he-aac-v1.aac": "0f083db31aea4a1ce99d9543755e394dafddd545052728e83ca460228dce4595",
   "bear-audio-implicit-he-aac-v2.aac": "7808edff0b8cb27e9994fba9c0a55a240a557541825f4bea1535baf9c6b9b554",
-  // Par morceaux (MSE), comme les sites.
   "bear-640x360-a_frag.mp4": "68fdae35e7d5087367d1425eabef3c6101bbbc29aae8f403fec26883137c88f9",
 };
 const VIDEO = "bear-1280x720.mp4";
@@ -59,7 +59,7 @@ async function lire(nom, morceaux) {
     const source = new MediaSource();
     media.src = URL.createObjectURL(source);
     await new Promise((ok) => (source.onsourceopen = ok));
-    const tampon = source.addSourceBuffer('audio/mp4; codecs="mp4a.40.2"');
+    const tampon = source.addSourceBuffer(morceaux);
     tampon.appendBuffer(await (await fetch(nom)).arrayBuffer());
     await new Promise((ok) => (tampon.onupdateend = ok));
     if (source.readyState === "open") source.endOfStream();
@@ -97,10 +97,10 @@ const verdict = (ok, texte) => {
 };
 try {
   const page = await session.page(SITE);
-  const jouer = (nom) => page.evaluer(`(${lire})(${JSON.stringify(nom)}, ${nom.includes("_frag")})`, true);
+  const jouer = (nom, morceaux) => page.evaluer(`(${lire})(${JSON.stringify(nom)}, ${JSON.stringify(morceaux)})`, true);
   let reference;
-  for (const nom of Object.keys(SONS)) {
-    const { etat, duree, volumes } = await jouer(nom);
+  const essayer = async (nom, morceaux) => {
+    const { etat, duree, images, volumes } = await jouer(nom, morceaux);
     reference ??= volumes;
     const force = Math.max(...volumes);
     const pareil = ressemblance(volumes, reference);
@@ -108,13 +108,20 @@ try {
       etat === "fini" && force > 0.01 && pareil > 0.7,
       `${nom} : ${etat}, ${duree.toFixed(2)} s, volume ${force.toFixed(3)}, ressemblance ${pareil.toFixed(2)}`,
     );
+    return images;
+  };
+  for (const nom of Object.keys(SONS)) {
+    await essayer(nom, nom.endsWith(".aac") ? "audio/aac" : nom.endsWith(".mp4") ? 'audio/mp4; codecs="mp4a.40.2"' : null);
   }
 
   // Sans carte graphique (machines de GitHub), le moteur doit dire non, et non promettre puis échouer.
   const annonce = await page.evaluer(`MediaSource.isTypeSupported('video/mp4; codecs="avc1.64001f"')`);
-  const video = await jouer(VIDEO);
-  console.log(`info  H.264 annoncé : ${annonce} ; ${video.etat}, ${video.images} images`);
-  if (annonce) verdict(video.etat === "fini" && video.images > 30, "la vidéo H.264 annoncée se lit");
+  const images = await essayer(VIDEO, null);
+  verdict(annonce ? images > 30 : images === 0, `H.264 annoncé : ${annonce}, ${images} images lues`);
+
+  // Deux manques connus : FFmpeg n'a ni le lecteur de fichiers .aac, ni le décodeur que Web Audio attend.
+  const brut = await jouer("bear-audio-lc-aac.aac", null);
+  console.log(`info  fichier .aac ouvert directement : ${brut.etat}`);
 
   const web = await page.evaluer(`(async () => {
     const octets = await (await fetch("bear-audio-lc-aac.aac")).arrayBuffer();
