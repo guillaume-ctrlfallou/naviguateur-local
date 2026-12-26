@@ -18,8 +18,8 @@ env:
   CARGO_TERM_COLOR: always
   CEF_PATH: ${{ github.workspace }}/.cache/cef-build
   # Exécution de moteur.yml qui a compilé le moteur, et empreinte lue dans son journal.
-  EXECUTION: "51817168355"
-  ARCHIVE_SHA256: "0007dddf12618dcfbf2adc87834fad4fb344d9a255672d3564dc7f8d2ec1cfb8"
+  EXECUTION: "51891466379"
+  ARCHIVE_SHA256: "aba2c57c63931e0fa9810b0d177c64f2b5208392a961bd7238ab989622065197"
 
 jobs:
   windows:

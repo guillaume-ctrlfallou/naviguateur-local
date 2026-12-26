@@ -241,7 +241,7 @@ L'assistant lance `naviguateur-mcp --donnees=DOSSIER`, qui ne fait que traduire.
 - **Essai :** `.github/workflows/moteur-essai.yml` met ce moteur dans le navigateur, vérifie les sons AAC et prépare une version Windows à essayer, avec ses propres données. Les machines de GitHub n'ont pas de carte graphique : l'image se vérifie sur un vrai PC.
 - **Le correctif**, `moteur/decodeurs-windows.patch`, touche trois fichiers de Chromium. Il faut le revoir à chaque branche.
 - **Limites :** sans carte graphique qui décode le H.264, un site apprend que le format manque. Les éditions N de Windows n'ont pas Media Foundation. Linux n'a pas d'équivalent pour l'AAC. Mesuré le 26 décembre 2026 : l'AAC des vidéos se lit, mais pas un fichier ou une webradio `.aac` ouverts directement, ni `decodeAudioData` (Web Audio), qui passent par FFmpeg.
-- **Coût :** 10 heures pour la première compilation (25 décembre 2026), avec des scripts venus de [BoCEFwPC](https://github.com/KodeinKoders/BoCEFwPC). Un correctif de sécurité de Chromium nous arriverait donc plus tard qu'avec le moteur officiel. C'est à peser avant de le livrer.
+- **Coût :** 10 heures pour la première compilation (25 décembre 2026), 45 minutes pour un petit changement de la même version, avec des scripts venus de [BoCEFwPC](https://github.com/KodeinKoders/BoCEFwPC). Un correctif de sécurité de Chromium nous arriverait donc plus tard qu'avec le moteur officiel. C'est à peser avant de le livrer.
 - **Branche 160**, et non 156, qui n'est plus corrigée après le 4 janvier 2027.
 
 ## Connexions de fond
