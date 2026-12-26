@@ -269,8 +269,11 @@ if (premier === "--refus") {
     await moteur.envoyer("Extensions.loadUnpacked", { path: copie });
     moteur.fermer();
     const cibles = async () => (await fetch(adresse("list"))).json();
-    const service = await jusqua("extension lancée", async () => (await cibles()).find((c) => c.url.endsWith("/service.js")));
-    return { cibles, service: await relier(service) };
+    const cible = await jusqua("extension lancée", async () => (await cibles()).find((c) => c.url.endsWith("/service.js")));
+    const service = await relier(cible);
+    // La cible existe avant que Chromium y ajoute les API d'extension.
+    await jusqua("API d'extension", () => service.evaluer("typeof chrome === 'object' && !!chrome.windows"));
+    return { cibles, service };
   };
   const touchee = (page) => page.evaluer("document.documentElement.dataset.extension === 'oui'");
   const interdit = (page) => page.evaluer("fetch('/interdit').then(() => false, () => true)");
