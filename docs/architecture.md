@@ -238,9 +238,10 @@ L'assistant lance `naviguateur-mcp --donnees=DOSSIER`, qui ne fait que traduire.
 
 - **Aucun décodeur breveté livré.** FFmpeg garde sa configuration « Chromium ». La vidéo passe par la carte graphique (D3D11) et le son par Media Foundation, deux décodeurs fournis avec Windows ou son pilote. C'est la voie que [décrit CEF](https://github.com/chromiumembedded/cef/issues/3559) : Microsoft laisse les applications s'en servir sans licence de plus. Ce n'est pas un avis juridique. La compilation échoue si FFmpeg contient un de ces décodeurs.
 - **Écarté : `ffmpeg_branding=Chrome`.** Ce serait livrer nos propres décodeurs. Via LA demande une licence pour l'AAC dès la première copie, et le projet n'a pas de budget.
+- **Essai :** `.github/workflows/moteur-essai.yml` met ce moteur dans le navigateur, vérifie les sons AAC et prépare une version Windows à essayer, avec ses propres données. Les machines de GitHub n'ont pas de carte graphique : l'image se vérifie sur un vrai PC.
 - **Le correctif**, `moteur/decodeurs-windows.patch`, touche trois fichiers de Chromium. Il faut le revoir à chaque branche.
 - **Limites :** sans carte graphique qui décode le H.264, un site apprend que le format manque. Les éditions N de Windows n'ont pas Media Foundation. Linux n'a pas d'équivalent pour l'AAC.
-- **Coût :** environ 21 heures pour une première compilation, d'après [BoCEFwPC](https://github.com/KodeinKoders/BoCEFwPC), dont viennent les scripts. Un correctif de sécurité de Chromium nous arriverait donc plus tard qu'avec le moteur officiel. C'est à peser avant de le livrer.
+- **Coût :** 10 heures pour la première compilation (25 décembre 2026), avec des scripts venus de [BoCEFwPC](https://github.com/KodeinKoders/BoCEFwPC). Un correctif de sécurité de Chromium nous arriverait donc plus tard qu'avec le moteur officiel. C'est à peser avant de le livrer.
 - **Branche 160**, et non 156, qui n'est plus corrigée après le 4 janvier 2027.
 
 ## Connexions de fond

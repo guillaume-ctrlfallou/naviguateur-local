@@ -1,6 +1,6 @@
 name: Moteur
 
-# Compile notre CEF pour Windows (moteur/compiler.sh) : environ 21 heures la
+# Compile notre CEF pour Windows (moteur/compiler.sh) : environ 10 heures la
 # première fois, moins ensuite. Un travail GitHub dure six heures au plus : chacun
 # compile cinq heures, emballe l'arbre dans un artefact, et le suivant reprend.
 # Le dernier laisse l'archive dans l'artefact cef-distrib-windows64. Rien n'est
