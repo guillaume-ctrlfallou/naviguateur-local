@@ -1,0 +1,89 @@
+name: Moteur, essai
+
+# Essaie notre moteur (moteur.yml) dans le navigateur, et prépare une version à essayer sur un vrai
+# PC. moteur.json n'est changé que sur la machine de GitHub : la version distribuée garde le moteur
+# officiel, et rien n'est publié.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-870y5r]
+    paths: [.github/workflows/moteur-essai.yml, tests-e2e/decodeurs.mjs]
+
+permissions:
+  contents: read
+  actions: read # reprendre l'archive de moteur.yml
+
+env:
+  CARGO_TERM_COLOR: always
+  CEF_PATH: ${{ github.workspace }}/.cache/cef-build
+  # Exécution de moteur.yml qui a compilé le moteur, et empreinte lue dans son journal.
+  EXECUTION: "51891466379"
+  ARCHIVE_SHA256: "aba2c57c63931e0fa9810b0d177c64f2b5208392a961bd7238ab989622065197"
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            . -> target
+            . -> target-essais
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cef-distrib-windows64
+          path: .cache/cef
+          run-id: ${{ env.EXECUTION }}
+          github-token: ${{ github.token }}
+      - name: Prendre notre moteur au lieu de l'officiel
+        shell: python
+        run: |
+          import json, os, pathlib
+          archive, = pathlib.Path(".cache/cef").glob("*_minimal.tar.bz2")
+          fichier = pathlib.Path("moteur.json")
+          moteur = json.loads(fichier.read_text("utf-8"))
+          moteur["archives"]["windows64"] = {"nom": archive.name, "sha256": os.environ["ARCHIVE_SHA256"]}
+          fichier.write_text(json.dumps(moteur), "utf-8")
+      - run: python outils/empaqueter.py compilation --cible windows64 --dossier .cache/cef-build
+      - run: cargo build --release --locked -p naviguateur-tor -p naviguateur-maj -p naviguateur-mcp -p naviguateur-coffre -p naviguateur-edge
+      - run: cargo build --release --lib --locked --features essais --target-dir target-essais
+      - run: |
+          Copy-Item target/release/naviguateur-tor.exe, target/release/naviguateur-maj.exe, target/release/naviguateur-mcp.exe, target/release/naviguateur-coffre.exe, target/release/naviguateur-edge.exe target-essais/release/
+          python outils/empaqueter.py paquet --cible windows64 --binaires target-essais/release --sortie dist-essais
+      - name: AAC et H.264 par les décodeurs de Windows
+        run: node tests-e2e/decodeurs.mjs dist-essais/naviguateur-windows64
+        timeout-minutes: 5
+      - run: cargo build --release --lib --locked
+      - run: python outils/empaqueter.py paquet --cible windows64 --binaires target/release --sortie dist
+      # Un profil ouvert par Chromium 160 ne doit pas servir ensuite à la version 156 : l'essai a le sien.
+      - name: Raccourci d'essai, avec ses propres données
+        shell: bash
+        run: |
+          # Sans cela, ces adresses s'ouvriraient sous Tor.
+          mkdir dist/naviguateur-windows64/donnees-essai
+          printf 'passage=compte\nautorise=%s\nautorise=%s\nautorise=%s\nautorise=%s\n' \
+            tiktok.com facebook.com franceinfo.fr arte.tv > dist/naviguateur-windows64/donnees-essai/reglages.txt
+          printf '%s\r\n' '@echo off' 'cd /d "%~dp0"' \
+            'start "" naviguateur.exe "--donnees=%~dp0donnees-essai" https://www.tiktok.com/explore' \
+            'timeout /t 5 /nobreak >nul' \
+            'for %%u in (https://www.facebook.com/watch https://www.franceinfo.fr/en-direct/tv.html https://www.arte.tv/fr/) do start "" naviguateur.exe "--donnees=%~dp0donnees-essai" %%u' \
+            > dist/naviguateur-windows64/essayer-les-videos.cmd
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: naviguateur-essai-videos-windows64
+          path: dist/naviguateur-windows64/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Le reste du navigateur avec ce moteur
+        run: node tests-e2e/essais.mjs dist-essais/naviguateur-windows64 dist/naviguateur-windows64
+        timeout-minutes: 8
+      - run: node tests-e2e/assistant.mjs dist-essais/naviguateur-windows64
+        timeout-minutes: 5

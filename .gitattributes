@@ -1,0 +1,2 @@
+# Git Bash ne lit pas les fins de ligne de Windows.
+moteur/* text eol=lf
