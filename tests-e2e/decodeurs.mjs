@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import http from "node:http";
-import { Session, temporaire } from "./outils.mjs";
+import { Session, jusqua, temporaire } from "./outils.mjs";
 
 const EXTRAITS = "https://raw.githubusercontent.com/chromium/chromium/160.0.8195.19/media/test/data";
 const REFERENCE = "bear-opus.ogg";
@@ -22,8 +22,12 @@ const EMPREINTES = { ...SONS, [VIDEO]: "bcb75d3db0a1a5056f4cd5c770ceccdb4cae920f
 
 const fichiers = {};
 for (const [nom, attendue] of Object.entries(EMPREINTES)) {
-  const reponse = await fetch(`${EXTRAITS}/${nom}`);
-  assert(reponse.ok, `${nom} : ${reponse.status}`);
+  // GitHub répond parfois 503.
+  const reponse = await jusqua(`téléchargement de ${nom}`, async () => {
+    const r = await fetch(`${EXTRAITS}/${nom}`);
+    if (!r.ok) throw new Error(r.status);
+    return r;
+  });
   const contenu = Buffer.from(await reponse.arrayBuffer());
   assert.equal(createHash("sha256").update(contenu).digest("hex"), attendue, nom);
   fichiers[nom] = contenu;
