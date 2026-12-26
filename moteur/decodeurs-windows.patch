@@ -31,10 +31,22 @@ index c68f663..e89f583 100644
        return IsDecoderBuiltInVideoCodec(type.codec)
                   ? true
 diff --git a/media/filters/win/media_foundation_audio_decoder.cc b/media/filters/win/media_foundation_audio_decoder.cc
-index ed9529f..79ba5ea 100644
+index ed9529f..6f3f3f9 100644
 --- a/media/filters/win/media_foundation_audio_decoder.cc
 +++ b/media/filters/win/media_foundation_audio_decoder.cc
-@@ -100,7 +100,8 @@ std::optional<MFT_REGISTER_TYPE_INFO> GetTypeInfo(
+@@ -59,8 +59,10 @@ bool CodecSupportsFormat(const AudioDecoderConfig& config,
+ 
+   // Sometimes HE-AAC configurations may be off by a factor of two, so allow
+   // such cases -- they'll reconfigure upon first decoded frame.
++  // naviguateur: HE-AAC v1 doubles the sample rate only, v2 the channels too.
+   if (config.codec() == AudioCodec::kAAC &&
+-      2 * config.channels() == format.nChannels &&
++      (config.channels() == format.nChannels ||
++       2 * config.channels() == format.nChannels) &&
+       2 * config.samples_per_second() ==
+           static_cast<int>(format.nSamplesPerSec)) {
+     return true;
+@@ -100,7 +102,8 @@ std::optional<MFT_REGISTER_TYPE_INFO> GetTypeInfo(
  #endif
  #if BUILDFLAG(USE_PROPRIETARY_CODECS)
      case AudioCodec::kAAC:
@@ -44,7 +56,7 @@ index ed9529f..79ba5ea 100644
            base::win::GetVersion() >= base::win::Version::WIN11_22H2) {
          return MFT_REGISTER_TYPE_INFO{MFMediaType_Audio, MFAudioFormat_AAC};
        }
-@@ -115,7 +116,25 @@ std::optional<MFT_REGISTER_TYPE_INFO> GetTypeInfo(
+@@ -115,7 +118,25 @@ std::optional<MFT_REGISTER_TYPE_INFO> GetTypeInfo(
    }
  }
  
@@ -71,7 +83,7 @@ index ed9529f..79ba5ea 100644
    Microsoft::WRL::ComPtr<IMFMediaBuffer> buffer;
    HRESULT hr = sample->GetBufferByIndex(0, &buffer);
    RETURN_ON_HR_FAILURE(hr, "Failed to get buffer from sample", false);
-@@ -131,11 +150,11 @@ bool PopulateInputSample(IMFSample* sample, const DecoderBuffer& input) {
+@@ -131,11 +152,11 @@ bool PopulateInputSample(IMFSample* sample, const DecoderBuffer& input) {
    auto destination = UNSAFE_BUFFERS(base::span(destination_ptr, max_length));
  
    RETURN_ON_FAILURE(!current_length, "Input length is zero", false);
@@ -86,7 +98,7 @@ index ed9529f..79ba5ea 100644
    RETURN_ON_HR_FAILURE(hr, "Failed to set buffer length", false);
  
    hr = buffer->Unlock();
-@@ -263,13 +282,14 @@ void MediaFoundationAudioDecoder::Decode(scoped_refptr<DecoderBuffer> buffer,
+@@ -263,13 +284,14 @@ void MediaFoundationAudioDecoder::Decode(scoped_refptr<DecoderBuffer> buffer,
      has_reset_ = false;
    }
  
@@ -103,7 +115,7 @@ index ed9529f..79ba5ea 100644
      std::move(decode_cb_bound).Run(DecoderStatus::Codes::kFailed);
      return;
    }
-@@ -381,6 +401,8 @@ HRESULT MediaFoundationAudioDecoder::CreateDecoder() {
+@@ -381,6 +403,8 @@ HRESULT MediaFoundationAudioDecoder::CreateDecoder() {
    if (config_.codec() == AudioCodec::kAAC) {
  #if BUILDFLAG(USE_PROPRIETARY_CODECS)
      RETURN_IF_FAILED(GetAacAudioType(config_, &input_type));
