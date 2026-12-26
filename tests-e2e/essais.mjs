@@ -259,6 +259,68 @@ if (premier === "--refus") {
     await s.quitter();
   });
 
+  // L'extension est installée par le port de débogage : la boutique n'est pas joignable partout.
+  const installer = async (s) => {
+    const adresse = (chemin) => `http://127.0.0.1:${s.port}/json/${chemin}`;
+    const moteur = await relier(await (await fetch(adresse("version"))).json());
+    // Une copie : Chromium y écrit ses règles compilées.
+    const copie = temporaire();
+    fs.cpSync(path.join(import.meta.dirname, "extension"), copie, { recursive: true });
+    await moteur.envoyer("Extensions.loadUnpacked", { path: copie });
+    moteur.fermer();
+    const cibles = async () => (await fetch(adresse("list"))).json();
+    const service = await jusqua("extension lancée", async () => (await cibles()).find((c) => c.url.endsWith("/service.js")));
+    return { cibles, service: await relier(service) };
+  };
+  const touchee = (page) => page.evaluer("document.documentElement.dataset.extension === 'oui'");
+  const interdit = (page) => page.evaluer("fetch('/interdit').then(() => false, () => true)");
+
+  essai("une extension agit dans Comptes, mais ni dans Éphémère, ni sous Tor, ni sur les pages internes", async () => {
+    const donnees = temporaire();
+    const s = await Session.ouvrir(premier, donnees, undefined, `${SITE}/ephemere`);
+    const { service } = await installer(s);
+    await lancer(premier, [`--donnees=${donnees}`, `${SITE}/comptes`]).fini;
+    const comptes = await s.page(`${SITE}/comptes`);
+    assert.deepEqual([await touchee(comptes), await interdit(comptes)], [true, true]);
+    const ephemere = await s.page(`${SITE}/ephemere`);
+    await ephemere.evaluer("location.reload(); 0");
+    await attendre(1000);
+    assert.deepEqual([await touchee(ephemere), await interdit(ephemere)], [false, false]);
+
+    const p = await proxy(serveur.address().port);
+    const tor = await Session.ouvrirTor(premier, donnees, p.port, "http://exemple.example/");
+    const cachee = await tor.page("http://exemple.example/");
+    assert.deepEqual([await touchee(cachee), await interdit(cachee)], [false, false]);
+    tor.processus.kill();
+
+    // Ce qu'une extension voit : les pages de Comptes, sans pouvoir lire le hub ni le coffre.
+    const vues = JSON.parse(
+      await service.evaluer(`(async () => {
+        const cibles = (await chrome.debugger.getTargets()).filter((c) => c.type === "page");
+        const lire = (cible) => chrome.debugger.attach(cible, "1.3").then(() => "lue", (e) => e.message);
+        return JSON.stringify(await Promise.all(cibles.map(async (c) => [c.url, await lire({ targetId: c.id })])));
+      })()`),
+    );
+    const hub = vues.find(([url]) => url.startsWith("naviguateur://hub/"));
+    assert.match(hub[1], /^Cannot/, JSON.stringify(vues));
+    assert(!vues.some(([url]) => url.includes("/ephemere") || url.includes("exemple.example")), JSON.stringify(vues));
+    s.processus.kill();
+  });
+
+  essai("une fenêtre demandée par une extension devient un de nos onglets", async () => {
+    const s = await Session.ouvrir(premier, temporaire(), `${SITE}/comptes`);
+    await s.page(`${SITE}/comptes`);
+    const { cibles, service } = await installer(s);
+    await service.evaluer(`chrome.windows.create({ url: "${SITE}/demandee" }).then(() => 0)`);
+    await s.page(`${SITE}/demandee`);
+    await service.evaluer("chrome.windows.create({}).then(() => 0)").catch(() => {});
+    await attendre(1000);
+    const restes = (await cibles()).filter((c) => c.type !== "service_worker").map((c) => c.url);
+    assert.deepEqual(restes.sort(), [`${SITE}/comptes`, `${SITE}/demandee`]);
+    service.fermer();
+    await s.quitter();
+  });
+
   essai("un site signalé est arrêté, et s'ouvre seulement si l'utilisateur insiste", async () => {
     // Chromium résout tout `*.localhost` vers cette machine.
     const PIEGE = SITE.replace("127.0.0.1", "faux.piege.localhost");
@@ -393,13 +455,12 @@ if (premier === "--refus") {
 
   essai("deux profils ne partagent rien, et un profil ouvert ne s'efface pas", async () => {
     const donnees = temporaire();
-    const principal = await Session.ouvrir(premier, donnees, `${SITE}/pose`);
+    const principal = await Session.ouvrir(premier, donnees);
+    const hub = await principal.page("naviguateur://hub/");
+    await lancer(premier, [`--donnees=${donnees}`, `${SITE}/pose`]).fini;
     await principal.page(SITE);
-    const profils = async () => {
-      await fetch(`http://127.0.0.1:${principal.port}/json/new?naviguateur://profils/`, { method: "PUT" });
-      return principal.page("naviguateur://profils/");
-    };
-    let page = await profils();
+    await hub.evaluer("location.href = 'naviguateur://profils/'; 0");
+    let page = await principal.page("naviguateur://profils/");
     await page.evaluer("nom.value = 'Travail'; document.querySelector('[value=creer]').click()");
     const dossier = path.join(donnees, "profils", "1");
     await jusqua("création du profil", () => fs.existsSync(path.join(dossier, "nom.txt")));
@@ -644,7 +705,20 @@ if (premier === "--refus") {
             await attendre(1000);
             for (const t of touches) (xdotool(...(t.startsWith("=") ? ["type", t.slice(1)] : ["key", t])), await attendre(200));
           };
-          await corps({ DISPLAY, visible, taper, cliquer });
+          // Appuie dans la barre d'onglets, glisse jusqu'à `vers`, puis relâche.
+          const glisser = async (x, vers) => {
+            if (WINDOWS) return clavier("-Titre", "^Naviguateur$", "-Clic", `${x},22`, "-Vers", String(vers));
+            const f = await fenetre("^Naviguateur$");
+            xdotool("mousemove", "--window", f, x, 22);
+            await attendre(200);
+            xdotool("mousedown", 1);
+            for (let i = 1; i <= 20; i++) (await attendre(20), xdotool("mousemove", "--window", f, Math.round(x + ((vers - x) * i) / 20), 22));
+            await attendre(150);
+            if (process.env.PHOTOS) execFileSync("import", ["-window", "root", `${process.env.PHOTOS}/${x}-${vers}.png`], { env: { ...process.env, DISPLAY } });
+            xdotool("mouseup", 1);
+            await attendre(1000);
+          };
+          await corps({ DISPLAY, visible, taper, cliquer, glisser });
         } catch (e) {
           if (WINDOWS) {
             const photo = path.join(temporaire(), "ecran.jpg");
@@ -676,6 +750,18 @@ if (premier === "--refus") {
     await cliquer(298, 22, "Escape", "=suite");
     assert.equal(await page.evaluer("document.querySelector('input').value"), "suite");
     await s.quitter();
+  });
+
+  auClavier("la petite fenêtre d'une extension connaît l'onglet affiché", async ({ DISPLAY, cliquer }) => {
+    const s = await Session.ouvrir(premier, temporaire(), `${SITE}/comptes`, undefined, { DISPLAY });
+    await s.page(`${SITE}/comptes`);
+    const { cibles, service } = await installer(s);
+    service.fermer();
+    await attendre(1000);
+    // Le bouton est à droite, et l'écran de la CI Windows n'a que 1024 points de large.
+    await cliquer(WINDOWS ? 914 : 1097, 70, "Down", "Return");
+    await jusqua("petite fenêtre", async () => (await cibles()).some((c) => c.url.endsWith("/popup.html") && c.title === `${SITE}/comptes`));
+    s.processus.kill();
   });
 
   auClavier("un onglet réveillé retrouve sa position, « Retour » et « Suivant »", async ({ DISPLAY, taper }) => {
@@ -711,6 +797,109 @@ if (premier === "--refus") {
     await taper("Naviguateur", "alt+Right");
     await attendre(1000);
     await affiche("/long4");
+    await s.quitter();
+  });
+
+  auClavier("un onglet Tor retrouvé d'un clic reprend le clavier", async ({ DISPLAY, taper, cliquer }) => {
+    const portTor = await portLibre();
+    const s = await Session.ouvrir(premier, temporaire(), `${SITE}/comptes`, undefined, {
+      DISPLAY,
+      NAVIGUATEUR_PORT_ESSAIS_TOR: String(portTor),
+      NAVIGUATEUR_ESSAI_SOCKS: "9",
+    });
+    const page = await s.page(`${SITE}/comptes`);
+    await taper("Naviguateur", "ctrl+t");
+    await s.page("naviguateur://hub/");
+    await taper("Naviguateur", "ctrl+l", "=http://exemple.example/", "Return");
+    const tor = Object.assign(new Session(), { port: portTor });
+    const ouvert = (adresse) => jusqua(adresse, async () => (await tor.pages()).some((c) => c.url.startsWith(adresse)));
+    await ouvert("http://exemple.example/");
+    await attendre(2000);
+    await cliquer(80, 22);
+    await jusqua("page en direct affichée", () => page.evaluer("document.visibilityState === 'visible'"));
+    await cliquer(330, 22, "ctrl+l", "=http://suite.example/", "Return");
+    await ouvert("http://suite.example/");
+    s.processus.kill();
+    await s.processus.fini;
+  });
+
+  auClavier("les onglets se glissent, et un groupe fermé se rouvre depuis le hub", async ({ DISPLAY, cliquer, glisser }) => {
+    const donnees = temporaire();
+    let s = await Session.ouvrir(premier, donnees);
+    await s.page("naviguateur://hub/");
+    await s.quitter();
+    const { DatabaseSync } = await import("node:sqlite");
+    const fichier = path.join(donnees, "navigation.sqlite");
+    let base = new DatabaseSync(fichier);
+    base.exec(`INSERT INTO groupes (id, nom, couleur) VALUES (1, 'Essai', 0);
+      INSERT INTO onglets_groupes (id, groupe, url, titre, direct) VALUES (1, 1, '${SITE}/un', 'Un', 1), (2, 1, '${SITE}/deux', 'Deux', 1);`);
+    base.close();
+    s = await Session.ouvrir(premier, donnees, `${SITE}/trois`, undefined, { DISPLAY });
+    await s.page(`${SITE}/trois`);
+    await attendre(1000);
+    base = new DatabaseSync(fichier, { readOnly: true });
+    const garde = (ferme) =>
+      base.prepare("SELECT url FROM groupes JOIN onglets_groupes ON groupe = groupes.id WHERE ferme = ? ORDER BY onglets_groupes.id").all(ferme)
+        .map((o) => o.url.split("/").pop()).join(" ");
+    const attendu = (ferme, onglets) =>
+      jusqua(`« ${onglets} »`, () => garde(ferme) === onglets, 5000).catch((e) => {
+        throw new Error(`${e.message}, obtenu « ${garde(ferme)} »`);
+      });
+    assert.equal(garde(0), "un deux");
+
+    // Déplier le groupe : sa puce, puis « un » vers 200, « deux » vers 440 et « trois » vers 680.
+    await cliquer(30, 22);
+    await glisser(440, 180);
+    await attendu(0, "deux un");
+    // Lâché sur la puce, l'onglet entre dans le groupe. Tiré au bout de la barre, il en sort.
+    await glisser(680, 40);
+    await attendu(0, "trois deux un");
+    await glisser(200, 1000);
+    await attendu(0, "deux un");
+    // Un clic sans mouvement affiche toujours l'onglet.
+    await cliquer(200, 22);
+    await s.page(`${SITE}/deux`);
+    // La puce emmène son groupe derrière « trois ». Un glissement n'est pas un clic : il reste déplié.
+    await glisser(30, 400);
+    await cliquer(100, 22);
+
+    // La croix de la puce ferme le groupe et le garde. L'écran de la CI Windows, plus étroit, serre les onglets.
+    await cliquer(WINDOWS ? 292 : 315, 22);
+    await attendu(1, "deux un");
+    // Ses onglets se ferment l'un après l'autre.
+    await attendu(0, "");
+    await jusqua("onglets du groupe fermés", async () => (await s.pages()).every((c) => c.url === `${SITE}/trois`));
+    await lancer(premier, [`--donnees=${donnees}`]).fini;
+    const hub = await s.page("naviguateur://hub/");
+    await attendre(1000);
+    await hub.evaluer(`document.querySelector("button[value=rouvrir]").click(); 0`, true);
+    await s.page(`${SITE}/deux`);
+    await attendu(0, "deux un");
+    assert.equal(garde(1), "");
+    assert(!(await s.pages()).some((c) => c.url === `${SITE}/un`), "les autres onglets du groupe dorment");
+    base.close();
+    s.processus.kill();
+    await s.processus.fini;
+  });
+
+  auClavier("un groupe sans page quitte aussi la barre, et se rouvre depuis le hub", async ({ DISPLAY, cliquer }) => {
+    const s = await Session.ouvrir(premier, temporaire(), undefined, undefined, { DISPLAY });
+    await s.page("naviguateur://hub/");
+    const hubs = async (nombre, groupes) => {
+      const pages = await jusqua(`${nombre} hub`, async () => {
+        const pages = await s.pages();
+        return pages.length === nombre && pages;
+      });
+      const hub = await relier(pages[0]);
+      await jusqua(`${groupes} groupe`, () => hub.evaluer(`document.querySelectorAll("button[value=rouvrir]").length === ${groupes}`));
+      return hub;
+    };
+    await cliquer(298, 22, "Down", "Return", "=Voyage", "Return");
+    await cliquer(92, 22);
+    // L'onglet du groupe est fermé, un autre hub le remplace.
+    const hub = await hubs(1, 1);
+    await hub.evaluer(`document.querySelector("button[value=rouvrir]").click(); 0`, true);
+    await hubs(2, 0);
     await s.quitter();
   });
 
@@ -772,37 +961,11 @@ if (premier === "--refus") {
     assert.deepEqual(fin, { code: 0, signal: null });
   });
 
-  auClavier("un onglet Tor retrouvé d'un clic reprend le clavier", async ({ DISPLAY, taper, cliquer }) => {
-    const portTor = await portLibre();
-    const s = await Session.ouvrir(premier, temporaire(), `${SITE}/comptes`, undefined, {
-      DISPLAY,
-      NAVIGUATEUR_PORT_ESSAIS_TOR: String(portTor),
-      NAVIGUATEUR_ESSAI_SOCKS: "9",
-    });
-    const page = await s.page(`${SITE}/comptes`);
-    await taper("Naviguateur", "ctrl+t");
-    await s.page("naviguateur://hub/");
-    await taper("Naviguateur", "ctrl+l", "=http://exemple.example/", "Return");
-    const tor = Object.assign(new Session(), { port: portTor });
-    const ouvert = (adresse) => jusqua(adresse, async () => (await tor.pages()).some((c) => c.url.startsWith(adresse)));
-    await ouvert("http://exemple.example/");
-    await attendre(2000);
-    await cliquer(80, 22);
-    await jusqua("page en direct affichée", () => page.evaluer("document.visibilityState === 'visible'"));
-    await cliquer(330, 22, "ctrl+l", "=http://suite.example/", "Return");
-    await ouvert("http://suite.example/");
-    s.processus.kill();
-    await s.processus.fini;
-  });
-
-  auClavier("un groupe se crée et se nomme au-dessus d'une page Tor", async ({ DISPLAY, taper, cliquer }) => {
+  auClavier("un groupe se crée et se nomme au-dessus d'une page Tor", async ({ DISPLAY, taper, cliquer, glisser }) => {
     const donnees = temporaire();
     const portTor = await portLibre();
-    const s = await Session.ouvrir(premier, donnees, undefined, undefined, {
-      DISPLAY,
-      NAVIGUATEUR_PORT_ESSAIS_TOR: String(portTor),
-      NAVIGUATEUR_ESSAI_SOCKS: "9",
-    });
+    const env = { DISPLAY, NAVIGUATEUR_PORT_ESSAIS_TOR: String(portTor), NAVIGUATEUR_ESSAI_SOCKS: "9" };
+    let s = await Session.ouvrir(premier, donnees, undefined, undefined, env);
     await s.page("naviguateur://hub/");
     await taper("Naviguateur", "ctrl+l", "=http://exemple.example/", "Return");
     const tor = Object.assign(new Session(), { port: portTor });
@@ -816,12 +979,35 @@ if (premier === "--refus") {
     await taper("Naviguateur", "ctrl+l", `=${SITE}/comptes`, "Return");
     const { DatabaseSync } = await import("node:sqlite");
     const base = new DatabaseSync(path.join(donnees, "navigation.sqlite"), { readOnly: true });
-    const gardes = () => base.prepare("SELECT nom, url FROM groupes JOIN onglets_groupes ON groupe = groupes.id").all();
-    const [garde, ...autres] = await jusqua("groupe gardé", () => gardes().length && gardes());
+    const gardes = () =>
+      base.prepare("SELECT nom, url, tor FROM groupes JOIN onglets_groupes ON groupe = groupes.id ORDER BY onglets_groupes.id").all()
+        .map((o) => `${o.nom} ${o.url} ${o.tor}`).join(", ");
+    const [direct, sousTor] = [`Voyage ${SITE}/comptes 0`, "Voyage http://exemple.example/ 1"];
+    const attendu = (ordre) =>
+      jusqua(ordre, () => gardes() === ordre, 10_000).catch((e) => {
+        throw new Error(`${e.message}, obtenu ${gardes()}`);
+      });
+    await attendu(`${sousTor}, ${direct}`);
+    // La page Tor affichée ne gêne pas le glissement.
+    await cliquer(200, 22);
+    await glisser(200, 440);
+    await attendu(`${direct}, ${sousTor}`);
+    s.processus.kill();
+    await s.processus.fini;
+    await jusqua("arrêt de Tor", async () => !(await portOuvert(portTor)));
+
+    // Au démarrage, l'onglet Tor du groupe attend : Tor ne démarre qu'à son ouverture.
+    s = await Session.ouvrir(premier, donnees, undefined, undefined, env);
+    await s.page("naviguateur://hub/");
+    await attendre(1500);
+    assert(!(await portOuvert(portTor)), "Tor ne démarre pas tout seul");
+    await cliquer(30, 22);
+    await cliquer(400, 22);
+    await jusqua("onglet rouvert sous Tor", async () => (await tor.pages()).some((c) => c.url.startsWith("http://exemple.example/")));
+    assert(!(await s.pages()).some((c) => c.url.includes("exemple.example")), "jamais en direct");
+    await attendre(1000);
+    assert.equal(gardes(), `${direct}, ${sousTor}`);
     base.close();
-    assert.equal(garde.nom, "Voyage");
-    assert.equal(garde.url, `${SITE}/comptes`);
-    assert.deepEqual(autres, [], "l'onglet Tor du groupe n'est jamais écrit");
     s.processus.kill();
     await s.processus.fini;
   });

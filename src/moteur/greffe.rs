@@ -37,6 +37,8 @@ pub enum Nouvelle {
     Fenetre(u64),
     /// Nouvel onglet, ou nouveau titre.
     Onglet(i32, String),
+    /// Adresse affichée par un onglet, pour garder ceux des groupes.
+    Adresse(i32, String),
     Actif(i32),
     Ferme(i32),
     Comptes(Option<String>),
@@ -95,6 +97,7 @@ impl Nouvelle {
         match self {
             Nouvelle::Fenetre(n) => format!("fenetre\t{n}"),
             Nouvelle::Onglet(n, titre) => format!("onglet\t{n}\t{}", adresse::nettoyer(titre, 200)),
+            Nouvelle::Adresse(n, url) => format!("adresse\t{n}\t{url}"),
             Nouvelle::Actif(n) => format!("actif\t{n}"),
             Nouvelle::Ferme(n) => format!("ferme\t{n}"),
             Nouvelle::Comptes(url) => format!("comptes\t{}", url.as_deref().unwrap_or("")),
@@ -113,6 +116,10 @@ impl Nouvelle {
             "onglet" => {
                 let (n, titre) = reste.split_once('\t')?;
                 Nouvelle::Onglet(n.parse().ok()?, titre.into())
+            }
+            "adresse" => {
+                let (n, url) = reste.split_once('\t')?;
+                Nouvelle::Adresse(n.parse().ok()?, adresse::externe(url)?)
             }
             "actif" => Nouvelle::Actif(reste.parse().ok()?),
             "ferme" => Nouvelle::Ferme(reste.parse().ok()?),
@@ -343,7 +350,7 @@ wrap_task! {
 
 // --- Fenêtres du système ---
 
-pub use natif::{activite, clic_en_cours, numero, possible};
+pub use natif::{activite, clic_en_cours, numero, possible, souris};
 
 /// En pixels, dans la fenêtre commune.
 #[derive(Clone, Copy, Debug)]
@@ -392,6 +399,19 @@ pub mod natif {
                 eprintln!("Fenêtre Tor : {erreur}");
             }
         });
+    }
+
+    /// Position dans la fenêtre, en pixels, et vrai si le bouton principal est enfoncé.
+    pub fn souris(fenetre: u64) -> Option<(i32, bool)> {
+        SERVEUR.with(|s| {
+            let etat = s
+                .as_ref()?
+                .query_pointer(fenetre as u32)
+                .ok()?
+                .reply()
+                .ok()?;
+            Some((etat.win_x.into(), etat.mask.contains(KeyButMask::BUTTON1)))
+        })
     }
 
     pub fn adopter(enfant: u64, parent: u64, cadre: Cadre) {
@@ -600,7 +620,7 @@ pub mod natif {
     use super::Cadre;
     use cef::{ImplWindow, Window};
     use windows_sys::Win32::Foundation::{HWND, POINT};
-    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+    use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, GetKeyState, VK_LBUTTON,
     };
@@ -678,6 +698,18 @@ pub mod natif {
         unsafe { GetAsyncKeyState(VK_LBUTTON as i32) < 0 || GetKeyState(VK_LBUTTON as i32) < 0 }
     }
 
+    /// Position dans la fenêtre, en pixels, et vrai si le bouton principal est enfoncé, au moment du
+    /// dernier message lu : le clic qui suit le relâchement est donc déjà traité.
+    pub fn souris(fenetre: u64) -> Option<(i32, bool)> {
+        let mut point = POINT { x: 0, y: 0 };
+        // SAFETY : voir `adopter`, et `point` vit pendant les appels.
+        unsafe {
+            let lue =
+                GetCursorPos(&mut point) != 0 && ScreenToClient(poignee(fenetre), &mut point) != 0;
+            lue.then_some((point.x, GetKeyState(VK_LBUTTON as i32) < 0))
+        }
+    }
+
     /// Pour le moteur d'Edge, qui ne se montre pas lui-même.
     pub fn montrer(enfant: u64, oui: bool) {
         // SAFETY : voir `adopter`. Sans attente, et sans prendre le clavier.
@@ -722,6 +754,7 @@ mod tests {
         for nouvelle in [
             Nouvelle::Fenetre(u64::MAX),
             Nouvelle::Onglet(1, "Un titre".into()),
+            Nouvelle::Adresse(1, "https://exemple.fr/".into()),
             Nouvelle::Actif(1),
             Nouvelle::Ferme(1),
             Nouvelle::Passage(2, url.clone().unwrap()),
@@ -741,6 +774,7 @@ mod tests {
         let piege = Nouvelle::Onglet(1, "a\ncomptes\thttps://pirate.fr/".into()).ecrire();
         assert!(!piege.contains('\n'));
         assert_eq!(Nouvelle::lire("comptes\tfile:///etc/passwd"), None);
+        assert_eq!(Nouvelle::lire("adresse\t1\tnaviguateur://hub/"), None);
         assert_eq!(Nouvelle::lire("passage\t1\tfile:///etc/passwd"), None);
         assert_eq!(Ordre::lire("ouvrir\tjavascript:alert(1)"), None);
     }

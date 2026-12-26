@@ -3,6 +3,7 @@ pub mod bascule;
 pub mod blocage;
 pub mod coffre;
 pub mod danger;
+pub mod extensions;
 pub mod maj;
 pub mod moteur;
 pub mod pages;

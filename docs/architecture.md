@@ -64,7 +64,7 @@ Le service Tor est un enfant de l'instance Tor : il dit son état sur sa sortie 
 L'instance Comptes tient la fenêtre et la barre d'onglets. Elle lance l'instance Tor au premier onglet Tor, et affiche sa fenêtre, sans bordure, sous la barre d'onglets commune (`src/moteur/greffe.rs`).
 
 - **Rien ne change pour le réseau :** ce sont toujours deux processus, deux dossiers et deux réseaux. Réunir les deux dans un seul moteur, avec un proxy par contexte, a été écarté : le DNS et le trafic de fond de Chromium sont communs à tout le processus, donc une erreur suffirait à les faire sortir en direct.
-- **Canal :** l'entrée et la sortie standard de l'instance Tor, sans port ouvert. Y passent des ordres d'affichage, les titres des onglets Tor et les adresses à ouvrir de l'autre côté, vérifiées à l'arrivée. Les titres restent en mémoire. L'instance Tor s'arrête quand son entrée se ferme.
+- **Canal :** l'entrée et la sortie standard de l'instance Tor, sans port ouvert. Y passent des ordres d'affichage, les titres et les adresses des onglets Tor, et les adresses à ouvrir de l'autre côté, vérifiées à l'arrivée. Titres et adresses restent en mémoire, sauf pour les onglets rangés dans un groupe. L'instance Tor s'arrête quand son entrée se ferme.
 - **Windows :** la fenêtre Tor est posée sur la fenêtre commune, qui la possède. En faire une fenêtre enfant a été essayé : la barre d'adresse et le menu n'y répondaient plus aux clics.
 - **Linux :** la fenêtre Tor devient une fenêtre enfant X11. Le clavier passe par un relais, car le gestionnaire de fenêtres le redonne à la fenêtre commune à chaque clic, ce qui refermait les menus de la page Tor. Essayé avec Mutter (X11 et Wayland), KWin, Xfwm, Metacity et Openbox.
 - **Wayland :** il ne permet pas d'afficher la fenêtre d'un autre processus. Le navigateur passe donc par XWayland, présent par défaut sur GNOME et KDE. Contrepartie : le système n'isole pas les frappes entre les applications X11, comme sous X11. Sans XWayland, Tor s'ouvre dans sa propre fenêtre.
@@ -78,10 +78,11 @@ L'instance Comptes tient la fenêtre et la barre d'onglets. Elle lance l'instanc
 | « + » et Ctrl+T | Ouvrent toujours le hub dans la fenêtre commune, même depuis un onglet Tor. Ce qu'on y tape part sous Tor | Un seul nouvel onglet, Tor par défaut |
 | Menu Réglages | Historique, téléchargements, mots de passe, profils, Claude et réglages, en haut à droite | Le hub reste réservé à la recherche et aux sites |
 | Boutons | Survol, enfoncement et retour dessinés par nous, en une centaine de millisecondes. Un clic ne prend pas le clavier ; la touche Tab s'arrête sur chaque bouton | Choix de Guillaume. Chromium entoure d'un cadre carré tout bouton qui a le clavier |
-| Fond | Une grille pâle qui s'allume autour de la souris, rouge, violette sous Tor : hub, accueils Tor et éphémère, réglages et autres pages. Pas sur l'alerte de site dangereux ni l'avis du moteur d'Edge. Sans souris, ou si le système demande moins d'animations, la grille ne s'allume pas | Choix de Guillaume. C'est le seul script des pages internes : voir « Pages internes » |
+| Fond | Uni au repos. Des carrés s'allument autour de la souris puis s'éteignent, rouges, violets sous Tor : hub, accueils Tor et éphémère, réglages et autres pages. Pas sur l'alerte de site dangereux ni l'avis du moteur d'Edge. Sans souris, ou si le système demande moins d'animations, rien ne s'allume | Choix de Guillaume. C'est le seul script des pages internes : voir « Pages internes » |
 | Compte | En haut à droite du hub, dans la page : le profil, puis « Se connecter ». Avec un cookie `SID` ou `__Secure-1PSID` sur `.google.com` dans l'espace Comptes : un avatar et un menu en popover (gérer, ajouter un compte, profils, se déconnecter). Rien dans la barre d'onglets | Seule la présence du cookie est regardée. Ni nom ni photo du compte : rien à demander à Google, rien à garder. Le cookie peut être périmé côté Google |
-| Groupes | Bouton « groupes », puce de couleur avec nom, clic pour replier, menu par les trois points de la puce | CEF Views n'annonce pas le clic droit |
-| Groupes au démarrage | Les onglets de Comptes d'un groupe sont rouverts repliés et en veille. Ceux de Tor et les éphémères ne sont **jamais** écrits | Rien n'est chargé sans geste, et Tor comme l'éphémère ne laissent pas de trace |
+| Groupes | Bouton « groupes », puce de couleur avec nom, clic pour replier, menu par les trois points de la puce, croix pour le fermer en le gardant | CEF Views n'annonce pas le clic droit |
+| Glisser-déposer | Un onglet se glisse à sa place, sur un groupe ou en dehors ; une puce emmène son groupe. Lâché sur la puce, l'onglet entre dans le groupe | CEF Views n'annonce pas les mouvements de la souris : `glisser.rs` la suit auprès du système (X11 ou Windows) tant que le bouton reste enfoncé. L'onglet tiré passe au-dessus des autres, qui glissent vers leur nouvelle place : pendant ce temps, `glisser.rs` les place lui-même, sans la disposition de CEF |
+| Groupes gardés | Un groupe ouvert revient replié et en veille au démarrage. La croix de la puce le met de côté : le hub le rouvre ou l'oublie. Seuls les liens, les titres et l'espace des onglets sont gardés. Les connexions restent dans les cookies de Comptes ; celles de Tor disparaissent avec sa session. Ses onglets Tor sont **aussi écrits** et rouvrent toujours sous Tor. Les éphémères ne le sont jamais | Choix de Guillaume le 25 décembre 2026 : mettre un onglet dans un groupe est volontaire, comme l'ajouter au tableau de bord. Contrepartie : qui a accès au PC peut lire ces adresses. Rien n'est chargé sans geste, et Tor ne démarre qu'à l'ouverture d'un de ces onglets |
 | Couleurs | Toujours sombre : noir violacé, rouge vif pour le direct, violet pour Tor. `force-dark-mode` le dit aussi aux menus, donc aux sites | Choix de Guillaume : un style proche d'Opera GX. Sans ce drapeau, le tour des menus suit le thème du système. Tous les utilisateurs annoncent ainsi le même thème |
 
 ## Services vidéo : le moteur d'Edge
@@ -104,6 +105,25 @@ TikTok, Facebook, franceinfo et Arte échouent aussi faute de H.264. Ils n'y son
 - **Refusés :** outils de développement, téléchargements, permissions, enregistrement des mots de passe, schémas externes. Notre blocage des traqueurs ne s'applique pas à cette page.
 - **Ce qui dépend de Microsoft :** les mises à jour et la sandbox de ce moteur. Voir aussi « Connexions de fond ».
 - **Limites :** ni recherche dans la page, ni zoom, ni impression. Pas de mise en veille. Rien sous Linux. « Se connecter avec Google » ne marche pas dans cet onglet.
+
+## Extensions
+
+Les extensions du Chrome Web Store s'installent et tournent dans l'espace Comptes, avec le moteur officiel de CEF. Aucune n'est livrée avec le navigateur.
+
+| Où | Extensions |
+|---|---|
+| Onglets en connexion directe | Oui |
+| Onglets Tor | Non : autre processus, autre dossier, profil en mémoire |
+| Onglets éphémères et onglets de Claude | Non : contextes en mémoire, où Chromium n'active pas une extension sans accord |
+| Services vidéo (moteur d'Edge) | Non |
+
+- **Installer, régler, retirer :** l'écran `chrome://extensions` de Chromium, dans une fenêtre à part de style Chrome, sans barre d'adresse (menu des réglages, Extensions). Elle ne sort pas de cet écran et de la boutique : tout autre site s'ouvre dans un onglet, avec les règles habituelles. C'est Chromium qui affiche les autorisations demandées et qui vérifie la signature du paquet. La boutique conseille Chrome mais installe sans qu'on imite son identité (uBlock Origin Lite, Dark Reader, Bitwarden et SponsorBlock, sous Linux le 25 décembre 2026).
+- **Petites fenêtres :** le bouton en forme de pièce de puzzle apparaît avec la première extension qui en a une. `src/extensions.rs` lit la liste dans la préférence `extensions.settings` de Chromium.
+- **Fenêtres demandées par une extension :** Chromium ouvrirait les siennes, avec sa barre d'adresse et sans nos règles. `default_client` les ferme aussitôt et ouvre leur adresse dans un onglet. Les raccourcis de Chromium qui ouvriraient autre chose (nouvel onglet, navigation privée, outils de développement) sont refusés dans la fenêtre des extensions.
+- **Ce qu'une extension peut lire :** avec l'accès à tous les sites, tout ce qui s'affiche et se tape dans les onglets directs, cookies de connexion compris, et donc un mot de passe rempli par le coffre. C'est la même chose dans Chrome. Elle ne lit ni le hub, ni la page des mots de passe, ni les autres pages internes. Avec l'autorisation `tabs`, elle voit leur adresse et leur titre.
+- **Limites :** pour Chromium, nos onglets n'ont pas de fenêtre. `chrome.tabs.query` ne les trouve pas et `tabs.create` échoue. `fenetre_extension.js` y remédie dans les petites fenêtres, en retrouvant l'onglet affiché par son numéro. Rien ne le permet dans un service worker : une extension qui en dépend y perd ces fonctions. Exemple vu : Dark Reader assombrit bien les pages, mais sa petite fenêtre ne reconnaît pas le site affiché, donc pas de réglage par site. Une extension sans petite fenêtre, qui agit au clic sur son icône, n'a pas de bouton. Ni raccourcis clavier, ni pastille sur l'icône, ni panneau latéral, ni entrée dans notre clic droit.
+- **Sans Safe Browsing**, la liste des extensions malveillantes de Google n'est pas consultée.
+- **Sous Linux**, les écrans de Chromium suivent la langue du système : CEF y ignore notre réglage, d'après son en-tête. Sous Windows, il devrait les mettre en français (pas encore vu).
 
 ## Modules
 
@@ -144,7 +164,7 @@ TikTok, Facebook, franceinfo et Arte échouent aussi faute de H.264. Ils n'y son
 - Deux contextes CEF différents ne partagent pas de processus de rendu ([en-tête CEF](https://github.com/chromiumembedded/cef/blob/master/include/cef_request_context.h)).
 - H.264 et AAC sont absents des builds officiels de CEF : mesuré sur la version 156.0.35. VP9, AV1, Opus et MP3 sont présents. Les sites qui ne servent que du H.264 n'afficheront pas leurs vidéos. Quelques services passent par le moteur d'Edge (voir plus haut). Les ajouter demande de compiler CEF nous-mêmes ([option de compilation](https://github.com/chromium/chromium/blob/156.0.8078.149/build/config/features.gni), sans réglage à l'exécution) et de régler la question des brevets : voir « Notre moteur, à l'essai ».
 - Le pilote NVIDIA peut limiter les applications en arrière-plan (20 images par seconde dès que l'option est activée). Il compte notre processus graphique parmi elles, car la fenêtre appartient à un autre processus : les vidéos saccadent. Mesuré sur un PC avec une RTX 4060, avec le même défaut dans le `cefclient` officiel. Chrome et Edge y échappent, car le pilote les reconnaît à leur nom. Le réglage `0x1077A11A` à 0 dans une fiche à notre nom lève la limite : `outils/fiche-nvidia.ps1` la crée, une fois, en administrateur. Ce réglage n'est pas documenté par NVIDIA, une mise à jour du pilote peut donc le changer. Mettre le processus graphique dans celui de la fenêtre lève aussi la limite, mais retire sa sandbox : exclu. L'installateur de la V1 créera la fiche et la retirera à la désinstallation.
-- Une fenêtre CEF n'accepte qu'une seule vue de style Chrome. Des onglets dans une même fenêtre imposent donc le style Alloy, sans les écrans de Chrome (permissions, extensions).
+- Une fenêtre CEF n'accepte qu'une seule vue de style Chrome. Des onglets dans une même fenêtre imposent donc le style Alloy, sans les écrans de Chrome. Les extensions tournent quand même dans ces onglets (mesuré sur la 156.0.35) : seuls leurs écrans manquent, voir « Extensions ».
 
 **Google**
 - Google a annoncé [bloquer la connexion dans les applications CEF](https://developers.googleblog.com/en/guidance-to-developers-affected-by-our-effort-to-block-less-secure-browsers-and-applications/) à partir de 2021. La situation actuelle pour CEF est **non confirmée**.
@@ -237,6 +257,7 @@ Relevées sous Linux avec le journal réseau du moteur, profil neuf, au repos su
 | `raw.githubusercontent.com` : liste des sites dangereux, au plus toutes les 12 h, sans cookie | Ajoutée : GitHub voit l'adresse IP et l'heure, jamais les sites visités. La fenêtre Tor ne la demande pas |
 | Microsoft, seulement si un service vidéo accepté est ouvert : WebView2 envoie des [données de diagnostic](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-privacy), dont une part obligatoire | Exception à « aucune télémétrie », impossible à couper. SmartScreen et l'envoi des plantages sont coupés. Les hôtes contactés restent à relever |
 | Adresse des mises à jour (à choisir), au plus une fois par jour, par `naviguateur-maj` | Ajoutée, inactive tant que l'adresse et la clé manquent. En direct, comme tout l'espace Comptes, jamais depuis l'instance Tor : le serveur voit l'adresse IP et l'heure, sans identifiant, ni version, ni cookie |
+| `clients2.google.com` et `clients2.googleusercontent.com` (installation), `update.googleapis.com` (mises à jour), seulement avec des extensions | Gardées : une extension sans correctifs serait un danger. Google voit l'adresse IP et la liste des extensions installées, comme avec Chrome |
 | Icône de chaque site visité | Gardée : demandée au site lui-même, dans le contexte de l'onglet |
 
 Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mises à jour de composants (`update.googleapis.com`, `redirector.gvt1.com`) y sont demandées à travers Tor.
@@ -244,15 +265,15 @@ Dans la fenêtre Tor, tout passe par le proxy, trafic de fond compris : les mise
 ## Fonctions courantes (V1)
 
 - **Pages internes :** `naviguateur://hub/`, `historique/`, `telechargements/` et `reglages/` sont rendues en Rust. Les actions sont des formulaires. Le seul script autorisé est celui du fond, `src/moteur/grille.js` : la CSP porte son empreinte SHA-256 (`script-src 'sha256-…'`), sans `'unsafe-inline'`. L'empreinte suffit, car le moteur n'exécute que ce texte exact : un titre ou un nom de site mal échappé ne pourrait ajouter ni un script ni un gestionnaire `onclick`. Aucune donnée n'est insérée dans le script, qui lit sa couleur dans une variable CSS. S'il change sans son empreinte, il ne tourne plus et un essai de bout en bout échoue. Un site ne peut ni les lire, ni les afficher chez lui, ni leur envoyer un formulaire : chacun porte un jeton secret, car une redirection 307 passe la barrière de Chromium (essai de bout en bout). Les onglets éphémères et la fenêtre Tor n'y ont pas accès.
-- **Ce qui est écrit :** la base `navigation.sqlite` n'est ouverte que par la fenêtre Comptes. Ni un onglet éphémère ni un onglet Tor n'y laisse rien. Elle garde :
+- **Ce qui est écrit :** la base `navigation.sqlite` n'est ouverte que par la fenêtre Comptes. Un onglet éphémère n'y laisse rien. Un onglet Tor non plus, sauf s'il est rangé dans un groupe. Elle garde :
 
   | Table | Contenu |
   |---|---|
   | `visites` | Adresse, titre et date des pages de Comptes |
   | `favoris` | Les sites du tableau de bord : adresse, titre, connexion choisie, icône si le site a été visité dans Comptes |
   | `telechargements` | Chemin, adresse, date, interruption |
-  | `groupes` | Nom et couleur |
-  | `onglets_groupes` | Groupe, adresse, titre et connexion des onglets de Comptes groupés |
+  | `groupes` | Nom, couleur, ouvert ou mis de côté dans le hub |
+  | `onglets_groupes` | Groupe, adresse, titre et connexion des onglets groupés, Tor compris |
 
   L'historique propre à Chromium est coupé, et son fichier est supprimé à l'arrêt. « Effacer l'historique » ne touche ni les cookies, ni le cache, ni le tableau de bord, ni les groupes.
 - **Profils :** un profil est un dossier de données entier (`profils/1`, etc.), avec ses propres fenêtres Comptes et Tor, donc un navigateur séparé. Aucun code de séparation n'est à maintenir, au prix de la mémoire d'une instance de plus par profil ouvert. Un verrou dans le dossier dit que le profil est ouvert : il ne peut alors pas être effacé. Un profil ne protège pas d'une autre personne qui utilise la même session de l'ordinateur.
@@ -341,4 +362,4 @@ Dans le navigateur :
 | Protection contre l'hameçonnage et les fichiers malveillants (Safe Browsing est coupé) | Avant la V1 |
 | Adresse publique des mises à jour et garde de la clé de signature | Avant la première version publiée |
 | Obligations européennes (CRA), à faire confirmer par un juriste | Avant toute distribution |
-| Extensions tierces | Après la V3 |
+| Extensions : compiler CEF avec un correctif pour que `chrome.tabs.query` et `tabs.create` voient nos onglets depuis un service worker | Avec le moteur compilé par nous, s'il se fait |

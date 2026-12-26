@@ -15,9 +15,10 @@ use crate::adresse::{self, nettoyer};
 use crate::bascule::{nom_de_site, services};
 use crate::coffre;
 use crate::maj::{self, Etat as Maj};
+use crate::moteur::dessin;
 use crate::profils;
 use crate::reglages::{self, Bascule};
-use crate::stockage::{Etat, Favori, Stockage};
+use crate::stockage::{Etat, Favori, GroupeGarde, Stockage};
 use crate::video;
 
 pub enum Reponse {
@@ -27,6 +28,8 @@ pub enum Reponse {
     Profil(PathBuf),
     /// Ouvrir ou couper l'accès de Claude, puis revenir à sa page.
     Assistant(bool),
+    /// Rouvrir ce groupe, puis revenir au hub.
+    Groupe(GroupeGarde),
     /// Fermer, installer la version prête et rouvrir.
     MiseAJour,
     /// À faire par le coffre, puis revenir à la page des mots de passe.
@@ -114,8 +117,7 @@ h1 { margin: 0 0 1rem; font-size: 1.75rem; line-height: 1.2; letter-spacing: -.0
 h2, legend { margin: 2rem 0 .75rem; padding: 0; font-size: 1.125rem; font-weight: 600; }
 a { color: var(--dir); }
 a:hover { color: var(--txt); }
-.grille { position: fixed; inset: 0; z-index: -1; pointer-events: none; -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent);
-  background: linear-gradient(rgba(var(--grille), .07) 1px, transparent 1px) 0 0 / 36px 36px, linear-gradient(90deg, rgba(var(--grille), .07) 1px, transparent 1px) 0 0 / 36px 36px; }
+.grille { position: fixed; inset: 0; z-index: -1; pointer-events: none; -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent); }
 .grille canvas { display: block; width: 100%; height: 100%; }
 @media (forced-colors: active) { .grille { display: none; } }
 svg { flex: none; width: 1.25rem; height: 1.25rem; }
@@ -239,6 +241,14 @@ pub fn repondre(
         {
             return Ok(Some(Reponse::Coffre(demande)));
         }
+        if page == "hub"
+            && parse(corps).any(|p| p.0 == "action" && p.1 == "rouvrir")
+            && let Some(id) = parse(corps).find(|p| p.0 == "id")
+            && let Ok(id) = id.1.parse()
+            && let Some(groupe) = stockage.reprendre_groupe(id)?
+        {
+            return Ok(Some(Reponse::Groupe(groupe)));
+        }
         let efface = agir(stockage, racine, page, corps)?;
         if page == "hub" {
             return Ok(Some(Reponse::Redirection(HUB.into())));
@@ -263,7 +273,12 @@ pub fn repondre(
             return Ok(Some(Reponse::MotsDePasse { jeton }));
         }
         "hub" => {
-            let html = hub(Some(&stockage.favoris()?), profil, stockage.jeton());
+            let html = hub(
+                Some(&stockage.favoris()?),
+                &stockage.groupes_fermes()?,
+                profil,
+                stockage.jeton(),
+            );
             return Ok(Some(Reponse::Page(html)));
         }
         "historique" => historique(stockage, &recherche, avant)?,
@@ -385,6 +400,7 @@ fn agir(stockage: &Stockage, racine: &Path, page: &str, corps: &[u8]) -> rusqlit
         }
         ("hub", "avant" | "apres", Some(id)) => stockage.deplacer_favori(id, action == "avant")?,
         ("hub", "retirer", Some(id)) => stockage.retirer_favori(id)?,
+        ("hub", "oublier-groupe", Some(id)) => stockage.oublier_groupe(id)?,
         ("historique", "oublier", Some(id)) => {
             stockage.oublier_visite(id)?;
         }
@@ -505,13 +521,19 @@ pub fn accueil(modele: &str, adresse: &str) -> String {
 }
 
 /// `sites` : `None` si la base manque ou hors de l'espace Comptes. Le compte n'y est alors pas montré.
-pub fn hub(sites: Option<&[Favori]>, profil: Option<&str>, jeton: &str) -> String {
+pub fn hub(
+    sites: Option<&[Favori]>,
+    groupes: &[(i64, GroupeGarde)],
+    profil: Option<&str>,
+    jeton: &str,
+) -> String {
     let (compte, tableau) = sites
         .map(|s| (compte(profil), tableau_de_bord(s, jeton)))
         .unwrap_or_default();
     accueil(include_str!("moteur/hub.html"), HUB)
         .replace("<!--compte-->", &compte)
         .replace("<!--sites-->", &tableau)
+        .replace("<!--groupes-->", &groupes_fermes(groupes, jeton))
 }
 
 /// Le profil et le compte Google, en haut à droite. Ni nom ni photo du compte : on ne les lit pas.
@@ -534,6 +556,36 @@ fn compte(profil: Option<&str>) -> String {
         r#"<a class="bouton" href="https://accounts.google.com/">Se connecter</a>"#.into()
     };
     format!("<header>{profil}{google}</header>")
+}
+
+fn groupes_fermes(groupes: &[(i64, GroupeGarde)], jeton: &str) -> String {
+    if groupes.is_empty() {
+        return String::new();
+    }
+    let mut html = String::from("<h2>Groupes sauvegardés</h2>\n<ul class=\"groupes\">\n");
+    for (id, g) in groupes {
+        let nom = libelle(&g.nom, "Groupe sans nom");
+        // Une base altérée peut donner n'importe quel numéro.
+        let couleur = dessin::GROUPES[g.couleur % dessin::GROUPES.len()].1 & 0xFF_FFFF;
+        let nombre = g.onglets.len();
+        let pluriel = if nombre > 1 { "s" } else { "" };
+        let apercu = g.onglets.iter().take(3).fold(String::new(), |html, o| {
+            html + "<li>" + &libelle(&o.titre, &o.url) + "</li>"
+        });
+        let champs = format!(
+            r#"<input type="hidden" name="jeton" value="{jeton}"><input type="hidden" name="id" value="{id}">"#
+        );
+        let _ = writeln!(
+            html,
+            r#"<li><h3><span class="pastille" style="background:#{couleur:06X}" aria-hidden="true"></span><span>{nom}</span><small>{nombre} onglet{pluriel}</small></h3>
+<ul class="apercu">{apercu}</ul>
+<div class="actions"><form method="post" action="{HUB}">{champs}<button class="bouton" name="action" value="rouvrir" aria-label="Rouvrir {nom}">Rouvrir</button></form><button class="discret" popovertarget="groupe{id}" aria-label="Oublier {nom}">Oublier</button></div>
+<div class="fiche" id="groupe{id}" popover role="dialog" aria-labelledby="groupe{id}-titre"><h3 id="groupe{id}-titre">Oublier {nom} ?</h3>
+<form method="post" action="{HUB}">{champs}<span>Le groupe et la liste de ses onglets seront effacés pour de bon.</span>
+<div class="actions"><button name="action" value="oublier-groupe" aria-label="Oublier définitivement {nom}">Oublier définitivement</button><button type="button" popovertarget="groupe{id}" popovertargetaction="hide" autofocus>Annuler</button></div></form></div></li>"#
+        );
+    }
+    html + "</ul>\n"
 }
 
 fn tableau_de_bord(sites: &[Favori], jeton: &str) -> String {
@@ -912,7 +964,7 @@ fn page_reglages(racine: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::stockage::tests::dossier;
+    use crate::stockage::{OngletGarde, tests::dossier};
 
     fn page(s: &Stockage, url: &str) -> String {
         match repondre(s, Path::new(""), None, "GET", url, b"").unwrap() {
@@ -1005,18 +1057,73 @@ mod tests {
         post(&s, &d, HUB, &format!("action=retirer&id={id}"));
         assert_eq!(sites(), [b]);
 
-        let sans_base = hub(None, None, "");
+        let sans_base = hub(None, &[], None, "");
         assert!(!sans_base.contains("accounts.google.com"));
         assert!(sans_base.contains("role=\"search\"") && !sans_base.contains("method=\"post\""));
     }
 
     #[test]
+    fn groupes_sauvegardes() {
+        let d = dossier("hub-groupes");
+        let s = Stockage::ouvrir(&d).unwrap();
+        assert!(!page(&s, HUB).contains("Groupes sauvegardés"));
+        let onglet = |titre: &str| OngletGarde {
+            url: "https://a.fr/".into(),
+            titre: titre.into(),
+            direct: true,
+            tor: false,
+        };
+        let hostile = "\"><script>x</script>";
+        let groupe = GroupeGarde {
+            nom: hostile.into(),
+            couleur: 5,
+            onglets: [hostile, "", "Trois", "Quatre"].map(onglet).into(),
+        };
+        s.fermer_groupe(&groupe).unwrap();
+        s.fermer_groupe(&GroupeGarde {
+            nom: String::new(),
+            couleur: 1000,
+            onglets: vec![onglet("Seul")],
+        })
+        .unwrap();
+        let html = page(&s, HUB);
+        assert!(!html.contains("<script>x"), "{html}");
+        for attendu in [
+            "Groupes sauvegardés",
+            "4 onglets",
+            "1 onglet<",
+            "<li>https://a.fr/</li>",
+            "background:#5CB3FF",
+            "Rouvrir &quot;&gt;&lt;script&gt;",
+            "Oublier Groupe sans nom",
+        ] {
+            assert!(html.contains(attendu), "{attendu}");
+        }
+        assert!(html.contains("Trois") && !html.contains("Quatre"));
+
+        let ids: Vec<i64> = s.groupes_fermes().unwrap().iter().map(|g| g.0).collect();
+        assert_eq!(post(&s, &d, HUB, "action=rouvrir&id=99"), HUB);
+        assert_eq!(post(&s, &d, HUB, "action=rouvrir&id=x"), HUB);
+        let corps = format!("action=oublier-groupe&id={}", ids[0]);
+        assert_eq!(post(&s, &d, HUB, &corps), HUB);
+        let corps = format!("action=rouvrir&id={}", ids[1]);
+        let sans_jeton = repondre(&s, &d, None, "POST", HUB, corps.as_bytes()).unwrap();
+        assert!(sans_jeton.is_none() && s.groupes_fermes().unwrap().len() == 1);
+        let corps = format!("jeton={}&{corps}", s.jeton());
+        match repondre(&s, &d, None, "POST", HUB, corps.as_bytes()).unwrap() {
+            Some(Reponse::Groupe(rendu)) => assert_eq!(rendu, groupe),
+            _ => panic!("groupe non rouvert"),
+        }
+        assert!(!page(&s, HUB).contains("Groupes sauvegardés"));
+    }
+
+    #[test]
     fn compte_du_hub() {
-        let anonyme = hub(Some(&[]), None, "");
+        let anonyme = hub(Some(&[]), &[], None, "");
         assert!(anonyme.contains("Principal</span>") && anonyme.contains("Se connecter"));
         assert!(!anonyme.contains("popovertarget=\"compte\""));
         COMPTE_CONNECTE.store(true, SeqCst);
-        let connecte = hub(Some(&[]), Some("<b>"), "");
+        let connecte = hub(Some(&[]), &[], Some("<b>"), "");
         COMPTE_CONNECTE.store(false, SeqCst);
         assert!(connecte.contains("&lt;b&gt;</span>") && !connecte.contains("<b>"));
         assert!(connecte.contains("popovertarget=\"compte\"") && connecte.contains("/Logout"));

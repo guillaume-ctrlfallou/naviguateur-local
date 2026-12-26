@@ -1,7 +1,8 @@
 //! Groupes d'onglets : une puce de couleur devant des onglets voisins, qu'un clic replie.
 //!
 //! Un groupe ne range que des boutons : chaque onglet garde son espace, et rien ne passe de l'un à
-//! l'autre. Seuls les onglets de l'espace Comptes sont gardés pour le prochain démarrage.
+//! l'autre. Un groupe est gardé pour le prochain démarrage, ou jusqu'à ce qu'on le rouvre depuis le
+//! hub. Ses onglets Tor aussi, au choix de Guillaume : y mettre un onglet est un geste volontaire.
 //!
 //! CEF Views n'annonce pas le clic droit : le menu d'un groupe s'ouvre par les points de sa puce.
 
@@ -9,8 +10,8 @@ use super::*;
 use crate::stockage::{GroupeGarde, OngletGarde};
 
 const HAUTEUR: i32 = 26;
-/// Bouts de la puce : celui de droite porte les trois points du menu.
-const BOUTS: [i32; 2] = [10, 24];
+/// Bouts de la puce : arrondi de gauche, trois points du menu, croix.
+const BOUTS: [i32; 3] = [10, 18, 22];
 const NOM: &str = "Groupe";
 
 /// Copie des contrôles d'un groupe, pour s'en servir sans emprunter l'état.
@@ -19,7 +20,7 @@ pub struct Poignees {
     id: i32,
     couleur: usize,
     puce: Panel,
-    bouts: [LabelButton; 2],
+    bouts: [LabelButton; 3],
     bouton: LabelButton,
 }
 
@@ -63,6 +64,10 @@ impl Groupes {
         self.liste.iter().map(|g| g.poignees.puce.clone()).collect()
     }
 
+    pub fn puce(&self, id: i32) -> Option<Panel> {
+        Some(self.trouver(Some(id))?.poignees.puce.clone())
+    }
+
     pub fn poignees(&self) -> Vec<Poignees> {
         self.liste.iter().map(|g| g.poignees.clone()).collect()
     }
@@ -75,6 +80,7 @@ impl Poignees {
             self.bouton.clone(),
             self.bouts[0].clone(),
             self.bouts[1].clone(),
+            self.bouts[2].clone(),
         ];
         let peinture = move |survol, appui| poignees.peindre(survol, appui);
         habillage::animer(&parties, Rc::new(peinture));
@@ -88,10 +94,17 @@ impl Poignees {
         self.bouton.set_enabled_text_colors(encre);
         for (i, bout) in self.bouts.iter().enumerate() {
             let l = BOUTS[i];
-            let mut formes = vec![(dessin::bout(i == 0, l, HAUTEUR, 9.), plein)];
+            let fond = match i {
+                1 => dessin::Forme::Rond(0., 0., l as f32, HAUTEUR as f32, 0.),
+                _ => dessin::bout(i == 0, l, HAUTEUR, 9.),
+            };
+            let mut formes = vec![(fond, plein)];
             if i == 1 {
                 let point = |y: f32| dessin::Forme::Rond(8.5, y - 1.5, 3., 3., 1.5);
                 formes.extend([8., 13., 18.].map(|y| (point(y), encre)));
+            } else if i == 2 {
+                let trait_de = |a, b| dessin::Forme::Trait(vec![(5., a), (13., b)], 1.6);
+                formes.extend([(9., 17.), (17., 9.)].map(|(a, b)| (trait_de(a, b), encre)));
             }
             habillage::peindre(bout, l, HAUTEUR, THEME[Teinte::Cadre as usize], &formes);
         }
@@ -111,13 +124,15 @@ fn creer(ui: &Interface, nom: String, couleur: usize, replie: bool) -> Option<i3
     let bouts = [
         embout(DelegueBouton::new(), "", 0)?,
         embout(DelegueBouton::new(), "", 0)?,
+        embout(DelegueBouton::new(), "", 0)?,
     ];
-    // Le menu doit aussi s'ouvrir au clavier.
+    // Le menu et la croix servent aussi au clavier.
     bouts[1].set_focusable(1);
+    bouts[2].set_focusable(1);
     for (bout, largeur) in bouts.iter().zip(BOUTS) {
         habillage::dimensionner(bout, largeur, HAUTEUR);
     }
-    for vue in [&bouts[0], &bouton, &bouts[1]] {
+    for vue in [&bouts[0], &bouton, &bouts[1], &bouts[2]] {
         puce.add_child_view(Some(&mut View::from(vue)));
     }
     ui.onglets
@@ -186,6 +201,10 @@ fn nommer(id: i32) {
     let menu: CefString = format!("Options du groupe {nom}").as_str().into();
     poignees.bouts[1].set_accessible_name(Some(&menu));
     poignees.bouts[1].set_tooltip_text(Some(&menu));
+    let fermer = format!("Fermer le groupe {nom} et le garder");
+    let fermer: CefString = fermer.as_str().into();
+    poignees.bouts[2].set_accessible_name(Some(&fermer));
+    poignees.bouts[2].set_tooltip_text(Some(&fermer));
 }
 
 /// Réunit les onglets de chaque groupe derrière sa puce, et oublie les groupes vides.
@@ -300,6 +319,14 @@ fn quitter(id: i32) {
     }
 }
 
+/// Groupe dont ce bouton est la puce, sauf ses trois points et sa croix.
+pub fn du_bouton(vue: &mut View) -> Option<i32> {
+    let mut groupes = ETAT.with_borrow(|e| e.groupes.poignees()).into_iter();
+    let est = |bouton: &LabelButton, vue: &mut View| bouton.is_same(Some(vue)) == 1;
+    let groupe = groupes.find(|g| est(&g.bouts[0], vue) || est(&g.bouton, vue))?;
+    Some(groupe.id)
+}
+
 /// Clic sur une puce ou une couleur. Rend faux si ce bouton est autre chose.
 pub fn clic(vue: &mut View) -> bool {
     let Some(ui) = interface() else { return false };
@@ -316,6 +343,10 @@ pub fn clic(vue: &mut View) -> bool {
     for groupe in ETAT.with_borrow(|e| e.groupes.poignees()) {
         if est(&groupe.bouts[1]) {
             ouvrir_menu_du_groupe(&ui, &groupe);
+            return true;
+        }
+        if est(&groupe.bouts[2]) {
+            mettre_de_cote(groupe.id);
             return true;
         }
         if est(&groupe.bouts[0]) || est(&groupe.bouton) {
@@ -411,7 +442,8 @@ wrap_menu_model_delegate! {
 const RENOMMER: i32 = 1;
 const ONGLET: i32 = 2;
 const DISSOCIER: i32 = 3;
-const FERMER: i32 = 4;
+const GARDER: i32 = 4;
+const FERMER: i32 = 5;
 
 fn ouvrir_menu_du_groupe(ui: &Interface, groupe: &Poignees) {
     let Some(menu) = habillage::menu(&mut MenuDuGroupe::new(groupe.id)) else {
@@ -421,7 +453,8 @@ fn ouvrir_menu_du_groupe(ui: &Interface, groupe: &Poignees) {
     menu.add_item(ONGLET, Some(&"Nouvel onglet dans ce groupe".into()));
     menu.add_separator();
     menu.add_item(DISSOCIER, Some(&"Dissocier les onglets".into()));
-    menu.add_item(FERMER, Some(&"Fermer les onglets du groupe".into()));
+    menu.add_item(GARDER, Some(&"Fermer et garder dans le hub".into()));
+    menu.add_item(FERMER, Some(&"Fermer sans garder".into()));
     deplier_menu(ui, menu, &View::from(&groupe.puce), false);
 }
 
@@ -457,24 +490,61 @@ wrap_menu_model_delegate! {
                     });
                     super::ranger();
                 }
-                FERMER => {
-                    let (tous, numeros) = ETAT.with_borrow(|e| {
-                        // Les onglets cachés se ferment avec celui qui les recouvre.
-                        let visibles = || e.onglets.iter().filter(|o| !o.cache);
-                        let dedans = visibles().filter(|o| o.groupe == Some(self.id));
-                        let numeros: Vec<_> = dedans.map(|o| (o.numero, o.distant())).collect();
-                        (numeros.len() == visibles().count(), numeros)
-                    });
-                    // Sans autre onglet, la fenêtre se fermerait avec eux.
-                    if tous {
-                        nouvel_onglet(Contexte::principal(), None, String::new());
-                    }
-                    for (numero, distant) in numeros {
-                        fermer_onglet(numero, distant, false);
-                    }
-                }
+                GARDER => mettre_de_cote(self.id),
+                FERMER => fermer(self.id),
                 _ => {}
             }
+        }
+    }
+}
+
+fn fermer(id: i32) {
+    // D'abord aller ailleurs : passer d'un onglet du groupe au suivant réveillerait chacun d'eux. Et
+    // sans autre onglet, la fenêtre se fermerait.
+    if actuel() == Some(id) {
+        quitter(id);
+    }
+    let numeros: Vec<_> = ETAT.with_borrow(|e| {
+        // Les onglets cachés se ferment avec celui qui les recouvre.
+        let visibles = e.onglets.iter().filter(|o| !o.cache);
+        let dedans = visibles.filter(|o| o.groupe == Some(id));
+        dedans.map(|o| (o.numero, o.distant())).collect()
+    });
+    for (numero, distant) in numeros {
+        fermer_onglet(numero, distant, false);
+    }
+}
+
+/// Ferme le groupe, que le hub pourra rouvrir.
+fn mettre_de_cote(id: i32) {
+    finir_edition();
+    let Some(groupe) = contenu(id) else { return };
+    // Un groupe fait seulement de nouveaux onglets garde son nom et sa couleur.
+    let perdu = ETAT.with_borrow(|e| {
+        let mut dedans = e.onglets.iter().filter(|o| o.groupe == Some(id));
+        dedans.any(|o| matches!(o.contexte, Contexte::Ephemere | Contexte::Assistant))
+    });
+    if groupe.onglets.is_empty() && perdu {
+        return statut(
+            "Ce groupe n'a que des onglets éphémères ou de Claude : ils ne se gardent pas.",
+        );
+    }
+    // Rien ne se ferme si rien n'a pu être écrit.
+    if donnees::avec(|s| s.fermer_groupe(&groupe)).is_none() {
+        return statut("Groupe non gardé : la base est indisponible.");
+    }
+    fermer(id);
+    recharger_hub();
+    statut("Groupe gardé : rouvrez-le depuis le hub.");
+}
+
+/// Un hub déjà ouvert ne montre pas encore le groupe.
+fn recharger_hub() {
+    let navigateurs: Vec<_> =
+        ETAT.with_borrow(|e| e.onglets.iter().filter_map(Onglet::navigateur).collect());
+    for navigateur in navigateurs {
+        if url_affichee(Some(&navigateur)) == HUB {
+            navigateur.reload();
         }
     }
 }
@@ -616,45 +686,57 @@ wrap_textfield_delegate! {
 
 // --- D'un démarrage à l'autre ---
 
-/// Enregistre les groupes et leurs onglets de l'espace Comptes. Jamais ceux de Tor, ni les éphémères.
+/// Ce qui est gardé d'un groupe : jamais ses onglets éphémères.
+fn contenu(id: i32) -> Option<GroupeGarde> {
+    let (nom, couleur, onglets) = ETAT.with_borrow(|e| {
+        let groupe = e.groupes.trouver(Some(id))?;
+        let onglets = e.onglets.iter().filter(|o| {
+            o.groupe == Some(id)
+                && !o.cache
+                && matches!(o.contexte, Contexte::Comptes | Contexte::Tor)
+        });
+        let onglets: Vec<_> = onglets
+            .map(|o| {
+                let fixe = match &o.edge {
+                    Some(edge) => edge.url.clone(),
+                    None if o.distant() => o.adresse_tor.clone(),
+                    None => o.veille.clone(),
+                };
+                let tor = o.contexte == Contexte::Tor;
+                (o.navigateur(), fixe, o.titre.clone(), o.direct, tor)
+            })
+            .collect();
+        Some((groupe.nom.clone(), groupe.poignees.couleur, onglets))
+    })?;
+    let onglets: Vec<_> = onglets
+        .into_iter()
+        .filter_map(|(navigateur, fixe, titre, direct, tor)| {
+            // Une page interne ou pas encore chargée : l'adresse connue avant, s'il y en a une.
+            let url = adresse::externe(&url_affichee(navigateur.as_ref()))
+                .or_else(|| adresse::externe(&fixe))?;
+            Some(OngletGarde {
+                url,
+                titre,
+                direct,
+                tor,
+            })
+        })
+        .collect();
+    Some(GroupeGarde {
+        nom,
+        couleur,
+        onglets,
+    })
+}
+
+/// Enregistre les groupes ouverts.
 pub fn garder() {
     if instance().espace == Espace::Tor || ETAT.with_borrow(|e| e.fermeture) {
         return;
     }
-    let groupes: Vec<_> = ETAT.with_borrow(|e| {
-        let onglets = |id: i32| -> Vec<_> {
-            e.onglets
-                .iter()
-                .filter(|o| o.groupe == Some(id) && o.contexte == Contexte::Comptes)
-                .map(|o| {
-                    let edge = o.edge.as_ref().map(|edge| edge.url.clone());
-                    let fixe = edge.unwrap_or_else(|| o.veille.clone());
-                    (o.navigateur(), fixe, o.titre.clone(), o.direct)
-                })
-                .collect()
-        };
-        let liste = e.groupes.liste.iter();
-        liste
-            .map(|g| (g.nom.clone(), g.poignees.couleur, onglets(g.poignees.id)))
-            .collect()
-    });
-    let gardes: Vec<_> = groupes
-        .into_iter()
-        .map(|(nom, couleur, onglets)| GroupeGarde {
-            nom,
-            couleur,
-            onglets: onglets
-                .into_iter()
-                .filter_map(|(navigateur, fixe, titre, direct)| {
-                    // Une page interne ou pas encore chargée : l'adresse connue avant, s'il y en a une.
-                    let url = adresse::externe(&url_affichee(navigateur.as_ref()))
-                        .or_else(|| adresse::externe(&fixe))?;
-                    Some(OngletGarde { url, titre, direct })
-                })
-                .collect(),
-        })
-        .filter(|g| !g.onglets.is_empty())
-        .collect();
+    let ids: Vec<_> = ETAT.with_borrow(|e| e.groupes.liste.iter().map(|g| g.poignees.id).collect());
+    let mut gardes: Vec<_> = ids.into_iter().filter_map(contenu).collect();
+    gardes.retain(|g| !g.onglets.is_empty());
     if ETAT.with_borrow(|e| e.groupes.gardes == gardes) {
         return;
     }
@@ -663,42 +745,78 @@ pub fn garder() {
     }
 }
 
-/// Remet les groupes gardés avant les autres onglets, repliés et en veille : rien ne se charge.
+/// Ajoute un groupe gardé après les autres onglets, en veille : rien ne se charge.
+fn poser(ui: &Interface, garde: GroupeGarde, replie: bool) -> Option<i32> {
+    ETAT.with_borrow_mut(|e| e.groupes.rouverture = true);
+    let id = creer(ui, garde.nom, garde.couleur, replie);
+    for page in garde.onglets.into_iter().filter(|_| id.is_some()) {
+        let numero = ETAT.with_borrow_mut(|e| {
+            e.numerotes += 1;
+            e.numerotes
+        });
+        let contexte = if page.tor {
+            Contexte::Tor
+        } else {
+            Contexte::Comptes
+        };
+        if inserer(numero, None, contexte, String::new()).is_none() {
+            continue;
+        }
+        marquer_dernier(|onglet| {
+            onglet.groupe = id;
+            onglet.veille = page.url;
+            onglet.titre = page.titre;
+            onglet.direct = page.direct;
+        });
+        etiqueter(ETAT.with_borrow(|e| e.onglets.len() - 1));
+    }
+    ETAT.with_borrow_mut(|e| e.groupes.rouverture = false);
+    id
+}
+
+/// Au démarrage, remet les groupes restés ouverts avant les autres onglets, repliés.
 pub fn rouvrir() {
     let gardes = donnees::avec(|s| s.groupes()).unwrap_or_default();
     let Some(ui) = interface().filter(|_| !gardes.is_empty()) else {
         return;
     };
     ETAT.with_borrow_mut(|e| e.groupes.gardes.clone_from(&gardes));
-    let avant = ETAT.with_borrow_mut(|e| {
-        e.groupes.rouverture = true;
-        e.onglets.len()
-    });
+    let avant = ETAT.with_borrow(|e| e.onglets.len());
     for garde in gardes {
-        let Some(id) = creer(&ui, garde.nom, garde.couleur, true) else {
-            continue;
-        };
-        for page in garde.onglets {
-            let numero = ETAT.with_borrow_mut(|e| {
-                e.numerotes += 1;
-                e.numerotes
-            });
-            if inserer(numero, None, Contexte::Comptes, String::new()).is_none() {
-                continue;
-            }
-            marquer_dernier(|onglet| {
-                onglet.groupe = Some(id);
-                onglet.veille = page.url;
-                onglet.titre = page.titre;
-                onglet.direct = page.direct;
-            });
-            etiqueter(ETAT.with_borrow(|e| e.onglets.len() - 1));
-        }
+        poser(&ui, garde, true);
     }
     ETAT.with_borrow_mut(|e| {
         e.onglets.rotate_left(avant);
         e.actif += e.onglets.len() - avant;
-        e.groupes.rouverture = false;
     });
     ajuster_onglets(&ui);
+}
+
+wrap_task! {
+    // Un groupe demandé depuis le hub : son premier onglet s'affiche, les autres dorment.
+    pub struct Rouvrir {
+        groupe: GroupeGarde,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            let Some(ui) = interface() else { return };
+            let mut groupe = self.groupe.clone();
+            if groupe.onglets.is_empty() {
+                groupe.onglets.push(OngletGarde {
+                    url: HUB.into(),
+                    titre: "Hub".into(),
+                    direct: false,
+                    tor: false,
+                });
+            }
+            let id = poser(&ui, groupe, false);
+            ajuster_onglets(&ui);
+            let premier = ETAT.with_borrow(|e| e.onglets.iter().position(|o| o.groupe == id));
+            if let Some(premier) = premier.filter(|_| id.is_some()) {
+                activer(premier);
+                focus_page();
+            }
+        }
+    }
 }

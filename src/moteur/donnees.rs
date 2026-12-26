@@ -226,7 +226,7 @@ wrap_scheme_handler_factory! {
             let Some(rendu) = rendu.flatten().flatten() else {
                 // Sans la base, ou hors de Comptes, le hub sert encore à chercher.
                 let hub = methode == "GET" && suite(HUB, &url).is_some();
-                return hub.then(|| reponse(200, pages::hub(None, None, "").as_bytes(), None)).flatten();
+                return hub.then(|| reponse(200, pages::hub(None, &[], None, "").as_bytes(), None)).flatten();
             };
             let vers = match rendu {
                 Reponse::Page(html) => return reponse(200, html.as_bytes(), None),
@@ -251,6 +251,10 @@ wrap_scheme_handler_factory! {
                         assistant::couper_acces();
                     }
                     url
+                }
+                Reponse::Groupe(groupe) => {
+                    super::fenetre::rouvrir_groupe(groupe);
+                    HUB.into()
                 }
                 Reponse::MiseAJour => {
                     maj::redemarrer();

@@ -53,7 +53,8 @@ Le résultat est comparé à Brave et à Tor Browser, sans promettre leur niveau
 - [x] Hub : recherche au centre et tableau de bord de sites, qui remplace la page des favoris. Chaque site choisit Tor ou la connexion directe.
 - [x] En haut à droite du hub : profil et bouton « Se connecter », puis avatar et son menu quand une session Google existe.
 - [x] Boutons dessinés, avec retour au survol et au clic.
-- [x] Groupes d'onglets : puce repliable, onglets de Comptes gardés et rouverts en veille.
+- [x] Groupes d'onglets : puce repliable, onglets gardés et rouverts en veille, Tor compris.
+- [x] Onglets et groupes déplacés à la souris. Groupe fermé mais gardé, à rouvrir depuis le hub.
 - [x] Historique, téléchargements, mots de passe, profils, Claude et réglages dans le menu du bouton Réglages.
 - [ ] À essayer sur un vrai PC : l'avatar après une vraie connexion Google, puis après une déconnexion.
 - [ ] À essayer sur un vrai PC Windows : les groupes avec une page Tor affichée.
@@ -86,9 +87,11 @@ La V1 sort en bêta et affiche qu'elle n'a pas été auditée. Sans certificat, 
 - [x] Passerelle MCP, permissions, journal et arrêt, essayés avec des pages piégées face à un navigateur simulé (`mcp/`).
 - [x] Branchement dans le navigateur : onglets de l'assistant, questions, bouton d'arrêt, page d'activation (menu ☰, Claude). Essayé de bout en bout avec des pages piégées.
 - [ ] Essai avec Claude sur un vrai PC.
+- [x] Extensions du Chrome Web Store dans les onglets directs, avancées à la demande de Guillaume le 25 décembre 2026 : installation, réglage, petites fenêtres (voir l'architecture pour leurs limites).
+- [ ] Essai des extensions sur un vrai PC.
 
 **Sortie quand :** les tests d'attaque et de pages piégées passent. Le gestionnaire de mots de passe reste marqué expérimental tant qu'il n'est pas audité, et sa publication est rediscutée avant.
 
 ## Plus tard, à rediscuter
 
-Extensions tierces, synchronisation chiffrée, H.264 et AAC dans notre moteur (TikTok, Facebook, Arte, Linux), Netflix sous Linux.
+Synchronisation chiffrée, H.264 et AAC dans notre moteur (TikTok, Facebook, Arte, Linux), Netflix sous Linux.
